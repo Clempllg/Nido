@@ -1,35 +1,105 @@
 <script lang="ts">
+  import type { FlashAttention } from '#lib/api';
   import { t } from '#lib/i18n/t';
   import { settings } from '#lib/stores/settings.svelte';
+  import { formatContext } from '#lib/utils/format';
+  import { SegmentedControl, Select, Switch } from '../../ui';
   import SettingRow from '../SettingRow.svelte';
 
   const e = $derived(settings.value.engine);
+
+  const CONTEXT_STEPS = [2048, 4096, 8192, 16384, 32768, 65536, 131072];
+  /** The steps plus the current value, so a stored custom value stays selectable. */
+  const contextOptions = (current: number) =>
+    [...new Set([...CONTEXT_STEPS, current])]
+      .sort((a, b) => a - b)
+      .map((value) => ({ value: String(value), label: formatContext(value) }));
+  const flashOptions = (['auto', 'on', 'off'] as const).map((value) => ({
+    value,
+    label: t(`settings.engine.flashOptions.${value}`)
+  }));
+
+  /** Parses a count field; empty or invalid means "automatic". */
+  function count(raw: string): number | null {
+    const n = Math.round(Number(raw));
+    return raw.trim() === '' || !Number.isFinite(n) || n <= 0 ? null : n;
+  }
 </script>
 
-<p class="mb-2 text-xs text-fg-secondary">{t('settings.placeholder.engine')}</p>
+<p class="mb-2 text-xs text-fg-secondary">{t('settings.engine.note')}</p>
 <SettingRow label={t('settings.engine.contextLength')}>
-  <span class="text-sm text-fg-secondary">{e.contextLength.toLocaleString('en-US')}</span>
+  <Select
+    label={t('settings.engine.contextLength')}
+    value={String(e.contextLength)}
+    options={contextOptions(e.contextLength)}
+    onValueChange={(v) => settings.update({ engine: { contextLength: Number(v) } })}
+  />
 </SettingRow>
 <SettingRow label={t('settings.engine.gpuLayers')}>
-  <span class="text-sm text-fg-secondary">
-    {e.gpuLayers === 'all' ? t('settings.engine.gpuLayersAll') : e.gpuLayers}
-  </span>
+  <div class="flex items-center gap-3">
+    <Switch
+      label={t('settings.engine.gpuLayersAll')}
+      checked={e.gpuLayers === 'all'}
+      onCheckedChange={(on) => settings.update({ engine: { gpuLayers: on ? 'all' : 99 } })}
+    />
+    <span class="text-sm text-fg-secondary">{t('settings.engine.gpuLayersAll')}</span>
+    {#if e.gpuLayers !== 'all'}
+      <input
+        type="number"
+        min="0"
+        step="1"
+        aria-label={t('settings.engine.gpuCount')}
+        value={e.gpuLayers}
+        onchange={(ev) =>
+          settings.update({
+            engine: { gpuLayers: Math.max(0, Math.round(ev.currentTarget.valueAsNumber || 0)) }
+          })}
+        class="h-(--control-h-sm) w-20 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums"
+      />
+    {/if}
+  </div>
 </SettingRow>
 <SettingRow label={t('settings.engine.flashAttention')}>
-  <span class="text-sm text-fg-secondary">
-    {t(`settings.engine.flashOptions.${e.flashAttention}`)}
-  </span>
+  <SegmentedControl
+    label={t('settings.engine.flashAttention')}
+    value={e.flashAttention}
+    options={flashOptions}
+    onValueChange={(v) => settings.update({ engine: { flashAttention: v as FlashAttention } })}
+  />
 </SettingRow>
 <SettingRow label={t('settings.engine.threads')}>
-  <span class="text-sm text-fg-secondary">
-    {e.threads === 'auto' ? t('settings.engine.threadsAuto') : e.threads}
-  </span>
+  <input
+    type="number"
+    min="0"
+    step="1"
+    aria-label={t('settings.engine.threads')}
+    placeholder={t('settings.engine.threadsAuto')}
+    value={e.threads === 'auto' ? '' : e.threads}
+    onchange={(ev) =>
+      settings.update({ engine: { threads: count(ev.currentTarget.value) ?? 'auto' } })}
+    class="h-(--control-h-sm) w-28 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums placeholder:text-fg-secondary"
+  />
 </SettingRow>
 <SettingRow label={t('settings.engine.batchSize')}>
-  <span class="text-sm text-fg-secondary">
-    {e.batchSize ?? t('settings.engine.batchSizeDefault')}
-  </span>
+  <input
+    type="number"
+    min="0"
+    step="1"
+    aria-label={t('settings.engine.batchSize')}
+    placeholder={t('settings.engine.batchSizeDefault')}
+    value={e.batchSize ?? ''}
+    onchange={(ev) => settings.update({ engine: { batchSize: count(ev.currentTarget.value) } })}
+    class="h-(--control-h-sm) w-28 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums placeholder:text-fg-secondary"
+  />
 </SettingRow>
-<SettingRow label={t('settings.engine.estimateContext')}>
-  <span class="text-sm text-fg-secondary">{e.estimateContextLength.toLocaleString('en-US')}</span>
+<SettingRow
+  label={t('settings.engine.estimateContext')}
+  hint={t('settings.engine.estimateContextHint')}
+>
+  <Select
+    label={t('settings.engine.estimateContext')}
+    value={String(e.estimateContextLength)}
+    options={contextOptions(e.estimateContextLength)}
+    onValueChange={(v) => settings.update({ engine: { estimateContextLength: Number(v) } })}
+  />
 </SettingRow>

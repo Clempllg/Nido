@@ -387,18 +387,26 @@ html[data-reduce-motion='true'] .nido-shimmer {
   animation: none;
 }
 /* Long lists (chat history, messages, model grids): the browser skips layout and paint of rows
-   that are off screen and remembers their last measured height (SPEC 11, performance). */
+   that are off screen and remembers their last measured height (SPEC 11, performance).
+   content-visibility implies paint containment, which would clip focus rings and hover lifts
+   at the edge of a row; the padding keeps them inside, the negative margin keeps the layout. */
 .nido-row {
   content-visibility: auto;
   contain-intrinsic-size: auto 2rem;
+  padding: 0.25rem;
+  margin: -0.25rem;
 }
 .nido-message {
   content-visibility: auto;
   contain-intrinsic-size: auto 6rem;
+  padding-inline: 0.25rem;
+  margin-inline: -0.25rem;
 }
 .nido-card {
   content-visibility: auto;
   contain-intrinsic-size: auto 11rem;
+  padding: 0.5rem;
+  margin: -0.5rem;
 }
 /* The message that matches the in-chat search. */
 .nido-match {

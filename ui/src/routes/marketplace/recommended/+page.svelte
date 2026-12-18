@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { network } from '#lib/stores/network.svelte';
   import { onMount } from 'svelte';
   import { resolve } from '$app/paths';
   import { Compass, Sparkles } from '@lucide/svelte';
@@ -31,7 +32,7 @@
 <div class="mx-auto flex max-w-5xl flex-col gap-6 p-4">
   <div class="flex items-start gap-3">
     <div class="min-w-0 flex-1"><HardwareCard /></div>
-    {#if recommendations.stale}<OfflinePill />{/if}
+    {#if network.offline || recommendations.stale}<OfflinePill />{/if}
   </div>
 
   {#if recommendations.error}

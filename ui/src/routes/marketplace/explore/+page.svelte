@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { network } from '#lib/stores/network.svelte';
   import { onMount } from 'svelte';
   import { SearchX, SlidersHorizontal } from '@lucide/svelte';
   import { t } from '#lib/i18n/t';
@@ -32,7 +33,7 @@
 <div class="mx-auto flex max-w-5xl flex-col gap-4 p-4">
   <div class="flex items-start gap-3">
     <div class="min-w-0 flex-1"><FiltersBar /></div>
-    {#if explore.stale}<OfflinePill />{/if}
+    {#if network.offline || explore.stale}<OfflinePill />{/if}
   </div>
 
   {#if explore.error && !explore.loading}

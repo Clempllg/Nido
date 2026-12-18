@@ -266,7 +266,6 @@
       "noVariants": "No GGUF files",
       "approximateHint": "Estimated from the model size. Open the model for exact numbers.",
       "bestVariant": "Best variant: {quant}",
-      "open": "Open {name}",
       "gated": "Gated",
       "installed": "Installed"
     },
@@ -319,7 +318,8 @@
       "verifying": "Verifying…",
       "starting": "Starting…",
       "showDownloads": "Show downloads",
-      "gatedWithToken": "This model is gated. Make sure you accepted its license on Hugging Face."
+      "gatedWithToken": "This model is gated. Make sure you accepted its license on Hugging Face.",
+      "selectedQuant": "Selected {quant}"
     },
     "installed": {
       "diskUsage": "{used} used by models · {free} free",
@@ -366,7 +366,7 @@
     },
     "general": {
       "defaultModel": "Default model",
-      "defaultModelHint": "Models you install will be selectable here.",
+      "defaultModelHint": "Used for new chats when \"New chats use\" is set to Default model.",
       "defaultModelNone": "None",
       "defaultPreset": "Default preset",
       "presets": {
@@ -456,9 +456,6 @@
       "notices": "Third-party notices",
       "viewNotices": "View notices",
       "logsOpenFailed": "The logs folder could not be opened."
-    },
-    "placeholder": {
-      "engine": "Context length, GPU layers and other engine options arrive with chat."
     },
     "models": {
       "folder": "Models folder",
@@ -612,7 +609,8 @@
     "thinking": "Thinking",
     "thinkingHint": "Let the model reason before it answers",
     "noModels": "No models installed yet.",
-    "estimateFailed": "Memory estimates are unavailable."
+    "estimateFailed": "Memory estimates are unavailable.",
+    "triggerLabel": "{model}. Choose a model"
   },
   "options": {
     "trigger": "Model options",

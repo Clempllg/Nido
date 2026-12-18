@@ -146,12 +146,18 @@
   }
 </script>
 
-<Popover bind:open={ui.modelPickerOpen} side="top" align="start" class="w-[22rem] p-0">
+<Popover
+  bind:open={ui.modelPickerOpen}
+  side="top"
+  align="start"
+  label={t('picker.label')}
+  class="w-[22rem] p-0"
+>
   {#snippet trigger({ props })}
     <button
       type="button"
       {...props}
-      aria-label={t('picker.label')}
+      aria-label={t('picker.triggerLabel', { model: current?.displayName ?? t('picker.trigger') })}
       class="inline-flex h-(--control-h) max-w-64 items-center gap-2 rounded-md px-2 text-sm text-fg-secondary transition-colors duration-(--dur-fast) ease-standard hover:bg-elevated hover:text-fg"
     >
       {#if loadingThis}
@@ -214,6 +220,7 @@
           {@const model = entry.model}
           {@const rating = ratingOf(model)}
           {@const speed = formatSpeed(estimates[model.id]?.tokensPerSecond ?? null)}
+          {@const highlighted = selectable[active]?.model.id === model.id}
           <!-- Keyboard use goes through the search field (arrows, Enter); rows are for pointers. -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <li
@@ -224,7 +231,7 @@
             class={cn(
               'flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-fg',
               entry.nested && 'pl-5',
-              selectable[active]?.model.id === model.id && 'bg-accent-subtle'
+              highlighted && 'bg-accent-subtle'
             )}
             onclick={() => choose(model)}
             onpointermove={() => (active = selectable.findIndex((s) => s.model.id === model.id))}
@@ -236,12 +243,19 @@
                 />{/if}
             </span>
             <span class="min-w-0 flex-1 truncate">{entry.nested ? '' : model.displayName}</span>
-            <span class="shrink-0 text-xs text-fg-secondary">{model.quant}</span>
+            <span class={cn('shrink-0 text-xs', highlighted ? 'text-fg' : 'text-fg-secondary')}>
+              {model.quant}
+            </span>
             {#if rating === 'wontFit'}
               <span class="shrink-0 text-xs text-wont-text">{t('picker.wontFit')}</span>
             {:else}
               {#if rating}<RatingBadge {rating} />{/if}
-              {#if speed}<span class="shrink-0 text-xs text-fg-secondary tabular-nums">
+              {#if speed}<span
+                  class={cn(
+                    'shrink-0 text-xs tabular-nums',
+                    highlighted ? 'text-fg' : 'text-fg-secondary'
+                  )}
+                >
                   {speed}
                 </span>{/if}
             {/if}

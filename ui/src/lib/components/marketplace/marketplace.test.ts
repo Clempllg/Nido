@@ -76,7 +76,7 @@ describe('ModelCard', () => {
     expect(screen.getByText('28 t/s')).toBeInTheDocument();
     expect(screen.getByText('1M downloads')).toBeInTheDocument();
     expect(ratings.get(summary.repoId)).toBeUndefined();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Open Qwen3-8B-GGUF' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: /Qwen3-8B-GGUF/ }));
     expect(onopen).toHaveBeenCalledWith(summary);
   });
 

@@ -71,10 +71,14 @@
               {/if}
             </span>
           </th>
-          <td class="px-2 py-2 whitespace-nowrap text-fg-secondary">
+          <td
+            class={cn('px-2 py-2 whitespace-nowrap', isSelected ? 'text-fg' : 'text-fg-secondary')}
+          >
             {formatBytes(variant.totalSize)}
           </td>
-          <td class="px-2 py-2 whitespace-nowrap text-fg-secondary">
+          <td
+            class={cn('px-2 py-2 whitespace-nowrap', isSelected ? 'text-fg' : 'text-fg-secondary')}
+          >
             {#if estimate}
               {formatApprox(
                 formatBytes(estimate.estimate.totalBytes),
@@ -84,7 +88,9 @@
               <Skeleton class="h-4 w-14" />
             {/if}
           </td>
-          <td class="px-2 py-2 whitespace-nowrap text-fg-secondary">
+          <td
+            class={cn('px-2 py-2 whitespace-nowrap', isSelected ? 'text-fg' : 'text-fg-secondary')}
+          >
             {#if estimate}
               {formatSpeed(estimate.estimate.tokensPerSecond, estimate.estimate.isApproximate) ??
                 t('marketplace.detail.speedUnknown')}
@@ -107,7 +113,9 @@
               size="sm"
               variant={isSelected ? 'primary' : 'ghost'}
               aria-pressed={isSelected}
-              aria-label={t('marketplace.detail.select', { quant: variant.quant })}
+              aria-label={isSelected
+                ? t('marketplace.detail.selectedQuant', { quant: variant.quant })
+                : t('marketplace.detail.select', { quant: variant.quant })}
               onclick={(e: MouseEvent) => {
                 e.stopPropagation();
                 onselect(variant.quant);

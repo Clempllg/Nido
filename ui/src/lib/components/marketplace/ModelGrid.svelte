@@ -14,7 +14,7 @@
 
 <ul aria-label={label} class="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-4">
   {#each entries as entry, i (entry.summary.repoId)}
-    <li class="flex">
+    <li class="nido-card flex">
       <ModelCard summary={entry.summary} rating={entry.rating} index={i} {onopen} />
     </li>
   {/each}

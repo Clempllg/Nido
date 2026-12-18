@@ -12,6 +12,13 @@ export default defineConfig({
     }),
     svelteTesting()
   ],
+  build: {
+    // The only chunk above 500 kB is shiki's C/C++ grammar (with its embedded GLSL, SQL and
+    // regular-expression grammars). It is loaded on demand the first time a C or C++ block is
+    // shown (lib/markdown/highlight.ts), so it is not part of startup: the limit is raised for
+    // it rather than dropping a language models use constantly. Every other chunk stays small.
+    chunkSizeWarningLimit: 900
+  },
   clearScreen: false,
   server: { port: 1420, strictPort: true, host: '127.0.0.1' },
   test: {

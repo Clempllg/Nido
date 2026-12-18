@@ -5,6 +5,7 @@
 </script>
 
 <div
+  role="region"
   aria-label={t('ui.notifications')}
   class="pointer-events-none fixed right-4 bottom-4 z-[60] flex flex-col items-end gap-2"
 >

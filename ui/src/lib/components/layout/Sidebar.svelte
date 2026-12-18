@@ -115,7 +115,7 @@
     <button
       type="button"
       onclick={openPicker}
-      aria-label={t('sidebar.runtime.open')}
+      aria-label="{statusText}. {t('sidebar.runtime.open')}"
       class="flex items-center gap-2 rounded-md px-2 py-(--row-py) text-sm text-fg-secondary transition-colors duration-(--dur-fast) ease-standard hover:bg-surface hover:text-fg"
     >
       <span
