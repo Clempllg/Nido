@@ -87,7 +87,7 @@
     use:appear
     data-message-id={message.id}
     class={cn(
-      'group my-4 text-base text-fg',
+      'group nido-answer my-4 text-base text-fg',
       !message.streaming && 'nido-message',
       matched && 'nido-match'
     )}

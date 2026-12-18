@@ -38,11 +38,15 @@
     <thead>
       <tr class="text-left text-xs text-fg-secondary">
         <th scope="col" class="px-2 py-1.5 font-medium">{t('marketplace.detail.columns.quant')}</th>
-        <th scope="col" class="px-2 py-1.5 font-medium">{t('marketplace.detail.columns.size')}</th>
-        <th scope="col" class="px-2 py-1.5 font-medium">
+        <th scope="col" class="px-2 py-1.5 text-right font-medium">
+          {t('marketplace.detail.columns.size')}
+        </th>
+        <th scope="col" class="px-2 py-1.5 text-right font-medium">
           {t('marketplace.detail.columns.memory')}
         </th>
-        <th scope="col" class="px-2 py-1.5 font-medium">{t('marketplace.detail.columns.speed')}</th>
+        <th scope="col" class="px-2 py-1.5 text-right font-medium">
+          {t('marketplace.detail.columns.speed')}
+        </th>
         <th scope="col" class="px-2 py-1.5 font-medium">
           {t('marketplace.detail.columns.rating')}
         </th>
@@ -72,12 +76,18 @@
             </span>
           </th>
           <td
-            class={cn('px-2 py-2 whitespace-nowrap', isSelected ? 'text-fg' : 'text-fg-secondary')}
+            class={cn(
+              'px-2 py-2 text-right whitespace-nowrap tabular-nums',
+              isSelected ? 'text-fg' : 'text-fg-secondary'
+            )}
           >
             {formatBytes(variant.totalSize)}
           </td>
           <td
-            class={cn('px-2 py-2 whitespace-nowrap', isSelected ? 'text-fg' : 'text-fg-secondary')}
+            class={cn(
+              'px-2 py-2 text-right whitespace-nowrap tabular-nums',
+              isSelected ? 'text-fg' : 'text-fg-secondary'
+            )}
           >
             {#if estimate}
               {formatApprox(
@@ -89,7 +99,10 @@
             {/if}
           </td>
           <td
-            class={cn('px-2 py-2 whitespace-nowrap', isSelected ? 'text-fg' : 'text-fg-secondary')}
+            class={cn(
+              'px-2 py-2 text-right whitespace-nowrap tabular-nums',
+              isSelected ? 'text-fg' : 'text-fg-secondary'
+            )}
           >
             {#if estimate}
               {formatSpeed(estimate.estimate.tokensPerSecond, estimate.estimate.isApproximate) ??

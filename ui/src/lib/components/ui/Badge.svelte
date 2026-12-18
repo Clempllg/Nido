@@ -11,12 +11,12 @@
   let { tone = 'neutral', class: className, children }: Props = $props();
 
   const tones = {
-    neutral: 'bg-surface text-fg-secondary',
+    neutral: 'bg-surface text-fg-secondary ring-1 ring-border ring-inset',
     accent: 'bg-accent-subtle text-accent-text',
-    good: 'bg-surface text-good-text',
-    fair: 'bg-surface text-fair-text',
-    poor: 'bg-surface text-poor-text',
-    wont: 'bg-surface text-wont-text'
+    good: 'bg-good-tint text-good-text ring-1 ring-good-edge ring-inset',
+    fair: 'bg-fair-tint text-fair-text ring-1 ring-fair-edge ring-inset',
+    poor: 'bg-poor-tint text-poor-text ring-1 ring-poor-edge ring-inset',
+    wont: 'bg-surface text-wont-text ring-1 ring-wont-edge ring-inset'
   } as const;
 </script>
 

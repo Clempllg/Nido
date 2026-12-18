@@ -30,7 +30,7 @@
   {onValueChange}
   aria-label={label}
   orientation="horizontal"
-  class={cn('relative inline-grid rounded-md bg-surface p-0.5', className)}
+  class={cn('relative isolate inline-grid rounded-md bg-surface p-0.5', className)}
   style="grid-template-columns: repeat({options.length}, minmax(0, 1fr))"
 >
   <span

@@ -71,7 +71,7 @@
 <div
   class={cn(
     'rounded-xl border border-border bg-surface transition-colors duration-(--dur-fast) ease-standard',
-    'focus-within:border-border-strong'
+    'focus-within:border-accent-text focus-within:ring-1 focus-within:ring-accent-text'
   )}
 >
   {#if disabledReason}
@@ -88,7 +88,7 @@
     disabled={!!disabledReason}
     {placeholder}
     aria-label={t('chat.composer.label')}
-    class="block max-h-60 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-base text-fg outline-none placeholder:text-fg-secondary disabled:opacity-50"
+    class="block max-h-60 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-base text-fg outline-none placeholder:text-fg-secondary disabled:opacity-50 nido-bare-focus"
   ></textarea>
   <div class="flex items-center gap-1 px-2 pb-2">
     <div class="flex min-w-0 flex-1 items-center gap-1">{@render controls?.()}</div>
