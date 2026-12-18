@@ -22,6 +22,11 @@ describe('t()', () => {
 });
 
 describe('errorMessage()', () => {
+  it('explains a rejected large file', () => {
+    expect(errorMessage({ code: 'DownloadFailed', details: 'large_file_rejected' })).toMatch(
+      /split variant/
+    );
+  });
   it('maps the OutOfMemory code to the actionable message from the spec', () => {
     expect(errorMessage({ code: 'OutOfMemory' })).toBe(
       'Not enough memory for this model. Try a smaller quantization like Q4_K_M or a shorter context.'

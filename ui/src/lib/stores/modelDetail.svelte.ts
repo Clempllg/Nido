@@ -38,6 +38,7 @@ class ModelDetailStore {
   stale = $derived(this.details?.stale ?? false);
 
   #generation = 0;
+  #userSelected = false;
 
   /** Opens the panel for a repository and loads details and estimates. */
   async show(summary: ModelSummary): Promise<void> {
@@ -49,6 +50,7 @@ class ModelDetailStore {
     this.error = null;
     this.estimateError = null;
     this.selectedQuant = null;
+    this.#userSelected = false;
     this.contextLength = settings.value.engine.estimateContextLength;
     this.loading = true;
     try {
@@ -58,6 +60,28 @@ class ModelDetailStore {
       ]);
       if (generation !== this.#generation) return;
       this.details = details;
+      // Prefer a split download when the automatic choice is a large single file,
+      // provided the alternative has at least the same device-fit rating.
+      const chosen = details.variants.find((v) => v.quant === this.selectedQuant);
+      const chosenEstimate = this.estimates.find((e) => e.quant === this.selectedQuant);
+      const tiers: Record<string, number> = { good: 3, fair: 2, poor: 1, wontFit: 0 };
+      if (
+        !this.#userSelected &&
+        chosenEstimate?.recommended &&
+        chosen?.files.length === 1 &&
+        chosen.files[0].size >= 50_000_000_000
+      ) {
+        const tier = tiers[chosenEstimate.estimate.rating] ?? -1;
+        const split = this.estimates.find(
+          (e) =>
+            (tiers[e.estimate.rating] ?? -1) >= tier &&
+            details.variants.some(
+              (v) =>
+                v.quant === e.quant && v.files.length > 1 && v.files.every((f) => f.split !== null)
+            )
+        );
+        if (split) this.selectedQuant = split.quant;
+      }
       this.summary = details.summary;
     } catch (error) {
       if (generation !== this.#generation) return;
@@ -73,6 +97,7 @@ class ModelDetailStore {
   }
 
   select(quant: Quant): void {
+    this.#userSelected = true;
     this.selectedQuant = quant;
   }
 
