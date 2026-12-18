@@ -1,8 +1,31 @@
-# Nido
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/branding/nido-logo-white.svg">
+    <img src="docs/branding/nido-logo.svg" alt="Nido" width="320">
+  </picture>
+</h1>
+
+<p align="center">
+  <strong>Discover, download and chat with local LLMs on your Mac.</strong><br>
+  Nido rates every model for your machine before you download it.
+</p>
+
+<p align="center">
+  <img alt="Platform: macOS, Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-0a60d0">
+  <img alt="License: MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-0a60d0">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="#contributing">Contributing</a>
+</p>
 
 Nido is a simple way to discover local LLMs and use them: find a model, download it, and chat
-with it on your Mac. Nido tells you how well every model will run on your machine
-(**Good / Fair / Poor / Won't fit**) before you download it.
+with it on your Mac. Every model gets a rating for your hardware
+(**Good / Fair / Poor / Won't fit**) before you download it, so you never pull 20 GB for
+something that will not run.
 
 Nido is an open-source macOS app for Apple Silicon. Models come from Hugging Face (GGUF), and
 chats run entirely on your Mac through a bundled [llama.cpp](https://github.com/ggml-org/llama.cpp)
@@ -125,8 +148,8 @@ Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 ### Name and logo
 
 The licenses above apply to the source code only. The name "Nido" and the Nido logo and app
-icon (`src-tauri/icons/`) are not covered by them: all rights reserved. The icon files are
-included solely so that the project can be built from source. You may not use the name or the
+icon (`src-tauri/icons/`, `docs/branding/`) are not covered by them: all rights reserved. The
+files are included solely so that the project can be built from source and documented. You may not use the name or the
 logo to identify a fork, a modified build, or any product or service that is not the official
 Nido, without prior written permission. Referring to the project by name (for example, "based
 on Nido") is fine.
