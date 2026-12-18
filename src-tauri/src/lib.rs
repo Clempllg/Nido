@@ -57,7 +57,10 @@ pub fn run() {
             });
             // The Hugging Face token lives in the macOS Keychain only (SPEC §10).
             let secrets: Arc<dyn SecretStore> = Arc::new(KeychainStore::hf_token());
-            let token = secrets.get().unwrap_or(None);
+            let token = secrets.get().unwrap_or_else(|_| {
+                tracing::warn!("could not read the Hugging Face token from the Keychain");
+                None
+            });
             let hf = HfClient::new(token).map_err(|e| e.to_string())?;
             let catalog = CatalogService::new(Arc::clone(&db), Arc::clone(&hardware), hf.clone());
             let settings = Arc::new(SettingsService::new(Arc::clone(&db), &data_dir));
@@ -217,5 +220,29 @@ mod tests {
     #[test]
     fn core_is_linked() {
         assert!(!super::core_version().is_empty());
+    }
+
+    #[test]
+    fn the_webview_runs_under_a_strict_csp() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"]
+            .as_str()
+            .expect("tauri.conf.json must set a CSP");
+        for needed in [
+            "default-src 'self'",
+            "object-src 'none'",
+            "script-src 'self'",
+        ] {
+            assert!(csp.contains(needed), "missing {needed}");
+        }
+        for forbidden in ["unsafe-eval", "https:", " * ", "data: http"] {
+            assert!(!csp.contains(forbidden), "CSP must not contain {forbidden}");
+        }
+        let scripts = csp
+            .split(';')
+            .find(|d| d.trim().starts_with("script-src "))
+            .unwrap();
+        assert!(!scripts.contains("unsafe-inline"));
     }
 }
