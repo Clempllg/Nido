@@ -139,6 +139,39 @@ impl ModelsService {
             .collect())
     }
 
+    /// Estimates every available installed model against `env` from the metadata stored at
+    /// install time: no network access, unlike the catalog estimates.
+    pub async fn estimate_installed(
+        &self,
+        env: EstimateEnv,
+        context_length: u32,
+    ) -> Result<Vec<super::InstalledEstimate>, ModelsError> {
+        let records = self
+            .blocking(|db| Ok(installed_models_repo::list(db)?))
+            .await?;
+        Ok(records
+            .into_iter()
+            .filter(|r| r.available)
+            .filter_map(|r| {
+                let estimate = estimate(
+                    &EstimateInput {
+                        metadata: &r.metadata,
+                        weights_bytes: r.total_bytes,
+                        context_length,
+                        kv_cache_type: KvCacheType::F16,
+                        is_approximate: false,
+                    },
+                    &env,
+                )
+                .ok()?;
+                Some(super::InstalledEstimate {
+                    model_id: r.id,
+                    estimate,
+                })
+            })
+            .collect())
+    }
+
     /// Reads one installed model record.
     pub async fn get(&self, id: &str) -> Result<InstalledRecord, ModelsError> {
         let key = id.to_string();
@@ -412,6 +445,29 @@ mod tests {
         let rated = svc.list(Some(env), 8192).await.unwrap();
         assert!(rated[0].rating.is_some());
         assert_eq!(rated[0].architecture, "llama");
+    }
+
+    #[tokio::test]
+    async fn live_estimates_use_stored_metadata_and_skip_missing_models() {
+        let (svc, db) = service();
+        installed_models_repo::upsert(&db, &record("a/b:Q4_K_M", 1)).unwrap();
+        let mut gone = record("a/c:Q4_K_M", 2);
+        gone.available = false;
+        installed_models_repo::upsert(&db, &gone).unwrap();
+        let roomy = EstimateEnv {
+            budget_bytes: 8 << 30,
+            bandwidth_gbps: Some(100.0),
+        };
+        let tight = EstimateEnv {
+            budget_bytes: 1,
+            ..roomy
+        };
+        let ok = svc.estimate_installed(roomy, 4096).await.unwrap();
+        assert_eq!(ok.len(), 1);
+        assert_eq!(ok[0].model_id, "a/b:Q4_K_M");
+        assert_ne!(ok[0].estimate.rating, crate::estimate::Rating::WontFit);
+        let none = svc.estimate_installed(tight, 4096).await.unwrap();
+        assert_eq!(none[0].estimate.rating, crate::estimate::Rating::WontFit);
     }
 
     #[test]

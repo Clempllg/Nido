@@ -121,6 +121,7 @@ pub fn run() {
             commands::models::list_installed_models,
             commands::models::delete_model,
             commands::models::reveal_model_in_finder,
+            commands::models::estimate_installed_models,
             commands::models::get_disk_usage,
             commands::models::reveal_models_directory,
             commands::models::pick_models_directory,

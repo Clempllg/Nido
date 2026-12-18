@@ -94,6 +94,17 @@ pub struct InstalledModel {
     pub supports_thinking: bool,
 }
 
+/// The live estimate of one installed model (model picker).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct InstalledEstimate {
+    /// Installed model id.
+    pub model_id: String,
+    /// Estimate against the live memory budget.
+    pub estimate: crate::estimate::Estimate,
+}
+
 /// Disk usage of the models folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
