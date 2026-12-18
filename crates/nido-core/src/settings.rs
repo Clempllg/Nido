@@ -18,6 +18,8 @@ pub const SETTINGS_VERSION: u32 = 1;
 /// Accepted context lengths bounds for the engine.
 const MIN_CONTEXT: u32 = 512;
 const MAX_CONTEXT: u32 = 1_048_576;
+/// Upper bound for an explicit thread count.
+const MAX_THREADS: u32 = 1024;
 
 /// Light/dark preference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
@@ -412,7 +414,18 @@ impl Settings {
             .engine
             .estimate_context_length
             .clamp(MIN_CONTEXT, MAX_CONTEXT);
-        if self.models.directory.trim().is_empty() {
+        if let ThreadsSetting::Count(n) = &mut self.engine.threads {
+            *n = (*n).clamp(1, MAX_THREADS);
+        }
+        // A zero batch size is meaningless: fall back to the engine default.
+        if self.engine.batch_size == Some(0) {
+            self.engine.batch_size = None;
+        }
+        // A relative folder would resolve against whatever the working directory is.
+        if self.models.directory.trim().is_empty()
+            || self.models.directory.contains('\0')
+            || !Path::new(&self.models.directory).is_absolute()
+        {
             self.models.directory = defaults.models.directory.clone();
         }
         if self.ui.last_settings_section.trim().is_empty() {
@@ -561,6 +574,24 @@ mod tests {
         let restored = Settings::from_stored(&saved, &defaults);
         assert!(!restored.general.continue_generation_in_background);
         assert!(restored.general.launch_at_login);
+    }
+
+    #[test]
+    fn sanitize_rejects_degenerate_engine_and_folder_values() {
+        let d = defaults();
+        let s = d
+            .apply_patch(
+                &json!({"engine": {"threads": 0, "batchSize": 0}, "models": {"directory": "relative/dir"}}),
+                &d,
+            )
+            .unwrap();
+        assert_eq!(s.engine.threads, ThreadsSetting::Count(1));
+        assert_eq!(s.engine.batch_size, None);
+        assert_eq!(s.models.directory, d.models.directory);
+        let s = d
+            .apply_patch(&json!({"engine": {"threads": 999999}}), &d)
+            .unwrap();
+        assert_eq!(s.engine.threads, ThreadsSetting::Count(MAX_THREADS));
     }
 
     #[test]

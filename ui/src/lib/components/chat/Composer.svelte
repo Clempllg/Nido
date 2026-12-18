@@ -166,17 +166,27 @@
     focus();
   }
 
+  // Files picked or pasted while a read is in flight wait their turn instead of being dropped.
+  let sourceQueue: File[] = [];
+
   async function attachSources(files: File[]) {
+    sourceQueue.push(...files);
     if (readingFiles) return;
     readingFiles = true;
-    const results = await Promise.allSettled(files.map(readSourceFile));
-    for (const result of results) {
-      if (result.status === 'fulfilled') snippets.push({ ...result.value, id: nextId++ });
+    let failed = false;
+    try {
+      while (sourceQueue.length > 0) {
+        const batch = sourceQueue.splice(0);
+        const results = await Promise.allSettled(batch.map(readSourceFile));
+        for (const result of results) {
+          if (result.status === 'fulfilled') snippets.push({ ...result.value, id: nextId++ });
+          else failed = true;
+        }
+      }
+    } finally {
+      fileError = failed ? t('chat.snippets.fileError') : '';
+      readingFiles = false;
     }
-    fileError = results.some((result) => result.status === 'rejected')
-      ? t('chat.snippets.fileError')
-      : '';
-    readingFiles = false;
   }
 
   /** Grows the textarea from 1 to 10 lines, then scrolls. */
@@ -232,15 +242,15 @@
     </div>
   {/if}
   <div class="flex flex-wrap gap-2 px-4 pt-3 empty:hidden">
-    {#each images as image (image.id)}
+    {#each images as image, n (image.id)}
       <div class="relative" transition:scaleFade={{ start: 0.92 }}>
         <img
           src={image.source}
-          alt={t('chat.composer.attachedImage')}
+          alt={t('chat.composer.attachedImage', { n: n + 1 })}
           class="size-20 rounded-md object-cover"
         />
         <IconButton
-          label={t('chat.composer.removeImage')}
+          label={t('chat.composer.removeImage', { n: n + 1 })}
           class="absolute end-0 top-0 bg-surface"
           disabled={sending}
           onclick={() => {

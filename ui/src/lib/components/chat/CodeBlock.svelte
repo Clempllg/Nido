@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { Check, Copy } from '@lucide/svelte';
   import { t } from '#lib/i18n/t';
   import { highlight } from '#lib/markdown/highlight';
@@ -25,6 +26,8 @@
     });
     return () => (current = false);
   });
+
+  onDestroy(() => clearTimeout(timer));
 
   async function copy() {
     try {

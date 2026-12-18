@@ -187,6 +187,33 @@ mod tests {
     }
 
     #[test]
+    fn search_treats_like_wildcards_literally() {
+        let db = Database::open_in_memory().unwrap();
+        insert(&db, &chat("a", 1)).unwrap();
+        for (id, text) in [
+            ("m1", "100% sure"),
+            ("m2", "a_b"),
+            ("m3", "axb"),
+            ("m4", "c:\\d"),
+        ] {
+            let mut m = message("a", id, 1);
+            m.content = text.into();
+            messages_repo::insert(&db, &m).unwrap();
+        }
+        let hits = |q: &str| -> Vec<String> {
+            messages_repo::search(&db, q, 50)
+                .unwrap()
+                .into_iter()
+                .filter_map(|r| r.message_id)
+                .collect()
+        };
+        assert_eq!(hits("%"), ["m1"]);
+        assert_eq!(hits("a_b"), ["m2"]);
+        assert_eq!(hits("\\"), ["m4"]);
+        assert_eq!(hits("sure"), ["m1"]);
+    }
+
+    #[test]
     fn crud_listing_and_cascade() {
         let db = Database::open_in_memory().unwrap();
         insert(&db, &chat("a", 1)).unwrap();

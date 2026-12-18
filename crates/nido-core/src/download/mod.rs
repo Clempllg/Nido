@@ -6,6 +6,8 @@
 //! - SHA-256 is computed while streaming (an existing `.part` is re-hashed first) and compared
 //!   with the digest published by Hugging Face; a mismatch deletes the file and fails the job
 //!   with `ChecksumMismatch`.
+//!   Files without an LFS digest (no `sha256` in the listing) are verified by size only: the
+//!   engine guarantees the byte count matches, but cannot detect corruption of equal length.
 //! - Jobs are persisted in SQLite. After a restart every unfinished job comes back `Paused`;
 //!   nothing downloads until the user resumes.
 
@@ -292,7 +294,7 @@ impl DownloadManager {
             }
         }
         let models_dir = inner.current_models_dir();
-        let total: u64 = files.iter().map(|f| f.size).sum();
+        let total = files.iter().fold(0u64, |t, f| t.saturating_add(f.size));
         inner.check_disk_space(&models_dir, total)?;
         let job = DownloadJob {
             id: inner.next_id(),
@@ -632,19 +634,38 @@ impl Inner {
     ) -> Result<(), DownloadError> {
         let target_root = models_dir.join(&job.repo_id);
         let mut installed = Vec::new();
+        // `(verified file, final place)` of every part moved so far, to undo a failed install.
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
         for file in &job.files {
-            let rel = safe_relative(&file.path)?;
-            let src = with_suffix(&dir.join(&rel), ".done");
-            let dest = target_root.join(&rel);
-            if let Some(parent) = dest.parent() {
-                tokio::fs::create_dir_all(parent).await?;
+            let step = async {
+                let rel = safe_relative(&file.path)?;
+                let src = with_suffix(&dir.join(&rel), ".done");
+                let dest = target_root.join(&rel);
+                if let Some(parent) = dest.parent() {
+                    tokio::fs::create_dir_all(parent).await?;
+                }
+                tokio::fs::rename(&src, &dest).await?;
+                Ok::<_, DownloadError>((src, dest))
             }
-            tokio::fs::rename(&src, &dest).await?;
-            installed.push(InstalledFile {
-                path: dest.to_string_lossy().into_owned(),
-                size: file.size,
-                sha256: file.sha256.clone(),
-            });
+            .await;
+            match step {
+                Ok((src, dest)) => {
+                    installed.push(InstalledFile {
+                        path: dest.to_string_lossy().into_owned(),
+                        size: file.size,
+                        sha256: file.sha256.clone(),
+                    });
+                    moved.push((src, dest));
+                }
+                Err(e) => {
+                    // All or nothing: put the earlier parts back so a retry does not
+                    // download them again and no half model stays in the models folder.
+                    for (src, dest) in moved.iter().rev() {
+                        let _ = tokio::fs::rename(dest, src).await;
+                    }
+                    return Err(e);
+                }
+            }
         }
         let first = installed
             .first()
@@ -734,17 +755,7 @@ pub(crate) fn safe_relative(path: &str) -> Result<PathBuf, DownloadError> {
 }
 
 fn validate_request(repo_id: &str, files: &[GgufFile]) -> Result<(), DownloadError> {
-    let mut parts = repo_id.split('/');
-    let valid_repo = match (parts.next(), parts.next(), parts.next()) {
-        (Some(a), Some(b), None) => {
-            [a, b]
-                .iter()
-                .all(|s| !s.is_empty() && *s != "." && *s != ".." && !s.contains(['\\', '\0']))
-                && !a.starts_with('.')
-        }
-        _ => false,
-    };
-    if !valid_repo {
+    if !crate::catalog::is_valid_repo_id(repo_id) || repo_id.starts_with('.') {
         return Err(DownloadError::InvalidInput(format!(
             "invalid repository id `{repo_id}`"
         )));

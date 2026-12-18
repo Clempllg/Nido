@@ -11,7 +11,7 @@
     percent,
     remainingSeconds
   } from '#lib/utils/format';
-  import { Badge, IconButton, ProgressBar } from '../ui';
+  import { Badge, ConfirmDialog, IconButton, ProgressBar } from '../ui';
 
   interface Props {
     job: DownloadJob;
@@ -19,31 +19,38 @@
 
   let { job }: Props = $props();
 
-  const state = $derived(job.state);
+  const status = $derived(job.state);
   const name = $derived(downloadName(job));
   const bytes = $derived(
-    state.kind === 'downloading' || state.kind === 'paused'
-      ? { done: state.downloaded, total: state.total }
+    status.kind === 'downloading' || status.kind === 'paused'
+      ? { done: status.downloaded, total: status.total }
       : null
   );
   const progress = $derived(
-    state.kind === 'verifying'
+    status.kind === 'verifying'
       ? null
       : bytes
         ? percent(bytes.done, bytes.total)
-        : state.kind === 'queued'
+        : status.kind === 'queued'
           ? 0
           : 100
   );
   const showBar = $derived(
-    state.kind === 'downloading' ||
-      state.kind === 'paused' ||
-      state.kind === 'verifying' ||
-      state.kind === 'queued'
+    status.kind === 'downloading' ||
+      status.kind === 'paused' ||
+      status.kind === 'verifying' ||
+      status.kind === 'queued'
   );
+  // Cancelling deletes the part already downloaded: ask once there is something to lose.
+  let confirmingCancel = $state(false);
+  const hasProgress = $derived(bytes !== null && bytes.done > 0);
+  function cancel() {
+    if (hasProgress) confirmingCancel = true;
+    else void downloads.cancel(job.id);
+  }
   const eta = $derived(
-    state.kind === 'downloading'
-      ? formatDuration(remainingSeconds(state.downloaded, state.total, state.bytesPerSecond))
+    status.kind === 'downloading'
+      ? formatDuration(remainingSeconds(status.downloaded, status.total, status.bytesPerSecond))
       : null
   );
   const sizes = $derived(
@@ -53,31 +60,31 @@
   );
 </script>
 
-<li class="flex flex-col gap-1.5 px-3 py-3" data-state={state.kind}>
+<li class="flex flex-col gap-1.5 px-3 py-3" data-state={status.kind}>
   <div class="flex items-center gap-2">
     <div class="flex min-w-0 flex-1 items-center gap-2">
       <p class="truncate text-sm font-medium text-fg" title={job.repoId}>{name}</p>
       <Badge>{job.quant}</Badge>
     </div>
-    {#if state.kind === 'downloading' || state.kind === 'queued'}
+    {#if status.kind === 'downloading' || status.kind === 'queued'}
       <IconButton label={t('downloads.pause')} size="sm" onclick={() => downloads.pause(job.id)}>
         <Pause class="size-4" aria-hidden="true" />
       </IconButton>
-    {:else if state.kind === 'paused'}
+    {:else if status.kind === 'paused'}
       <IconButton label={t('downloads.resume')} size="sm" onclick={() => downloads.resume(job.id)}>
         <Play class="size-4" aria-hidden="true" />
       </IconButton>
-    {:else if state.kind === 'failed'}
+    {:else if status.kind === 'failed'}
       <IconButton label={t('downloads.retry')} size="sm" onclick={() => downloads.resume(job.id)}>
         <RotateCw class="size-4" aria-hidden="true" />
       </IconButton>
     {/if}
-    {#if state.kind === 'completed'}
+    {#if status.kind === 'completed'}
       <IconButton label={t('downloads.dismiss')} size="sm" onclick={() => downloads.cancel(job.id)}>
         <X class="size-4" aria-hidden="true" />
       </IconButton>
-    {:else if state.kind !== 'verifying'}
-      <IconButton label={t('downloads.cancel')} size="sm" onclick={() => downloads.cancel(job.id)}>
+    {:else if status.kind !== 'verifying'}
+      <IconButton label={t('downloads.cancel')} size="sm" onclick={cancel}>
         <X class="size-4" aria-hidden="true" />
       </IconButton>
     {/if}
@@ -88,25 +95,37 @@
   {/if}
 
   <p class="flex flex-wrap items-center gap-x-2 text-xs text-fg-secondary tabular-nums">
-    {#if state.kind === 'downloading'}
+    {#if status.kind === 'downloading'}
       <span>{sizes}</span>
-      {#if state.bytesPerSecond > 0}<span>{formatRate(state.bytesPerSecond)}</span>{/if}
+      {#if status.bytesPerSecond > 0}<span>{formatRate(status.bytesPerSecond)}</span>{/if}
       {#if eta}<span>{t('downloads.eta', { time: eta })}</span>{/if}
-    {:else if state.kind === 'paused'}
+    {:else if status.kind === 'paused'}
       <span>{t('downloads.state.paused')} · {sizes}</span>
-    {:else if state.kind === 'queued'}
+    {:else if status.kind === 'queued'}
       <span>{t('downloads.state.queued')}</span>
-    {:else if state.kind === 'verifying'}
+    {:else if status.kind === 'verifying'}
       <span>{t('downloads.state.verifying')}</span>
-    {:else if state.kind === 'completed'}
+    {:else if status.kind === 'completed'}
       <span class="inline-flex items-center gap-1 text-good-text">
         <Check class="size-3" aria-hidden="true" />
         {t('downloads.state.installed')}
       </span>
-    {:else if state.kind === 'failed'}
-      <span role="alert" class="text-poor-text">{errorMessage(state.error)}</span>
+    {:else if status.kind === 'failed'}
+      <span role="alert" class="text-poor-text">{errorMessage(status.error)}</span>
     {:else}
       <span>{t('downloads.state.cancelled')}</span>
     {/if}
   </p>
 </li>
+
+<ConfirmDialog
+  open={confirmingCancel}
+  title={t('downloads.cancelConfirm.title', { name })}
+  description={t('downloads.cancelConfirm.description', { size: formatBytes(bytes?.done ?? 0) })}
+  confirmLabel={t('downloads.cancelConfirm.confirm')}
+  onconfirm={() => {
+    confirmingCancel = false;
+    void downloads.cancel(job.id);
+  }}
+  oncancel={() => (confirmingCancel = false)}
+/>

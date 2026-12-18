@@ -116,12 +116,12 @@ describe('Composer', () => {
     await fireEvent.paste(screen.getByRole('textbox'), {
       clipboardData: { files: [file], getData: () => '' }
     });
-    expect(await screen.findByRole('img', { name: 'Attached image' })).toBeVisible();
+    expect(await screen.findByRole('img', { name: 'Attached image 1' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Send' }));
     expect(onsend).toHaveBeenCalledWith('', ['data:image/png;base64,aW1hZ2U=']);
-    expect(screen.getByRole('img', { name: 'Attached image' })).toBeVisible();
+    expect(screen.getByRole('img', { name: 'Attached image 1' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(screen.queryByRole('img', { name: 'Attached image' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('img', { name: 'Attached image 1' })).toBeNull());
   });
 
   it('removes the last image preview when its remove button is clicked', async () => {
@@ -130,8 +130,8 @@ describe('Composer', () => {
     await fireEvent.paste(screen.getByRole('textbox'), {
       clipboardData: { files: [file], getData: () => '' }
     });
-    const preview = await screen.findByRole('img', { name: 'Attached image' });
-    await user.click(screen.getByRole('button', { name: 'Remove image' }));
+    const preview = await screen.findByRole('img', { name: 'Attached image 1' });
+    await user.click(screen.getByRole('button', { name: 'Remove image 1' }));
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     await waitFor(() => expect(preview).not.toBeInTheDocument());
     expect(onsend).not.toHaveBeenCalled();

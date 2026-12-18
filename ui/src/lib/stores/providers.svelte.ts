@@ -19,6 +19,11 @@ import { ui } from './ui.svelte';
 
 export type ModelsState = 'idle' | 'loading' | 'ready' | 'error';
 
+/** Keeps the first entry of each model id: a server may list one twice, and ids key the lists. */
+export function uniqueById(models: ProviderModel[]): ProviderModel[] {
+  return models.filter((m, i) => models.findIndex((other) => other.id === m.id) === i);
+}
+
 /**
  * External model providers (Ollama, OpenAI-compatible servers). Nido's own runtime is not a
  * provider here: it is the implicit "no provider" (`null`) everywhere ids are used.
@@ -142,7 +147,7 @@ class ProvidersStore {
     if (this.modelsState[id] === 'loading') return;
     this.modelsState[id] = 'loading';
     try {
-      this.modelsById[id] = await listProviderModels(id);
+      this.modelsById[id] = uniqueById(await listProviderModels(id));
       this.modelsState[id] = 'ready';
       this.modelsError[id] = undefined;
     } catch (error) {

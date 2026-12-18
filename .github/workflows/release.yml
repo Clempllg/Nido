@@ -15,7 +15,26 @@ permissions:
   contents: read
 
 jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check CHANGELOG has an entry for this version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! grep -Eq "^## \[?${version//./\\.}\]?( |$)" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## $version' section"
+            exit 1
+          fi
+
+      - name: Dependency policy (licenses, sources, advisories)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check licenses sources advisories
+
   dmg:
+    needs: checks
     runs-on: macos-14
     timeout-minutes: 90
     permissions:
@@ -26,13 +45,19 @@ jobs:
       - name: Check the tag matches the app version
         run: |
           tag="${GITHUB_REF_NAME#v}"
-          version="$(node -p "require('./package.json').version")"
-          if [ "$tag" != "$version" ]; then
-            echo "::error::tag v$tag does not match package.json version $version"
-            exit 1
-          fi
+          pkg="$(node -p "require('./package.json').version")"
+          tauri="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          cargo="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p;}' Cargo.toml)"
+          for v in "$pkg" "$tauri" "$cargo"; do
+            if [ "$tag" != "$v" ]; then
+              echo "::error::tag v$tag does not match versions (package.json=$pkg, tauri.conf.json=$tauri, Cargo.toml=$cargo)"
+              exit 1
+            fi
+          done
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -60,7 +85,7 @@ jobs:
       - name: Checksums
         run: |
           mkdir dist
-          cp target/release/bundle/dmg/*.dmg dist/
+          cp target/release/bundle/dmg/Nido_*_aarch64.dmg dist/
           cd dist
           shasum -a 256 ./*.dmg | tee SHA256SUMS.txt
 

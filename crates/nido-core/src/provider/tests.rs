@@ -225,3 +225,22 @@ fn same_server_treats_localhost_and_loopback_alike() {
         "http://127.0.0.1:11434"
     ));
 }
+
+#[tokio::test]
+async fn oversized_model_lists_are_rejected() {
+    let server = MockServer::start().await;
+    let big = format!(
+        r#"{{"models":[],"pad":"{}"}}"#,
+        "x".repeat(client::MAX_RESPONSE_BYTES + 1)
+    );
+    Mock::given(method("GET"))
+        .and(path("/api/tags"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(big, "application/json"))
+        .mount(&server)
+        .await;
+    let http = reqwest::Client::new();
+    let err = client::list_models(&http, ProviderKind::Ollama, &server.uri(), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ProviderError::Unexpected(m) if m.contains("too large")));
+}

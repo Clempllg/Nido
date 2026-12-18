@@ -25,8 +25,8 @@ use tokio::sync::watch;
 
 pub use chat::{ChatMessage, ChatRequest, ChatStream, StreamItem};
 pub use server::{
-    free_port, kill_stale_server, BoxFuture, Endpoint, LaunchSpec, ProcessLauncher, ServerHandle,
-    ServerLauncher, StderrRing, STDERR_LINES,
+    free_port, kill_stale_server, looks_like_bind_failure, BoxFuture, Endpoint, LaunchSpec,
+    ProcessLauncher, ServerHandle, ServerLauncher, StderrRing, STDERR_LINES,
 };
 pub use sse::{parse_payload, ChunkInfo, Payload, SseParser, Timings};
 pub use state::{looks_like_oom, RuntimeError, RuntimeState};
@@ -57,6 +57,9 @@ impl Default for RuntimeConfig {
         }
     }
 }
+
+/// Launch attempts after a port bind failure.
+const MAX_BIND_RETRIES: u32 = 3;
 
 /// A model to load.
 #[derive(Debug, Clone)]
@@ -106,6 +109,11 @@ impl Runtime {
     pub fn new(launcher: Arc<dyn ServerLauncher>, config: RuntimeConfig) -> Self {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(5))
+            // Servers are on this Mac or the local network: never route them through a system
+            // proxy, and never follow a redirect (it would resend the conversation and the
+            // API key elsewhere).
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap_or_default();
         Self {
@@ -310,63 +318,72 @@ impl Runtime {
             started_at_ms: u64::try_from(now_ms()).unwrap_or(0),
             estimated_ms,
         });
-        let handle = Arc::new(
-            self.inner
-                .launcher
-                .launch(LaunchSpec {
-                    model_path: request.model_path.clone(),
-                    mmproj_path: request.mmproj_path.clone(),
-                    load_options: request.options.clone(),
-                })
-                .await?,
-        );
-        let instance = self.inner.instances.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Ok(mut running) = self.inner.running.lock() {
-            *running = Some(Running {
-                instance,
-                request: request.clone(),
-                handle: Arc::clone(&handle),
-            });
-        }
-        let health = format!("{}/health", handle.endpoint.base_url);
-        let deadline = Instant::now() + self.inner.config.health_timeout;
-        loop {
-            if !self.is_current(token) {
-                self.stop_running().await;
-                return Err(RuntimeError::Superseded);
-            }
-            if handle.has_exited() {
-                let tail = handle.stderr.tail(40);
-                self.take_running();
-                return Err(if looks_like_oom(&tail) {
-                    RuntimeError::OutOfMemory(last_lines(&tail, 6))
-                } else {
-                    RuntimeError::LoadFailed(format!(
-                        "llama-server exited during load: {}",
-                        last_lines(&tail, 6)
-                    ))
+        let mut attempt = 0;
+        let (handle, instance) = 'launch: loop {
+            let handle = Arc::new(
+                self.inner
+                    .launcher
+                    .launch(LaunchSpec {
+                        model_path: request.model_path.clone(),
+                        mmproj_path: request.mmproj_path.clone(),
+                        load_options: request.options.clone(),
+                    })
+                    .await?,
+            );
+            let instance = self.inner.instances.fetch_add(1, Ordering::SeqCst) + 1;
+            if let Ok(mut running) = self.inner.running.lock() {
+                *running = Some(Running {
+                    instance,
+                    request: request.clone(),
+                    handle: Arc::clone(&handle),
                 });
             }
-            let healthy = self
-                .inner
-                .http
-                .get(&health)
-                .timeout(Duration::from_secs(2))
-                .send()
-                .await
-                .map(|r| r.status().as_u16() == 200)
-                .unwrap_or(false);
-            if healthy {
-                break;
+            let health = format!("{}/health", handle.endpoint.base_url);
+            let deadline = Instant::now() + self.inner.config.health_timeout;
+            loop {
+                if !self.is_current(token) {
+                    self.stop_running().await;
+                    return Err(RuntimeError::Superseded);
+                }
+                if handle.has_exited() {
+                    let tail = handle.stderr.tail(40);
+                    self.take_running();
+                    // The port picked by the launcher was taken meanwhile: try another one.
+                    if looks_like_bind_failure(&tail) && attempt < MAX_BIND_RETRIES {
+                        attempt += 1;
+                        tracing::warn!(attempt, "llama-server could not bind its port, retrying");
+                        continue 'launch;
+                    }
+                    return Err(if looks_like_oom(&tail) {
+                        RuntimeError::OutOfMemory(last_lines(&tail, 6))
+                    } else {
+                        RuntimeError::LoadFailed(format!(
+                            "llama-server exited during load: {}",
+                            last_lines(&tail, 6)
+                        ))
+                    });
+                }
+                let healthy = self
+                    .inner
+                    .http
+                    .get(&health)
+                    .timeout(Duration::from_secs(2))
+                    .send()
+                    .await
+                    .map(|r| r.status().as_u16() == 200)
+                    .unwrap_or(false);
+                if healthy {
+                    break 'launch (handle, instance);
+                }
+                if Instant::now() >= deadline {
+                    self.stop_running().await;
+                    return Err(RuntimeError::LoadFailed(
+                        "timed out waiting for llama-server to become healthy".into(),
+                    ));
+                }
+                tokio::time::sleep(self.inner.config.health_interval).await;
             }
-            if Instant::now() >= deadline {
-                self.stop_running().await;
-                return Err(RuntimeError::LoadFailed(
-                    "timed out waiting for llama-server to become healthy".into(),
-                ));
-            }
-            tokio::time::sleep(self.inner.config.health_interval).await;
-        }
+        };
         if !self.is_current(token) {
             self.stop_running().await;
             return Err(RuntimeError::Superseded);

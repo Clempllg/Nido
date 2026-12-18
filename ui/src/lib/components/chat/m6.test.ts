@@ -132,6 +132,25 @@ describe('MessageItem', () => {
     expect(screen.getByRole('button', { name: 'Thoughts' })).toBeInTheDocument();
   });
 
+  it('renders only PNG and JPEG data URLs as images, with numbered names', () => {
+    render(Host, {
+      component: MessageItem,
+      childProps: {
+        message: answer({
+          role: 'user',
+          images: [
+            'data:image/png;base64,AAAA',
+            'https://example.com/x.png',
+            'data:image/svg+xml;base64,AAAA'
+          ]
+        })
+      }
+    });
+    expect(screen.getByRole('img', { name: 'Attached image 1' })).toBeInTheDocument();
+    expect(screen.getAllByRole('img')).toHaveLength(1);
+    expect(screen.getAllByText('Image unavailable')).toHaveLength(2);
+  });
+
   it('offers Regenerate only on the last answer', () => {
     const { unmount } = render(Host, {
       component: MessageItem,
@@ -499,5 +518,20 @@ describe('Engine settings', () => {
     await waitFor(() => expect(settings.value.engine.gpuLayers).toBe(99));
     await user.click(screen.getByRole('radio', { name: 'On' }));
     await waitFor(() => expect(settings.value.engine.flashAttention).toBe('on'));
+  });
+
+  it('keeps the previous GPU layer count when the field is cleared', async () => {
+    const user = userEvent.setup();
+    await settings.update({ engine: { gpuLayers: 20 } });
+    render(Host, { component: EngineSection });
+    const field = screen.getByRole('spinbutton', { name: 'Layers' });
+    await user.clear(field);
+    await user.tab();
+    expect(settings.value.engine.gpuLayers).toBe(20);
+    expect(field).toHaveValue(20);
+    await user.clear(field);
+    await user.type(field, '0');
+    await user.tab();
+    await waitFor(() => expect(settings.value.engine.gpuLayers).toBe(0));
   });
 });

@@ -23,6 +23,7 @@ import {
 } from '#lib/api';
 import { errorMessage } from '#lib/i18n/errors';
 import { groupChats } from '#lib/utils/groupChats';
+import { isImageDataUrl, limitMessageImages } from '#lib/utils/images';
 import { settings } from './settings.svelte';
 import { runtime } from './runtime.svelte';
 import { ui } from './ui.svelte';
@@ -44,6 +45,11 @@ interface GenerationJob {
   local: boolean;
   ready: boolean;
   stopping: boolean;
+}
+
+function withLimitedImages(chat: ChatWithMessages): ChatWithMessages {
+  const messages = limitMessageImages(chat.messages);
+  return messages === chat.messages ? chat : { ...chat, messages };
 }
 
 class ChatsStore {
@@ -115,7 +121,7 @@ class ChatsStore {
     const opening = getChat(id).then(
       (chat) => {
         if (request !== this.#openRequest) return false;
-        this.current = chat;
+        this.current = withLimitedImages(chat);
         return true;
       },
       (error: AppError) => {
@@ -155,16 +161,19 @@ class ChatsStore {
       await this.#opening;
       if (request !== this.#openRequest || this.current?.chat.id !== id) return;
       const fresh = await getChat(id);
-      if (request === this.#openRequest && reload === this.#reloadRequest) this.current = fresh;
+      if (request === this.#openRequest && reload === this.#reloadRequest)
+        this.current = withLimitedImages(fresh);
     } catch {
       /* the chat may have been deleted meanwhile */
     }
   }
 
   /** Sends a message in the open chat. The answer streams into `streams`. */
-  async send(content: string, images?: string[]): Promise<boolean> {
+  async send(content: string, attached?: string[]): Promise<boolean> {
     const chat = this.current?.chat;
     const text = content.trim();
+    // Only PNG/JPEG data URLs are ever sent or shown; anything else is dropped here.
+    const images = attached?.filter(isImageDataUrl);
     if (
       !chat ||
       (!text && !images?.length) ||

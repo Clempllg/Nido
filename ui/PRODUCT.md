@@ -31,7 +31,7 @@ A native-feeling macOS window (transparent vibrancy sidebar, traffic lights inse
 
 ## Brand Commitments
 
-Name: Nido. Open source (MIT OR Apache-2.0). Apple-platform native feel is a binding expectation (see docs/SPEC.md §6).
+Name: Nido. Open source (MIT OR Apache-2.0). Apple-platform native feel is a binding expectation.
 
 ## Evidence on Hand
 

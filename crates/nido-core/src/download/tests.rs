@@ -1152,3 +1152,48 @@ async fn installed_model_is_listed_and_deletable_after_download() {
     assert!(!fx.models_dir.join("acme").exists());
     assert!(models.list(None, 8192).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_failed_install_puts_earlier_parts_back() {
+    let server = Server::start(HashMap::new()).await;
+    let fx = fixture(&server, 1);
+    let p1 = gguf_bytes(1000, 1);
+    let p2 = gguf_bytes(1000, 2);
+    let names = (
+        "m-Q4_K_M-00001-of-00002.gguf",
+        "m-Q4_K_M-00002-of-00002.gguf",
+    );
+    let job = DownloadJob {
+        id: JobId("j1".into()),
+        repo_id: "a/b".into(),
+        quant: quant(),
+        files: vec![gguf_file(names.0, &p1), gguf_file(names.1, &p2)],
+        state: DownloadState::Verifying,
+        created_at: 0,
+    };
+    let dir = job_dir(&fx.models_dir, &job.id);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{}.done", names.0)), &p1).unwrap();
+    std::fs::write(dir.join(format!("{}.done", names.1)), &p2).unwrap();
+    // The second destination is a non-empty directory: its rename fails.
+    let blocker = fx.models_dir.join("a/b").join(names.1);
+    std::fs::create_dir_all(&blocker).unwrap();
+    std::fs::write(blocker.join("x"), b"x").unwrap();
+
+    let err = fx
+        .manager
+        .inner
+        .install(&job, &fx.models_dir, &dir)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, DownloadError::Io(_)), "{err:?}");
+    assert!(
+        !fx.models_dir.join("a/b").join(names.0).exists(),
+        "no half-installed model"
+    );
+    assert_eq!(
+        std::fs::read(dir.join(format!("{}.done", names.0))).unwrap(),
+        p1
+    );
+    assert!(installed_models_repo::list(&fx.db).unwrap().is_empty());
+}

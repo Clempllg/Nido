@@ -141,15 +141,30 @@
   });
   $effect(() => {
     const id = search.activeMessageId;
-    const target = id && scroller?.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
-    if (!target) return;
-    cancelGlide();
-    stick = false;
-    const reveal = () =>
+    const viewport = scroller;
+    if (!id || !viewport) return;
+    const selector = `[data-message-id="${CSS.escape(id)}"]`;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
+    let settled = false;
+    const reveal = () => {
+      const target = viewport.querySelector(selector);
+      if (!target) {
+        // Not rendered yet (the chat is still loading); a message without an anchor (a model
+        // switch row) never appears, so give up quietly after about a second.
+        if (attempts++ < 10) timer = setTimeout(reveal, 100);
+        return;
+      }
+      cancelGlide();
+      stick = false;
       target.scrollIntoView({ block: 'center', behavior: reduced.current ? 'auto' : 'smooth' });
+      // Lazily rendered answers above may still be growing; settle once more.
+      if (!settled) {
+        settled = true;
+        timer = setTimeout(reveal, 150);
+      }
+    };
     reveal();
-    // Lazily rendered answers above may still be growing; settle once more.
-    const timer = setTimeout(reveal, 150);
     return () => clearTimeout(timer);
   });
 
@@ -222,6 +237,8 @@
   }
 
   async function finishRename(save: boolean) {
+    // Enter/Escape unmount the field, which can fire a blur: handle the first event only.
+    if (!renaming) return;
     renaming = false;
     if (save && chat && draftTitle.trim() && draftTitle.trim() !== chat.title) {
       await chats.rename(chat.id, draftTitle);

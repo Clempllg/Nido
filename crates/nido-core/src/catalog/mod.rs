@@ -22,9 +22,9 @@ pub use cache::{
     CatalogCache, Clock, Entry, DETAILS_TTL_MS, FOREVER_MS, RECOMMENDATIONS_TTL_MS, SEARCH_TTL_MS,
 };
 pub use hf_client::{
-    extract_cursor, parse_link_next, parse_model_info, parse_search, parse_size_from_name,
-    parse_tree, strip_front_matter, HfClient, HfError, RepoInfo, RetryPolicy, HF_BASE_URL,
-    MAX_CONCURRENT_REQUESTS,
+    extract_cursor, is_valid_repo_id, parse_link_next, parse_model_info, parse_search,
+    parse_size_from_name, parse_tree, strip_front_matter, HfClient, HfError, RepoInfo, RetryPolicy,
+    HF_BASE_URL, MAX_CONCURRENT_REQUESTS,
 };
 pub use models::{
     GgufFile, ModelDetails, ModelSummary, Page, QuantVariant, QuickRating, RecommendationSection,
@@ -277,10 +277,13 @@ impl CatalogService {
     }
 
     fn gguf_key(repo_id: &str, file: &GgufFile) -> String {
+        // Files without an LFS digest would otherwise be cached forever by path alone: the
+        // size makes a replaced file miss the cache.
         format!(
-            "gguf:{repo_id}:{}:{}",
+            "gguf:{repo_id}:{}:{}:{}",
             file.path,
-            file.sha256.as_deref().unwrap_or("-")
+            file.sha256.as_deref().unwrap_or("-"),
+            file.size
         )
     }
 
@@ -539,5 +542,24 @@ pub(crate) fn rate_repo(
             no_variants: false,
         },
         None => empty,
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    #[test]
+    fn gguf_cache_key_changes_with_size_and_digest() {
+        let file = |sha: Option<&str>, size| GgufFile {
+            path: "m-Q4_K_M.gguf".into(),
+            size,
+            sha256: sha.map(str::to_string),
+            split: None,
+        };
+        let key = |f: &GgufFile| CatalogService::gguf_key("a/b", f);
+        assert_ne!(key(&file(None, 10)), key(&file(None, 11)));
+        assert_ne!(key(&file(Some("aa"), 10)), key(&file(Some("bb"), 10)));
+        assert_eq!(key(&file(None, 10)), key(&file(None, 10)));
     }
 }

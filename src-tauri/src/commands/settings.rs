@@ -40,20 +40,27 @@ pub async fn update_settings(
             })?;
         }
     }
-    if let Some(dir) = patch.pointer("/models/directory").and_then(Value::as_str) {
-        let path = std::path::Path::new(dir);
-        if !path.is_absolute() {
-            return Err(AppError::new(
-                ErrorCode::InvalidInput,
-                "The models folder must be an absolute path",
-            ));
-        }
-        std::fs::create_dir_all(path).map_err(|e| {
-            AppError::new(ErrorCode::Io, "Could not create the models folder")
-                .with_details(e.to_string())
-        })?;
-    }
+    let changes_dir = models_dir_in_patch(&patch)?.is_some();
+    let previous_dir = if changes_dir {
+        Some(state.settings.get().await?.models.directory)
+    } else {
+        None
+    };
     let settings = state.settings.update(patch).await?;
+    // Create the folder only once core accepted the patch; if that fails, put the old one back
+    // so the stored setting never points at a folder that cannot be used.
+    if changes_dir {
+        if let Err(e) = std::fs::create_dir_all(&settings.models.directory) {
+            if let Some(previous) = previous_dir {
+                let revert = serde_json::json!({ "models": { "directory": previous } });
+                let _ = state.settings.update(revert).await;
+            }
+            return Err(
+                AppError::new(ErrorCode::Io, "Could not create the models folder")
+                    .with_details(e.to_string()),
+            );
+        }
+    }
     // New downloads use the new folder and the new limit; running ones are unaffected.
     state
         .downloads
@@ -62,4 +69,42 @@ pub async fn update_settings(
         .downloads
         .set_concurrency(usize::from(settings.downloads.concurrent));
     Ok(settings)
+}
+
+/// The models folder requested by a settings patch, which must be an absolute path.
+fn models_dir_in_patch(patch: &Value) -> Result<Option<&std::path::Path>, AppError> {
+    let Some(dir) = patch.pointer("/models/directory").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let path = std::path::Path::new(dir);
+    if path.is_absolute() {
+        Ok(Some(path))
+    } else {
+        Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "The models folder must be an absolute path",
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_relative_models_folder_is_rejected_without_touching_the_disk() {
+        let patch = json!({"models": {"directory": "relative/dir"}});
+        assert!(models_dir_in_patch(&patch).is_err());
+        assert!(!std::path::Path::new("relative/dir").exists());
+    }
+
+    #[test]
+    fn absolute_and_absent_folders_pass() {
+        let absolute = json!({"models": {"directory": "/tmp/x"}});
+        let absent = json!({"general": {}});
+        assert!(models_dir_in_patch(&absolute).unwrap().is_some());
+        assert!(models_dir_in_patch(&absent).unwrap().is_none());
+    }
 }

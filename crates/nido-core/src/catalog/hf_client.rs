@@ -26,6 +26,8 @@ pub const DEFAULT_PAGE_SIZE: u32 = 30;
 pub const MAX_PAGE_SIZE: u32 = 100;
 /// README bytes kept (larger files are truncated).
 pub const MAX_README_BYTES: usize = 256 * 1024;
+/// Largest JSON/README response accepted; larger bodies are aborted while streaming.
+pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum number of pages followed when listing a repository tree.
 const MAX_TREE_PAGES: usize = 5;
 
@@ -198,6 +200,12 @@ impl HfClient {
         )
     }
 
+    /// Whether `url` lives under this client's base URL (so the token may be sent to it).
+    fn is_own_url(&self, url: &str) -> bool {
+        url.strip_prefix(&self.base_url)
+            .is_some_and(|rest| rest.starts_with('/'))
+    }
+
     /// `GET {base}/{repo_id}` (the model page).
     pub fn page_url(&self, repo_id: &str) -> String {
         format!("{}/{repo_id}", self.base_url)
@@ -245,7 +253,7 @@ impl HfClient {
                 .and_then(|v| v.to_str().ok())
                 .and_then(parse_link_next);
             let body = if status == 200 {
-                resp.text().await?
+                read_body_capped(resp, MAX_BODY_BYTES).await?
             } else {
                 String::new()
             };
@@ -292,6 +300,7 @@ impl HfClient {
 
     /// `GET /api/models/{repo_id}`.
     pub async fn model_info(&self, repo_id: &str) -> Result<RepoInfo, HfError> {
+        check_repo_id(repo_id)?;
         let (status, fetched) = self
             .get(&format!("{}/api/models/{repo_id}", self.base_url), &[])
             .await?;
@@ -306,6 +315,7 @@ impl HfClient {
 
     /// Lists the GGUF quantizations of a repository (follows tree pagination).
     pub async fn list_quants(&self, repo_id: &str) -> Result<Vec<QuantVariant>, HfError> {
+        check_repo_id(repo_id)?;
         let mut url = format!(
             "{}/api/models/{repo_id}/tree/main?recursive=true",
             self.base_url
@@ -324,7 +334,13 @@ impl HfClient {
                 serde_json::from_str(&fetched.body).map_err(|e| HfError::Parse(e.to_string()))?;
             entries.extend(page);
             match fetched.next_url {
-                Some(next) => url = next,
+                // The token is sent with every page: never follow a `Link` that leaves the API.
+                Some(next) if self.is_own_url(&next) => url = next,
+                Some(_) => {
+                    return Err(HfError::Parse(
+                        "pagination link points outside Hugging Face".into(),
+                    ))
+                }
                 None => break,
             }
         }
@@ -333,6 +349,7 @@ impl HfClient {
 
     /// `GET /{repo_id}/raw/main/README.md` without the YAML front matter; `None` if absent.
     pub async fn readme(&self, repo_id: &str) -> Result<Option<String>, HfError> {
+        check_repo_id(repo_id)?;
         let (status, fetched) = self
             .get(
                 &format!("{}/{repo_id}/raw/main/README.md", self.base_url),
@@ -348,6 +365,47 @@ impl HfClient {
             429 => Err(HfError::RateLimited),
             other => Err(HfError::Status(other)),
         }
+    }
+}
+
+/// Reads a response body as text, aborting once it exceeds `max` bytes.
+async fn read_body_capped(mut resp: reqwest::Response, max: usize) -> Result<String, HfError> {
+    let too_big = || HfError::Parse(format!("response larger than {} MiB", max / (1024 * 1024)));
+    if resp.content_length().is_some_and(|n| n > max as u64) {
+        return Err(too_big());
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if buf.len() + chunk.len() > max {
+            return Err(too_big());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    String::from_utf8(buf).map_err(|_| HfError::Parse("response is not valid UTF-8".into()))
+}
+
+/// Whether `repo_id` is shaped like `owner/name` with only the characters Hugging Face allows
+/// (letters, digits, `-`, `_`, `.`). Repository ids are spliced into request URLs and local
+/// paths, so anything else (`?`, `#`, `%`, `..`, spaces) is refused.
+pub fn is_valid_repo_id(repo_id: &str) -> bool {
+    let mut parts = repo_id.split('/');
+    let (Some(owner), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    [owner, name].iter().all(|p| {
+        !p.is_empty()
+            && *p != "."
+            && *p != ".."
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    })
+}
+
+fn check_repo_id(repo_id: &str) -> Result<(), HfError> {
+    if is_valid_repo_id(repo_id) {
+        Ok(())
+    } else {
+        Err(HfError::NotFound(repo_id.to_string()))
     }
 }
 
@@ -693,7 +751,7 @@ fn parse_tree_entries(entries: Vec<Value>) -> Result<Vec<QuantVariant>, HfError>
             .find(|g| g.quant == quant && same_split_set(g.files.first(), &file))
         {
             Some(g) => {
-                g.total_size += file.size;
+                g.total_size = g.total_size.saturating_add(file.size);
                 g.files.push(file);
             }
             None => groups.push(QuantVariant {
@@ -833,6 +891,75 @@ mod tests {
         assert_eq!(s("Qwen3.8-Flash-Next-GGUF"), None);
         assert_eq!(s("model-Q4_K_M"), None);
         assert_eq!(s("Llama-3.2-3B-Instruct"), Some(("3B".into(), 3.0)));
+    }
+
+    #[test]
+    fn repo_ids_are_checked() {
+        assert!(is_valid_repo_id("Qwen/Qwen2.5-0.5B-Instruct-GGUF"));
+        assert!(is_valid_repo_id("a_b/c.d-e"));
+        for bad in [
+            "", "x", "a/b/c", "a/", "/b", "../b", "a/..", "a/b?x=1", "a/b#f", "a/b%2e", "a b/c",
+            "a/b\\c",
+        ] {
+            assert!(!is_valid_repo_id(bad), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn oversized_responses_are_rejected() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![b' '; MAX_BODY_BYTES + 1]))
+            .mount(&server)
+            .await;
+        let client = HfClient::with_base_url(&server.uri(), None).unwrap();
+        assert!(matches!(client.readme("a/b").await, Err(HfError::Parse(_))));
+    }
+
+    #[tokio::test]
+    async fn invalid_repo_ids_never_reach_the_network() {
+        let client = HfClient::with_base_url("http://127.0.0.1:9", None).unwrap();
+        assert!(matches!(
+            client.model_info("a/b?x").await,
+            Err(HfError::NotFound(_))
+        ));
+        assert!(matches!(
+            client.list_quants("../x").await,
+            Err(HfError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn tree_pagination_never_leaves_the_api_host() {
+        use wiremock::matchers::{header, method};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let evil = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(header("authorization", "Bearer hf_secret"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string("[]")
+                    .insert_header(
+                        "Link",
+                        format!("<{}/steal>; rel=\"next\"", evil.uri()).as_str(),
+                    ),
+            )
+            .mount(&server)
+            .await;
+        let client = HfClient::with_base_url(&server.uri(), Some("hf_secret".into())).unwrap();
+        assert!(matches!(
+            client.list_quants("a/b").await,
+            Err(HfError::Parse(_))
+        ));
+        assert!(
+            evil.received_requests().await.unwrap().is_empty(),
+            "the token must not be sent to another host"
+        );
     }
 
     #[test]

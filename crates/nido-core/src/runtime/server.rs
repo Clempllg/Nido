@@ -159,7 +159,10 @@ impl ProcessLauncher {
     }
 
     /// Command-line arguments (SPEC §4.6; flags verified with `llama-server --help`).
-    pub fn args(&self, spec: &LaunchSpec, port: u16, api_key: &str) -> Vec<String> {
+    ///
+    /// The API key is not part of the arguments (they are visible in `ps`): it is handed to the
+    /// child through the `LLAMA_API_KEY` environment variable.
+    pub fn args(&self, spec: &LaunchSpec, port: u16) -> Vec<String> {
         let mut args = vec![
             "-m".to_string(),
             spec.model_path.to_string_lossy().into_owned(),
@@ -167,8 +170,6 @@ impl ProcessLauncher {
             "127.0.0.1".into(),
             "--port".into(),
             port.to_string(),
-            "--api-key".into(),
-            api_key.to_string(),
         ];
         if let Some(path) = &spec.mmproj_path {
             args.extend(["--mmproj".into(), path.to_string_lossy().into_owned()]);
@@ -178,6 +179,15 @@ impl ProcessLauncher {
         args.push("--no-webui".into());
         args
     }
+}
+
+/// True when llama-server's output says it could not bind its port (another process took the
+/// port between [`free_port`] and the server start).
+pub fn looks_like_bind_failure(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    ["couldn't bind", "failed to bind", "address already in use"]
+        .iter()
+        .any(|p| t.contains(p))
 }
 
 /// Reserves a free port on the loopback interface.
@@ -200,7 +210,8 @@ impl ServerLauncher for ProcessLauncher {
             let port = free_port().map_err(|e| RuntimeError::Spawn(e.to_string()))?;
             let api_key = random_hex::<16>();
             let mut child = Command::new(&self.binary)
-                .args(self.args(&spec, port, &api_key))
+                .args(self.args(&spec, port))
+                .env("LLAMA_API_KEY", &api_key)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
@@ -273,6 +284,23 @@ async fn terminate(child: &mut tokio::process::Child, pid: u32, grace: Duration)
     }
 }
 
+/// True when a process command line is a `llama-server` started by [`ProcessLauncher`]. A pid
+/// recorded in the pid file may have been reused, possibly by a `llama-server` the user runs
+/// themselves, which must be left alone: only Nido's flags identify ours.
+fn is_nido_server_command(command: &str) -> bool {
+    let mut words = command.split_whitespace();
+    let program = words.next().unwrap_or_default();
+    let is_llama = program
+        .rsplit('/')
+        .next()
+        .is_some_and(|n| n.starts_with("llama-server"));
+    let args: Vec<&str> = words.collect();
+    is_llama
+        && ["--host", "--no-webui", "--jinja"]
+            .iter()
+            .all(|flag| args.contains(flag))
+}
+
 /// Kills a `llama-server` left behind by a previous run (recorded in `pid_file`).
 /// Returns true when a process was killed.
 pub async fn kill_stale_server(pid_file: &Path) -> bool {
@@ -285,13 +313,13 @@ pub async fn kill_stale_server(pid_file: &Path) -> bool {
     };
     // Make sure the pid still belongs to a llama-server before killing it.
     let Ok(out) = Command::new("/bin/ps")
-        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .args(["-p", &pid.to_string(), "-o", "command="])
         .output()
         .await
     else {
         return false;
     };
-    if !String::from_utf8_lossy(&out.stdout).contains("llama-server") {
+    if !is_nido_server_command(&String::from_utf8_lossy(&out.stdout)) {
         return false;
     }
     let _ = Command::new("/bin/kill")
@@ -319,10 +347,10 @@ mod tests {
             mmproj_path: None,
             load_options: LoadOptions::default(),
         };
-        let args = launcher.args(&spec, 5555, "k");
+        let args = launcher.args(&spec, 5555);
         assert_eq!(
             args.join(" "),
-            "-m /m/a.gguf --host 127.0.0.1 --port 5555 --api-key k -c 8192 -ngl all -fa auto \
+            "-m /m/a.gguf --host 127.0.0.1 --port 5555 -c 8192 -ngl all -fa auto \
              -t 6 --jinja --no-webui"
         );
     }
@@ -335,7 +363,7 @@ mod tests {
             mmproj_path: Some("/m/a model.mmproj.gguf".into()),
             load_options: LoadOptions::default(),
         };
-        let args = launcher.args(&spec, 5555, "k");
+        let args = launcher.args(&spec, 5555);
         assert!(args
             .windows(2)
             .any(|pair| pair == ["--mmproj", "/m/a model.mmproj.gguf"]));
@@ -368,6 +396,51 @@ mod tests {
             launcher.launch(spec).await,
             Err(RuntimeError::Spawn(_))
         ));
+    }
+
+    #[test]
+    fn only_nido_started_servers_count_as_stale() {
+        let launcher = ProcessLauncher::new(PathBuf::from("/x/llama-server"), None);
+        let spec = LaunchSpec {
+            model_path: PathBuf::from("/m/a.gguf"),
+            mmproj_path: None,
+            load_options: LoadOptions::default(),
+        };
+        let ours = format!(
+            "/Applications/Nido.app/Contents/MacOS/llama-server {}",
+            launcher.args(&spec, 5555).join(" ")
+        );
+        assert!(is_nido_server_command(&ours));
+        assert!(!is_nido_server_command(
+            "/opt/homebrew/bin/llama-server -m x.gguf --port 8080"
+        ));
+        assert!(!is_nido_server_command(
+            "/usr/bin/vim --host --no-webui --jinja"
+        ));
+        assert!(!is_nido_server_command(""));
+    }
+
+    #[test]
+    fn the_api_key_is_not_in_the_arguments() {
+        let launcher = ProcessLauncher::new(PathBuf::from("/x/llama-server"), None);
+        let spec = LaunchSpec {
+            model_path: PathBuf::from("/m/a.gguf"),
+            mmproj_path: None,
+            load_options: LoadOptions::default(),
+        };
+        assert!(!launcher
+            .args(&spec, 5555)
+            .iter()
+            .any(|a| a.contains("api-key")));
+    }
+
+    #[test]
+    fn detects_bind_failures() {
+        assert!(looks_like_bind_failure(
+            "srv  main: couldn't bind HTTP server socket"
+        ));
+        assert!(looks_like_bind_failure("bind: Address already in use"));
+        assert!(!looks_like_bind_failure("fatal: model load failed"));
     }
 
     #[test]

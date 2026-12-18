@@ -57,7 +57,10 @@ pub fn run() {
             });
             // The Hugging Face token lives in the macOS Keychain only (SPEC §10).
             let secrets: Arc<dyn SecretStore> = Arc::new(KeychainStore::hf_token());
-            let token = secrets.get().unwrap_or(None);
+            let token = secrets.get().unwrap_or_else(|_| {
+                tracing::warn!("could not read the Hugging Face token from the Keychain");
+                None
+            });
             let hf = HfClient::new(token).map_err(|e| e.to_string())?;
             let catalog = CatalogService::new(Arc::clone(&db), Arc::clone(&hardware), hf.clone());
             let settings = Arc::new(SettingsService::new(Arc::clone(&db), &data_dir));
@@ -106,6 +109,13 @@ pub fn run() {
             let (app_menu, menu_handles) = menu::build(app.handle())?;
             app.set_menu(app_menu)?;
             app.manage(menu_handles);
+            // SIGTERM / Ctrl-C leave through the normal exit path, which stops the sidecar.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                termination_signal().await;
+                tracing::info!("termination signal received, shutting down");
+                handle.exit(0);
+            });
             Ok(())
         })
         .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()))
@@ -191,25 +201,59 @@ pub fn run() {
 }
 
 /// Location of the bundled `llama-server`. `NIDO_LLAMA_SERVER` overrides it. In a bundle (and in
-/// dev builds, where Tauri copies it) it sits next to the executable; as a last resort the
-/// `binaries/` folder of the source tree is used.
+/// dev builds, where Tauri copies it) it sits next to the executable. Debug builds may also use
+/// the `binaries/` folder of the source tree; release builds never look there, so a missing
+/// bundled sidecar surfaces as a clear "not found" error at the bundle location.
 fn sidecar_path(_app: &tauri::AppHandle) -> std::path::PathBuf {
-    if let Some(path) = std::env::var_os("NIDO_LLAMA_SERVER") {
-        return std::path::PathBuf::from(path);
-    }
-    let beside_exe = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("llama-server")));
     let in_tree = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("binaries")
         .join("llama-server-aarch64-apple-darwin");
+    resolve_sidecar(
+        std::env::var_os("NIDO_LLAMA_SERVER").map(std::path::PathBuf::from),
+        std::env::current_exe().ok().as_deref(),
+        cfg!(debug_assertions).then_some(in_tree),
+    )
+}
+
+/// Pure part of [`sidecar_path`]: `exe` is the running executable, `in_tree` the optional
+/// development fallback (only present in debug builds).
+fn resolve_sidecar(
+    override_path: Option<std::path::PathBuf>,
+    exe: Option<&std::path::Path>,
+    in_tree: Option<std::path::PathBuf>,
+) -> std::path::PathBuf {
+    if let Some(path) = override_path {
+        return path;
+    }
+    let beside_exe = exe
+        .and_then(std::path::Path::parent)
+        .map(|dir| dir.join("llama-server"));
     let usable = |p: &std::path::Path| p.metadata().map(|m| m.len() > 0).unwrap_or(false);
-    [beside_exe.clone(), Some(in_tree.clone())]
-        .into_iter()
-        .flatten()
-        .find(|p| usable(p))
-        .or(beside_exe)
-        .unwrap_or(in_tree)
+    if let Some(path) = beside_exe.as_ref().filter(|p| usable(p)) {
+        return path.clone();
+    }
+    if let Some(path) = in_tree.as_ref().filter(|p| usable(p)) {
+        return path.clone();
+    }
+    beside_exe
+        .or(in_tree)
+        .unwrap_or_else(|| std::path::PathBuf::from("llama-server"))
+}
+
+/// Resolves when the process receives SIGTERM or SIGINT (Ctrl-C).
+async fn termination_signal() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let (Ok(mut term), Ok(mut int)) = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    ) else {
+        tracing::warn!("could not install the SIGTERM/SIGINT handlers");
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = int.recv() => {}
+    }
 }
 
 #[cfg(test)]
@@ -217,5 +261,60 @@ mod tests {
     #[test]
     fn core_is_linked() {
         assert!(!super::core_version().is_empty());
+    }
+
+    #[test]
+    fn release_sidecar_resolution_ignores_the_source_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("Nido");
+        let tree = dir.path().join("tree-llama");
+        std::fs::write(&tree, b"binary").unwrap();
+        // Release: no in-tree fallback, so the bundle location is reported even if absent.
+        let release = super::resolve_sidecar(None, Some(&exe), None);
+        assert_eq!(release, dir.path().join("llama-server"));
+        // Debug: the in-tree binary is used when nothing sits beside the executable.
+        let debug = super::resolve_sidecar(None, Some(&exe), Some(tree.clone()));
+        assert_eq!(debug, tree);
+        // The bundled sidecar wins over the fallback, and the override wins over both.
+        std::fs::write(dir.path().join("llama-server"), b"bundled").unwrap();
+        assert_eq!(
+            super::resolve_sidecar(None, Some(&exe), Some(tree.clone())),
+            dir.path().join("llama-server")
+        );
+        let custom = std::path::PathBuf::from("/opt/llama");
+        assert_eq!(
+            super::resolve_sidecar(Some(custom.clone()), Some(&exe), None),
+            custom
+        );
+    }
+
+    #[test]
+    fn the_webview_runs_under_a_strict_csp() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"]
+            .as_str()
+            .expect("tauri.conf.json must set a CSP");
+        for needed in [
+            "default-src 'self'",
+            "object-src 'none'",
+            "script-src 'self'",
+        ] {
+            assert!(csp.contains(needed), "missing {needed}");
+        }
+        for forbidden in ["unsafe-eval", "https:", " * ", "data: http"] {
+            assert!(!csp.contains(forbidden), "CSP must not contain {forbidden}");
+        }
+        let scripts = csp
+            .split(';')
+            .find(|d| d.trim().starts_with("script-src "))
+            .unwrap();
+        assert!(!scripts.contains("unsafe-inline"));
+        // Only inline style *attributes* (shiki tokens, Svelte `style:` bindings) are allowed.
+        let styles = csp
+            .split(';')
+            .find(|d| d.trim().starts_with("style-src "))
+            .unwrap();
+        assert!(!styles.contains("unsafe-inline"));
     }
 }

@@ -1,13 +1,15 @@
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultSettings } from '#lib/api';
+import { downloads } from '#lib/stores/downloads.svelte';
 import { settings } from '#lib/stores/settings.svelte';
 import { ui } from '#lib/stores/ui.svelte';
 import SettingsModal from './SettingsModal.svelte';
 import AccessibilitySection from './sections/AccessibilitySection.svelte';
 import AppearanceSection from './sections/AppearanceSection.svelte';
 import Host from '#lib/testing/TestHost.svelte';
+import ModelsSection from './sections/ModelsSection.svelte';
 import AboutSection from './sections/AboutSection.svelte';
 
 beforeEach(async () => {
@@ -97,5 +99,25 @@ describe('Settings modal sections', () => {
     expect(await screen.findByText('Hugging Face token')).toBeVisible();
     expect(screen.getByRole('radiogroup', { name: /concurrent/i })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Downloads' })).toBeNull();
+  });
+});
+
+describe('Models section confirmations', () => {
+  it('asks before removing the Hugging Face token', async () => {
+    const save = vi.spyOn(downloads, 'saveToken').mockResolvedValue(true);
+    downloads.hasToken = true;
+    const user = userEvent.setup();
+    render(Host, { component: ModelsSection });
+    await user.click(screen.getByRole('button', { name: 'Remove token' }));
+    expect(save).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(save).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Remove token' }));
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' })
+    );
+    expect(save).toHaveBeenCalledWith(null);
+    downloads.hasToken = false;
   });
 });

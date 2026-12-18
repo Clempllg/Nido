@@ -13,7 +13,7 @@
   import { settings } from '#lib/stores/settings.svelte';
   import { ui } from '#lib/stores/ui.svelte';
   import { formatBytes } from '#lib/utils/format';
-  import { Button, SegmentedControl } from '../../ui';
+  import { Button, ConfirmDialog, SegmentedControl } from '../../ui';
   import SettingRow from '../SettingRow.svelte';
 
   let cleaning = $state(false);
@@ -32,6 +32,8 @@
     }
   }
 
+  let confirming = $state<'folder' | 'cleanup' | 'token' | null>(null);
+
   const change = () =>
     guarded(async () => {
       const picked = await pickModelsDirectory();
@@ -43,6 +45,7 @@
   const reveal = () => guarded(revealModelsDirectory);
 
   async function cleanup() {
+    confirming = null;
     cleaning = true;
     await guarded(async () => {
       const freed = await cleanupIncompleteDownloads();
@@ -76,13 +79,14 @@
   }
 
   async function remove() {
+    confirming = null;
     if (await downloads.saveToken(null)) ui.toast(t('settings.downloads.tokenRemoved'), 'success');
   }
 </script>
 
 <SettingRow label={t('settings.models.folder')} hint={settings.value.models.directory}>
   <div class="flex gap-2">
-    <Button size="sm" onclick={change}>{t('settings.models.change')}</Button>
+    <Button size="sm" onclick={() => (confirming = 'folder')}>{t('settings.models.change')}</Button>
     <Button size="sm" onclick={reveal}>{t('settings.models.reveal')}</Button>
   </div>
 </SettingRow>
@@ -106,7 +110,7 @@
   </div>
 </SettingRow>
 <SettingRow label={t('settings.models.cleanup')}>
-  <Button size="sm" disabled={cleaning} onclick={cleanup}>
+  <Button size="sm" disabled={cleaning} onclick={() => (confirming = 'cleanup')}>
     {t('settings.models.cleanupAction')}
   </Button>
 </SettingRow>
@@ -127,7 +131,7 @@
   hint={downloads.hasToken ? t('settings.downloads.tokenSaved') : t('settings.downloads.tokenHint')}
 >
   {#if downloads.hasToken}
-    <Button size="sm" variant="danger" onclick={remove}>
+    <Button size="sm" variant="danger" onclick={() => (confirming = 'token')}>
       {t('settings.downloads.removeToken')}
     </Button>
   {:else if adding}
@@ -156,3 +160,33 @@
     <Button size="sm" onclick={() => (adding = true)}>{t('settings.downloads.addToken')}</Button>
   {/if}
 </SettingRow>
+
+<ConfirmDialog
+  open={confirming === 'folder'}
+  title={t('settings.models.changeConfirm.title')}
+  description={t('settings.models.changeConfirm.description')}
+  confirmLabel={t('settings.models.changeConfirm.confirm')}
+  onconfirm={() => {
+    confirming = null;
+    void change();
+  }}
+  oncancel={() => (confirming = null)}
+/>
+<ConfirmDialog
+  open={confirming === 'cleanup'}
+  title={t('settings.models.cleanupConfirm.title')}
+  description={t('settings.models.cleanupConfirm.description', {
+    size: formatBytes(disk?.incompleteBytes ?? 0)
+  })}
+  confirmLabel={t('settings.models.cleanupConfirm.confirm')}
+  onconfirm={cleanup}
+  oncancel={() => (confirming = null)}
+/>
+<ConfirmDialog
+  open={confirming === 'token'}
+  title={t('settings.downloads.removeTokenConfirm.title')}
+  description={t('settings.downloads.removeTokenConfirm.description')}
+  confirmLabel={t('settings.downloads.removeTokenConfirm.confirm')}
+  onconfirm={remove}
+  oncancel={() => (confirming = null)}
+/>

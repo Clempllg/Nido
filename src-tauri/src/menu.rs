@@ -229,7 +229,7 @@ pub fn apply_state<R: Runtime>(app: &AppHandle<R>, state: &MenuState) {
     };
     for (item_id, item) in &handles.0 {
         if let Err(err) = item.set_enabled(is_enabled(item_id, state)) {
-            eprintln!("failed to update menu item {item_id}: {err}");
+            tracing::warn!(item = item_id, %err, "failed to update menu item");
         }
     }
 }
@@ -238,7 +238,7 @@ pub fn apply_state<R: Runtime>(app: &AppHandle<R>, state: &MenuState) {
 pub fn handle_event<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
     if CUSTOM_IDS.contains(&item_id) {
         if let Err(err) = app.emit(MENU_EVENT, item_id) {
-            eprintln!("failed to emit menu event: {err}");
+            tracing::warn!(%err, "failed to emit menu event");
         }
     }
 }

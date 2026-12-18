@@ -5,15 +5,15 @@ with local LLMs. It rates every model for the user's Mac (Good / Fair / Poor / W
 before download. Stack: Tauri 2 + SvelteKit/Svelte 5 (`ui/`) + Rust core (`crates/nido-core`)
 + llama-server sidecar.
 
-**`docs/SPEC.md` is the source of truth.** Read the relevant sections before every task.
-If the code and the spec disagree, or the spec is ambiguous, ask before guessing.
-Items listed under "Open questions" (SPEC §15) must be confirmed with the maintainer.
+The product specification is maintained privately by the maintainer and is not in this
+repository. The README, `CHANGELOG.md`, `docs/` and the code are the public reference. When
+behaviour is ambiguous or the code and the docs disagree, ask the maintainer before guessing.
 
 ## Rules
 
 - **English only**: UI text, identifiers, comments, docs, commit messages.
-- **Work one milestone at a time** (SPEC §12). Do not start the next milestone unless asked.
-  At the end of a milestone, report each acceptance criterion as done / not done.
+- **Work one milestone at a time.** Do not start the next milestone unless asked. At the end
+  of a milestone, report each acceptance criterion as done / not done.
 - `nido-core` must never depend on Tauri. `src-tauri` stays a thin adapter.
 - No SQL outside `nido-core/src/storage`.
 - Frontend:
@@ -23,7 +23,8 @@ Items listed under "Open questions" (SPEC §15) must be confirmed with the maint
     components); every animation must degrade to a short fade when Reduce motion is on.
   - User-facing strings only in `ui/src/lib/i18n/en.json` via `t()`.
   - Colors, radii, spacing, durations only through design tokens.
-- Prefer the dependencies listed in SPEC §2. Justify any new dependency in the summary.
+- Prefer the dependencies already in use (see `Cargo.toml` and `ui/package.json`). Justify any
+  new dependency in the summary.
 - **No `unsafe`.** Never add `unsafe` code (blocks, fns, impls, traits) unless an audit has
   been done and a valid justification exists (no safe alternative, invariants documented in
   a `// SAFETY:` comment). Any PR that adds `unsafe` MUST contain a dedicated **Unsafe**
