@@ -14,7 +14,7 @@ import {
 } from '#lib/utils/modelFilters';
 import { ratings } from './ratings.svelte';
 
-export const SEARCH_DEBOUNCE_MS = 300;
+export const SEARCH_DEBOUNCE_MS = 600;
 export const PAGE_SIZE = 30;
 
 export type ExploreSort = SearchSort | 'bestFit';
@@ -51,6 +51,7 @@ class ExploreStore {
   visible = $derived.by(() => {
     const out = this.items.filter(
       (m) =>
+        m.repoId.toLowerCase().includes(this.query.trim().toLowerCase()) &&
         matchesSize(m.sizeBillions, this.size) &&
         matchesCompat(ratings.rating(m.repoId), this.compat)
     );
@@ -74,25 +75,28 @@ class ExploreStore {
   );
 
   #generation = 0;
+  #submittedQuery = '';
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   /** Updates the text and searches after the debounce delay. */
   setQuery(query: string): void {
     this.query = query;
     clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => void this.search(), SEARCH_DEBOUNCE_MS);
+    if (query.trim().length >= 3) {
+      this.#timer = setTimeout(() => void this.search(), SEARCH_DEBOUNCE_MS);
+    }
   }
 
   setSort(sort: ExploreSort): void {
     const changedOnServer = serverSort(sort) !== serverSort(this.sort);
     this.sort = sort;
-    if (changedOnServer) void this.search();
+    if (changedOnServer) void this.search(true);
   }
 
   setTask(task: TaskFilter): void {
     if (task === this.task) return;
     this.task = task;
-    void this.search();
+    void this.search(true);
   }
 
   /** Requests the ratings the active filter or sort depends on (cards only rate when visible). */
@@ -104,8 +108,11 @@ class ExploreStore {
   }
 
   /** Runs a new search from the first page. */
-  async search(): Promise<void> {
+  async search(allowEmpty = false): Promise<void> {
     clearTimeout(this.#timer);
+    const query = this.query.trim();
+    if (query.length < 3 && !(allowEmpty && query.length === 0)) return;
+    this.#submittedQuery = query;
     const generation = ++this.#generation;
     this.loading = true;
     this.loadingMore = false;
@@ -130,7 +137,13 @@ class ExploreStore {
 
   /** Loads the next page (infinite scroll). */
   async loadMore(): Promise<void> {
-    if (!this.nextCursor || this.loading || this.loadingMore) return;
+    if (
+      !this.nextCursor ||
+      this.loading ||
+      this.loadingMore ||
+      this.query.trim() !== this.#submittedQuery
+    )
+      return;
     this.moreError = null;
     const generation = this.#generation;
     this.loadingMore = true;
@@ -151,7 +164,7 @@ class ExploreStore {
 
   /** Loads the first page the first time the Explore tab is shown. */
   async ensureLoaded(): Promise<void> {
-    if (!this.loaded && !this.loading) await this.search();
+    if (!this.loaded && !this.loading) await this.search(true);
   }
 
   #request(cursor: string | null): Partial<SearchQuery> {

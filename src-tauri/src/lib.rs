@@ -97,6 +97,7 @@ pub fn run() {
             tauri::async_runtime::block_on(chats.prune_empty())?;
             app.manage(AppState {
                 catalog,
+                catalog_search: std::sync::Mutex::new(None),
                 hardware,
                 settings,
                 downloads,

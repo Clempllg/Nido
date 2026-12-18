@@ -267,6 +267,16 @@ describe('FiltersBar', () => {
     expect(explore.query).toBe('');
   });
 
+  it('submits the search field on Enter', async () => {
+    const user = userEvent.setup();
+    const search = vi.spyOn(explore, 'search').mockResolvedValue();
+    render(Host, { component: FiltersBar });
+    await user.type(screen.getByRole('searchbox', { name: 'Search models' }), 'qwen{Enter}');
+    expect(search).toHaveBeenCalledOnce();
+    explore.setQuery('');
+    search.mockRestore();
+  });
+
   it('offers every sort order and updates compatibility', async () => {
     const user = userEvent.setup();
     render(Host, { component: FiltersBar });

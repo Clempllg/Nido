@@ -159,9 +159,28 @@ describe('explore store', () => {
     expect(explore.items.map((m) => m.repoId)).toEqual(['a/qwen']);
   });
 
+  it('ignores short queries, filters loaded cards, and submits immediately on Enter', async () => {
+    vi.useFakeTimers();
+    explore.items = [summary('a/qwen'), summary('a/other')];
+    explore.setQuery('');
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+    await explore.search();
+    expect(searchModels).not.toHaveBeenCalled();
+    explore.setQuery('qw');
+    expect(explore.visible.map((m) => m.repoId)).toEqual(['a/qwen']);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+    await explore.search();
+    expect(searchModels).not.toHaveBeenCalled();
+    searchModels.mockResolvedValue(page([summary('a/qwen')]));
+    explore.setQuery('qwen');
+    await explore.search();
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+    expect(searchModels).toHaveBeenCalledTimes(1);
+  });
+
   it('appends pages with the cursor and drops duplicates', async () => {
     searchModels.mockResolvedValueOnce(page([summary('a/one'), summary('a/two')], 'c1'));
-    await explore.search();
+    await explore.search(true);
     expect(explore.nextCursor).toBe('c1');
     searchModels.mockResolvedValueOnce(page([summary('a/two'), summary('a/three')], null));
     await explore.loadMore();
@@ -175,9 +194,9 @@ describe('explore store', () => {
   it('ignores the answer of a superseded search', async () => {
     const slow = deferred<Page<ModelSummary>>();
     searchModels.mockReturnValueOnce(slow.promise);
-    const first = explore.search();
+    const first = explore.search(true);
     searchModels.mockResolvedValueOnce(page([summary('a/new')]));
-    await explore.search();
+    await explore.search(true);
     slow.resolve(page([summary('a/old')]));
     await first;
     expect(explore.items.map((m) => m.repoId)).toEqual(['a/new']);
@@ -186,7 +205,7 @@ describe('explore store', () => {
 
   it('keeps loaded items when a later page fails and can retry', async () => {
     searchModels.mockResolvedValueOnce(page([summary('a/one')], 'c1'));
-    await explore.search();
+    await explore.search(true);
     searchModels.mockRejectedValueOnce({ code: 'HfRateLimited', message: 'x', details: null });
     await explore.loadMore();
     expect(explore.moreError?.code).toBe('HfRateLimited');
@@ -199,10 +218,10 @@ describe('explore store', () => {
 
   it('reports the offline state and errors of the first page', async () => {
     searchModels.mockResolvedValueOnce(page([summary('a/one')], null, true));
-    await explore.search();
+    await explore.search(true);
     expect(explore.stale).toBe(true);
     searchModels.mockRejectedValueOnce({ code: 'NetworkUnavailable', message: 'x', details: null });
-    await explore.search();
+    await explore.search(true);
     expect(explore.error?.code).toBe('NetworkUnavailable');
     expect(explore.items).toEqual([]);
   });
@@ -231,7 +250,7 @@ describe('explore store', () => {
         summary('a/unknown', null)
       ])
     );
-    await explore.search();
+    await explore.search(true);
     explore.size = '3to8';
     expect(explore.visible.map((m) => m.repoId)).toEqual(['a/mid']);
     explore.size = 'any';
