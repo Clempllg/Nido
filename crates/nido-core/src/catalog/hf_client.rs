@@ -1,8 +1,10 @@
 //! Hugging Face HTTP client and response parsing (SPEC §4.4).
 //!
 //! Response shapes were verified against the real API; recorded responses live in
-//! `tests/fixtures/`. At most [`MAX_CONCURRENT_REQUESTS`] requests are in flight and `429`
-//! responses are retried with exponential backoff and jitter.
+//! `tests/fixtures/`. At most [`MAX_CONCURRENT_REQUESTS`] requests are in flight. A `429`
+//! blocks its rate-limit bucket until the advertised reset (`t` + 1 s + jitter, else
+//! `retry-after`) and the retry waits for that; a success reporting `r=0` blocks the bucket
+//! the same way. Exponential backoff with jitter only applies to `5xx` answers.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -14,7 +16,7 @@ use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use super::models::{GgufFile, ModelSummary, QuantVariant, SearchQuery};
-use super::rate_limit::{response_reset, RateLimits};
+use super::rate_limit::{response_remaining, response_reset, RateLimits};
 use crate::estimate::Quant;
 use crate::gguf::parse_split;
 
@@ -175,12 +177,15 @@ impl HfError {
     }
 }
 
-/// Backoff policy for `429` and `5xx` answers.
+/// Retry policy for `429` and `5xx` answers.
+///
+/// A `429` waits for its bucket's advertised reset; the exponential delay below applies to
+/// `5xx` answers (and is the fallback when a `429` advertises no reset).
 #[derive(Debug, Clone, Copy)]
 pub struct RetryPolicy {
     /// Retries after the first attempt.
     pub max_retries: u32,
-    /// Delay before the first retry; doubled each time, plus up to 50 % jitter.
+    /// Delay before the first `5xx` retry; doubled each time, plus up to 50 % jitter.
     pub base_delay: Duration,
 }
 
@@ -205,6 +210,20 @@ impl RetryPolicy {
         retry_after
             .map_or(computed, |r| r.max(computed))
             .min(Duration::from_secs(30))
+    }
+}
+
+/// Rate-limit bucket of a request: Hugging Face counts `/{owner}/{name}/resolve/...` and
+/// `/{owner}/{name}/raw/...` in `resolvers`; everything else (`/api/...`) is `api`.
+fn bucket_for_url(url: &str) -> &'static str {
+    let is_resolver = reqwest::Url::parse(url).is_ok_and(|u| {
+        let mut segments = u.path_segments().into_iter().flatten();
+        segments.next() != Some("api") && matches!(segments.nth(1), Some("resolve" | "raw"))
+    });
+    if is_resolver {
+        "resolvers"
+    } else {
+        "api"
     }
 }
 
@@ -416,7 +435,11 @@ impl HfClient {
         fallback: Duration,
     ) {
         self.rate_limits.observe(headers);
-        if !limited {
+        // An exhausted window answers the next request with a guaranteed 429: stop early.
+        let exhausted = !limited
+            && response_remaining(headers, bucket) == Some(0)
+            && response_reset(headers, bucket).is_some();
+        if !limited && !exhausted {
             return;
         }
         let reset = response_reset(headers, bucket)
@@ -624,11 +647,7 @@ impl HfClient {
 
     async fn get(&self, url: &str, query: &[(&str, String)]) -> Result<(u16, Fetched), HfError> {
         let mut attempt = 0;
-        let bucket = if url.contains("/resolve/") {
-            "resolvers"
-        } else {
-            "api"
-        };
+        let bucket = bucket_for_url(url);
         loop {
             let _permit = self.acquire_bucket(bucket).await?;
             let full_url = if query.is_empty() {
@@ -1038,11 +1057,20 @@ struct RawModel {
     last_modified: Option<String>,
     #[serde(rename = "createdAt")]
     created_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_empty")]
     tags: Vec<String>,
     pipeline_tag: Option<String>,
     #[serde(default)]
     gated: Value,
+}
+
+/// Maps an explicit JSON `null` to the default value (`#[serde(default)]` only covers absence).
+fn null_as_empty<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 impl RawModel {
@@ -1113,14 +1141,18 @@ struct RawInfo {
     #[serde(rename = "cardData")]
     card_data: Option<Value>,
     sha: Option<String>,
-    gguf: Option<RawGguf>,
+    /// Read leniently: a field of an unexpected type is ignored, not fatal.
+    gguf: Option<Value>,
 }
 
-#[derive(Deserialize)]
-struct RawGguf {
-    total: Option<u64>,
-    architecture: Option<String>,
-    context_length: Option<u32>,
+/// A non-negative integer, accepting integral or fractional floats (truncated).
+fn lenient_u64(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        value
+            .as_f64()
+            .filter(|f| f.is_finite() && *f >= 0.0 && *f < u64::MAX as f64)
+            .map(|f| f as u64)
+    })
 }
 
 /// Parses the JSON of `GET /api/models/{repo_id}`.
@@ -1149,10 +1181,16 @@ pub fn parse_model_info(json: &str) -> Result<RepoInfo, HfError> {
                 .map(str::to_string)
         }),
     };
-    let (parameter_count, architecture, context_length) = match raw.gguf {
-        Some(g) => (g.total, g.architecture, g.context_length),
-        None => (None, None, None),
-    };
+    let gguf = raw.gguf.as_ref();
+    let parameter_count = gguf.and_then(|g| g.get("total")).and_then(lenient_u64);
+    let architecture = gguf
+        .and_then(|g| g.get("architecture"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let context_length = gguf
+        .and_then(|g| g.get("context_length"))
+        .and_then(lenient_u64)
+        .and_then(|n| u32::try_from(n).ok());
     Ok(RepoInfo {
         summary,
         commit: raw
@@ -1412,6 +1450,119 @@ mod tests {
         .await
         .is_ok());
         assert!(client.background_budget_low("api"));
+    }
+
+    #[tokio::test]
+    async fn readme_rate_limit_blocks_the_resolvers_bucket_not_api() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/o/n/raw/main/README.md"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .insert_header("ratelimit", "\"resolvers\";r=0;t=30")
+                    .insert_header("retry-after", "30"),
+            )
+            .mount(&server)
+            .await;
+        let client = HfClient::with_base_url(&server.uri(), None)
+            .unwrap()
+            .with_retry_policy(RetryPolicy {
+                max_retries: 0,
+                base_delay: Duration::from_millis(5),
+            });
+        let (status, _) = client
+            .get(&format!("{}/o/n/raw/main/README.md", server.uri()), &[])
+            .await
+            .unwrap();
+        assert_eq!(status, 429);
+        let now = std::time::Instant::now();
+        assert!(client
+            .rate_limits()
+            .bucket("resolvers")
+            .unwrap()
+            .blocked_until
+            .is_some_and(|d| d > now));
+        assert!(client
+            .rate_limits()
+            .bucket("api")
+            .is_none_or(|b| b.blocked_until.is_none()));
+    }
+
+    #[test]
+    fn bucket_is_chosen_from_the_path_not_a_substring() {
+        let base = "https://example.test";
+        assert_eq!(
+            bucket_for_url(&format!("{base}/o/n/resolve/main/f")),
+            "resolvers"
+        );
+        assert_eq!(
+            bucket_for_url(&format!("{base}/o/n/raw/main/README.md")),
+            "resolvers"
+        );
+        assert_eq!(bucket_for_url(&format!("{base}/api/models/o/raw")), "api");
+        assert_eq!(
+            bucket_for_url(&format!("{base}/api/models/o/n/tree/x/raw/y")),
+            "api"
+        );
+        assert_eq!(bucket_for_url(&format!("{base}/raw/n/tree/main")), "api");
+    }
+
+    #[test]
+    fn exhausted_window_on_a_success_blocks_its_bucket_until_reset() {
+        let client = HfClient::new(None).unwrap();
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("ratelimit", "\"api\";r=0;t=10".parse().unwrap());
+        client.observe_response("api", false, &headers, Duration::from_secs(30));
+        let delay = client
+            .rate_limits()
+            .bucket("api")
+            .unwrap()
+            .blocked_until
+            .expect("blocked")
+            .duration_since(std::time::Instant::now());
+        assert!(delay >= Duration::from_secs(10) && delay < Duration::from_secs(12));
+        // A response with budget left, or without a reset time, blocks nothing.
+        let other = HfClient::new(None).unwrap();
+        let mut ok = reqwest::header::HeaderMap::new();
+        ok.insert("ratelimit", "\"api\";r=3;t=10".parse().unwrap());
+        other.observe_response("api", false, &ok, Duration::from_secs(30));
+        let mut no_reset = reqwest::header::HeaderMap::new();
+        no_reset.insert("ratelimit", "\"api\";r=0".parse().unwrap());
+        other.observe_response("api", false, &no_reset, Duration::from_secs(30));
+        assert!(other
+            .rate_limits()
+            .bucket("api")
+            .unwrap()
+            .blocked_until
+            .is_none());
+    }
+
+    #[test]
+    fn model_info_tolerates_null_tags() {
+        let info = parse_model_info(r#"{"id":"o/n","tags":null,"sha":null}"#).unwrap();
+        assert_eq!(info.summary.repo_id, "o/n");
+        assert!(info.license.is_none());
+    }
+
+    #[test]
+    fn model_info_ignores_gguf_fields_of_unexpected_types() {
+        let info = parse_model_info(
+            r#"{"id":"o/n","gguf":{"total":7.5e9,"architecture":3,"context_length":9999999999}}"#,
+        )
+        .unwrap();
+        assert_eq!(info.parameter_count, Some(7_500_000_000));
+        assert_eq!(info.architecture, None);
+        assert_eq!(info.context_length, None);
+        let info = parse_model_info(
+            r#"{"id":"o/n","gguf":{"total":"x","architecture":"llama","context_length":4096.0}}"#,
+        )
+        .unwrap();
+        assert_eq!(info.parameter_count, None);
+        assert_eq!(info.architecture.as_deref(), Some("llama"));
+        assert_eq!(info.context_length, Some(4096));
+        assert!(parse_model_info(r#"{"id":"o/n","gguf":"oops"}"#).is_ok());
     }
 
     #[test]

@@ -58,6 +58,17 @@ pub fn response_reset(headers: &HeaderMap, bucket: &str) -> Option<Duration> {
         .map(Duration::from_secs)
 }
 
+/// Reads the remaining budget of the named bucket from the current response only.
+pub fn response_remaining(headers: &HeaderMap, bucket: &str) -> Option<u64> {
+    headers
+        .get_all("ratelimit")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .find(|item| name(item).is_some_and(|n| n.eq_ignore_ascii_case(bucket)))
+        .and_then(|item| number(item, "r"))
+}
+
 impl RateLimits {
     /// Incorporates response headers without replacing fields absent from a response.
     pub fn observe(&self, headers: &HeaderMap) {
@@ -187,6 +198,18 @@ mod tests {
             )
         );
         assert_eq!(limits.bucket("resolvers").unwrap().quota, Some(3000));
+    }
+
+    #[test]
+    fn remaining_is_read_per_bucket_from_the_current_response() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "ratelimit",
+            "\"api\";r=0;t=12, \"resolvers\";r=7;t=30".parse().unwrap(),
+        );
+        assert_eq!(response_remaining(&headers, "api"), Some(0));
+        assert_eq!(response_remaining(&headers, "resolvers"), Some(7));
+        assert_eq!(response_remaining(&headers, "other"), None);
     }
 
     #[test]

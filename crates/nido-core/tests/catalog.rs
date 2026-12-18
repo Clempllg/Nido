@@ -1164,3 +1164,21 @@ async fn header_read_errors_never_contain_the_signed_url() {
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_a_card_loads_model_info_and_tree_once() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let (detail, estimates) = tokio::join!(svc.details(REPO), svc.estimate_variants(REPO, 8192));
+    detail.unwrap();
+    estimates.unwrap();
+    let requests = server.received_requests().await.unwrap();
+    let info = requests
+        .iter()
+        .filter(|r| r.url.path() == format!("/api/models/{REPO}"))
+        .count();
+    assert_eq!(info, 1, "model_info must be requested once");
+    assert_eq!(count_path(&requests, &format!("/tree/{SHA}")), 1);
+}

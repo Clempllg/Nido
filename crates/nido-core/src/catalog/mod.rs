@@ -390,7 +390,16 @@ impl CatalogService {
     }
 
     /// Repository information and file listing, without the README.
+    ///
+    /// Single-flight per repository: concurrent callers (a card opens details and
+    /// estimates in parallel) wait for the first one and are then served from the cache.
     pub(crate) async fn core_details(&self, repo_id: &str) -> Result<ModelDetails, CatalogError> {
+        let lock = self.lock_for(&format!("core:{repo_id}")).await;
+        let _guard = lock.lock().await;
+        self.core_details_unlocked(repo_id).await
+    }
+
+    async fn core_details_unlocked(&self, repo_id: &str) -> Result<ModelDetails, CatalogError> {
         let cache = self.cache();
         let known = self.known_head(repo_id).await?;
         let old = match &known {
