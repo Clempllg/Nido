@@ -17,8 +17,6 @@
   import { chats } from '#lib/stores/chats.svelte';
   import { downloads } from '#lib/stores/downloads.svelte';
   import { search } from '#lib/stores/search.svelte';
-  import { models } from '#lib/stores/models.svelte';
-  import { runtime } from '#lib/stores/runtime.svelte';
   import { ui } from '#lib/stores/ui.svelte';
   import { formatShortcut, shortcuts } from '#lib/utils/keyboard';
   import {
@@ -28,7 +26,6 @@
     IconButton,
     Kbd,
     Skeleton,
-    StatusDot,
     type MenuItem
   } from '../ui';
   import { SidebarDownloads } from '#lib/components/downloads';
@@ -44,17 +41,6 @@
   const inMarketplace = $derived(page.url.pathname.startsWith('/marketplace'));
   const isActiveChat = (id: string) => page.url.pathname === `/chat/${id}`;
   const isNewChat = $derived(page.url.pathname === '/');
-
-  const modelName = $derived(
-    (id: string | null) => models.items.find((m) => m.id === id)?.displayName ?? id ?? ''
-  );
-  const statusText = $derived.by(() => {
-    const s = runtime.state;
-    if (s.kind === 'idle') return t('sidebar.runtime.none');
-    if (s.kind === 'loading') return t('sidebar.runtime.loading', { model: modelName(s.modelId) });
-    if (s.kind === 'ready') return t('sidebar.runtime.ready', { model: modelName(s.modelId) });
-    return t('sidebar.runtime.error', { model: modelName(s.modelId) });
-  });
 
   // One context menu serves every chat row: it is built for the row that was right-clicked
   // (a menu widget per row made a long history slow to mount).
@@ -97,12 +83,6 @@
     const wasOpen = isActiveChat(pending.id);
     if ((await chats.remove(pending.id)) && wasOpen) await goto(resolve('/'));
   }
-
-  // Opens the model picker of the current chat (starting one when needed).
-  async function openPicker() {
-    if (!page.url.pathname.startsWith('/chat/')) await goto(resolve('/'));
-    ui.modelPickerOpen = true;
-  }
 </script>
 
 <nav aria-label={t('sidebar.label')} class="flex h-full w-(--sidebar-width) flex-col text-fg">
@@ -133,15 +113,6 @@
     {#if downloads.activeCount > 0}
       <SidebarDownloads />
     {/if}
-    <button
-      type="button"
-      onclick={openPicker}
-      aria-label="{statusText}. {t('sidebar.runtime.open')}"
-      class="flex items-center gap-2 rounded-md px-2 py-(--row-py) text-sm text-fg-secondary transition-colors duration-(--dur-fast) ease-standard hover:bg-surface hover:text-fg"
-    >
-      <StatusDot status={runtime.state.kind} progress={runtime.progress} />
-      <span class="min-w-0 flex-1 truncate text-left">{statusText}</span>
-    </button>
   </div>
 
   <div class="min-h-0 flex-1 overflow-y-auto px-3 pb-2">

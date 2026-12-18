@@ -121,3 +121,12 @@ is adding a chip to the [chip table](docs/chip-table.md). Please follow the
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 [MIT license](LICENSE-MIT) at your option. Third-party software is listed in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (including llama.cpp, MIT).
+
+### Name and logo
+
+The licenses above apply to the source code only. The name "Nido" and the Nido logo and app
+icon (`src-tauri/icons/`) are not covered by them: all rights reserved. The icon files are
+included solely so that the project can be built from source. You may not use the name or the
+logo to identify a fork, a modified build, or any product or service that is not the official
+Nido, without prior written permission. Referring to the project by name (for example, "based
+on Nido") is fine.
