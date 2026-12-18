@@ -9,6 +9,8 @@
     label?: string;
     /** Colour of the progress arc. */
     tone?: 'accent' | 'good';
+    /** Keep rotating even with a known value (the arc of an indeterminate ring completing). */
+    spinning?: boolean;
     class?: string;
   }
 
@@ -17,6 +19,7 @@
     size = 20,
     label = t('ui.progress'),
     tone = 'accent',
+    spinning,
     class: className
   }: Props = $props();
 
@@ -35,7 +38,7 @@
   width={size}
   height={size}
   viewBox="0 0 {size} {size}"
-  class={cn('shrink-0 -rotate-90', value === null && 'nido-spin', className)}
+  class={cn('shrink-0 -rotate-90', (spinning ?? value === null) && 'nido-spin', className)}
 >
   <circle
     cx={size / 2}
@@ -50,11 +53,12 @@
     cy={size / 2}
     r={radius}
     fill="none"
-    stroke={tone === 'good' ? 'var(--good)' : 'var(--accent-text)'}
     stroke-width={stroke}
     stroke-linecap="round"
     stroke-dasharray={circumference}
     stroke-dashoffset={offset}
-    style="transition: stroke-dashoffset var(--dur-base) var(--ease-standard), stroke var(--dur-base) var(--ease-standard)"
+    style="stroke: {tone === 'good'
+      ? 'var(--good)'
+      : 'var(--accent-text)'}; transition: stroke-dashoffset var(--dur-base) var(--ease-standard), stroke var(--dur-base) var(--ease-standard)"
   />
 </svg>
