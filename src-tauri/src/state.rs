@@ -15,6 +15,8 @@ use nido_core::settings::SettingsService;
 pub struct AppState {
     /// Hugging Face catalog (search, details, estimates, recommendations).
     pub catalog: CatalogService,
+    /// Cancellation sender for the currently running catalog search.
+    pub catalog_search: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// Hardware detection (cached).
     pub hardware: Arc<HardwareService>,
     /// Settings persistence.
