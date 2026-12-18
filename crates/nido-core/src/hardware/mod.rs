@@ -1,0 +1,345 @@
+//! Hardware detection (SPEC §4.1).
+//!
+//! Detection spawns `sysctl` and `system_profiler` and queries Metal, so it must run on a
+//! blocking thread: use [`HardwareService`], which does so and caches the result.
+
+mod chip_table;
+mod metal;
+mod profiler;
+mod sysctl;
+
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+use sysinfo::System;
+
+pub use chip_table::{memory_bandwidth_gbps, parse_chip_name, AppleChip, ChipTier};
+pub use profiler::{parse_profiler_json, ProfilerInfo};
+
+/// Errors raised by hardware detection.
+#[derive(Debug, thiserror::Error)]
+pub enum HardwareError {
+    /// A helper command could not be spawned.
+    #[error("failed to run `{command}`: {source}")]
+    Command {
+        /// The command that failed.
+        command: String,
+        /// Underlying I/O error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// A sysctl key could not be read.
+    #[error("sysctl key `{0}` is unavailable")]
+    Sysctl(String),
+    /// Command output could not be parsed.
+    #[error("{0}")]
+    Parse(String),
+    /// No Metal device is available.
+    #[error("no Metal device available")]
+    NoMetalDevice,
+    /// Detection is only implemented on macOS.
+    #[error("hardware detection is only supported on macOS")]
+    Unsupported,
+    /// The background detection task failed.
+    #[error("hardware detection task failed: {0}")]
+    Task(String),
+}
+
+/// Static description of this Mac.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HardwareProfile {
+    /// Marketing machine name, e.g. "MacBook Pro".
+    pub machine_name: String,
+    /// Model identifier, e.g. "Mac15,7".
+    pub model_identifier: String,
+    /// CPU brand string, e.g. "Apple M3 Pro".
+    pub chip_name: String,
+    /// Parsed chip, `None` if unknown.
+    pub chip: Option<AppleChip>,
+    /// Performance core count.
+    pub cpu_performance_cores: u32,
+    /// Efficiency core count.
+    pub cpu_efficiency_cores: u32,
+    /// GPU core count, when known.
+    pub gpu_cores: Option<u32>,
+    /// Total unified memory in bytes.
+    pub total_memory_bytes: u64,
+    /// Metal `recommendedMaxWorkingSetSize` in bytes.
+    pub gpu_working_set_bytes: u64,
+    /// Memory bandwidth in GB/s, `None` if the chip is unknown.
+    pub memory_bandwidth_gbps: Option<f64>,
+    /// macOS version, e.g. "15.1".
+    pub macos_version: String,
+}
+
+impl HardwareProfile {
+    /// Memory usable by models for stable marketplace ratings (Metal's recommended maximum).
+    pub fn usable_bytes(&self) -> u64 {
+        self.gpu_working_set_bytes
+    }
+
+    /// Live budget: `min(usable, available + loaded_model_bytes)`.
+    pub fn effective_budget(&self, snapshot: &MemorySnapshot, loaded_model_bytes: u64) -> u64 {
+        effective_budget(self.usable_bytes(), snapshot, loaded_model_bytes)
+    }
+}
+
+/// Live memory state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemorySnapshot {
+    /// Memory currently available.
+    pub available_bytes: u64,
+    /// Memory currently used.
+    pub used_bytes: u64,
+}
+
+impl MemorySnapshot {
+    /// Reads the current memory state (refreshed on every call).
+    pub fn current() -> Self {
+        let mut sys = System::new();
+        sys.refresh_memory();
+        Self {
+            available_bytes: sys.available_memory(),
+            used_bytes: sys.used_memory(),
+        }
+    }
+}
+
+/// `min(usable_bytes, available + loaded_model_bytes)`, saturating.
+pub fn effective_budget(
+    usable_bytes: u64,
+    snapshot: &MemorySnapshot,
+    loaded_model_bytes: u64,
+) -> u64 {
+    usable_bytes.min(snapshot.available_bytes.saturating_add(loaded_model_bytes))
+}
+
+/// Raw values gathered from the system, before they are turned into a [`HardwareProfile`].
+#[derive(Debug, Clone)]
+pub struct RawHardware {
+    /// `hw.model`
+    pub model_identifier: String,
+    /// `machdep.cpu.brand_string`
+    pub chip_name: String,
+    /// `hw.perflevel0.physicalcpu`
+    pub cpu_performance_cores: u32,
+    /// `hw.perflevel1.physicalcpu`
+    pub cpu_efficiency_cores: u32,
+    /// `hw.memsize`
+    pub total_memory_bytes: u64,
+    /// `kern.osproductversion`
+    pub macos_version: String,
+    /// `system_profiler` output.
+    pub profiler: ProfilerInfo,
+    /// Metal working set, `None` when Metal is unavailable.
+    pub gpu_working_set_bytes: Option<u64>,
+}
+
+impl HardwareProfile {
+    /// Builds a profile from raw values (pure, unit-testable).
+    ///
+    /// When Metal is unavailable, the working set falls back to Metal's usual default:
+    /// 2/3 of memory up to 36 GiB, 3/4 above.
+    pub fn from_raw(raw: RawHardware) -> Self {
+        let chip = parse_chip_name(&raw.chip_name);
+        let gpu_cores = raw.profiler.gpu_cores;
+        let working_set = raw.gpu_working_set_bytes.unwrap_or_else(|| {
+            const GIB36: u64 = 36 * 1024 * 1024 * 1024;
+            if raw.total_memory_bytes <= GIB36 {
+                raw.total_memory_bytes / 3 * 2
+            } else {
+                raw.total_memory_bytes / 4 * 3
+            }
+        });
+        Self {
+            machine_name: raw
+                .profiler
+                .machine_name
+                .unwrap_or_else(|| "Mac".to_string()),
+            model_identifier: raw.model_identifier,
+            chip,
+            memory_bandwidth_gbps: chip.and_then(|c| memory_bandwidth_gbps(c, gpu_cores)),
+            chip_name: raw.chip_name,
+            cpu_performance_cores: raw.cpu_performance_cores,
+            cpu_efficiency_cores: raw.cpu_efficiency_cores,
+            gpu_cores,
+            total_memory_bytes: raw.total_memory_bytes,
+            gpu_working_set_bytes: working_set,
+            macos_version: raw.macos_version,
+        }
+    }
+}
+
+/// Source of hardware information; a trait so detection can be mocked.
+pub trait HardwareDetector: Send + Sync {
+    /// Detects the hardware (blocking, may take ~1 s).
+    fn detect(&self) -> Result<HardwareProfile, HardwareError>;
+}
+
+/// Detector that queries the real machine.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemDetector;
+
+impl HardwareDetector for SystemDetector {
+    #[cfg(target_os = "macos")]
+    fn detect(&self) -> Result<HardwareProfile, HardwareError> {
+        let u32_of = |name: &str| sysctl::sysctl_u64(name).map(|v| v as u32);
+        let raw = RawHardware {
+            model_identifier: sysctl::sysctl_string("hw.model")?,
+            chip_name: sysctl::sysctl_string("machdep.cpu.brand_string")?,
+            cpu_performance_cores: u32_of("hw.perflevel0.physicalcpu").unwrap_or(0),
+            cpu_efficiency_cores: u32_of("hw.perflevel1.physicalcpu").unwrap_or(0),
+            total_memory_bytes: sysctl::sysctl_u64("hw.memsize")?,
+            macos_version: sysctl::sysctl_string("kern.osproductversion")?,
+            profiler: profiler::run_profiler().unwrap_or_default(),
+            gpu_working_set_bytes: metal::recommended_max_working_set_size().ok(),
+        };
+        Ok(HardwareProfile::from_raw(raw))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn detect(&self) -> Result<HardwareProfile, HardwareError> {
+        Err(HardwareError::Unsupported)
+    }
+}
+
+/// Detects hardware once, caches it, and offers [`rescan`](Self::rescan).
+pub struct HardwareService {
+    detector: Arc<dyn HardwareDetector>,
+    cache: Mutex<Option<Arc<HardwareProfile>>>,
+}
+
+impl HardwareService {
+    /// Creates a service around a detector.
+    pub fn new(detector: Arc<dyn HardwareDetector>) -> Self {
+        Self {
+            detector,
+            cache: Mutex::new(None),
+        }
+    }
+
+    /// Creates a service that queries the real machine.
+    pub fn system() -> Self {
+        Self::new(Arc::new(SystemDetector))
+    }
+
+    /// Returns the cached profile, detecting on a blocking thread on first use.
+    pub async fn profile(&self) -> Result<Arc<HardwareProfile>, HardwareError> {
+        if let Some(p) = self.cached() {
+            return Ok(p);
+        }
+        self.rescan().await
+    }
+
+    /// Forces a fresh detection and updates the cache.
+    pub async fn rescan(&self) -> Result<Arc<HardwareProfile>, HardwareError> {
+        let detector = Arc::clone(&self.detector);
+        let profile = tokio::task::spawn_blocking(move || detector.detect())
+            .await
+            .map_err(|e| HardwareError::Task(e.to_string()))??;
+        let profile = Arc::new(profile);
+        if let Ok(mut guard) = self.cache.lock() {
+            *guard = Some(Arc::clone(&profile));
+        }
+        Ok(profile)
+    }
+
+    fn cached(&self) -> Option<Arc<HardwareProfile>> {
+        self.cache.lock().ok().and_then(|g| g.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+
+    fn raw(chip: &str, mem: u64, gpu_cores: Option<u32>, ws: Option<u64>) -> RawHardware {
+        RawHardware {
+            model_identifier: "Mac15,7".into(),
+            chip_name: chip.into(),
+            cpu_performance_cores: 6,
+            cpu_efficiency_cores: 6,
+            total_memory_bytes: mem,
+            macos_version: "15.1".into(),
+            profiler: ProfilerInfo {
+                machine_name: Some("MacBook Pro".into()),
+                gpu_cores,
+            },
+            gpu_working_set_bytes: ws,
+        }
+    }
+
+    #[test]
+    fn profile_from_raw_known_chip() {
+        let p = HardwareProfile::from_raw(raw("Apple M3 Pro", 36 * GIB, Some(18), Some(27 * GIB)));
+        assert_eq!(p.chip.unwrap().generation, 3);
+        assert_eq!(p.memory_bandwidth_gbps, Some(150.0));
+        assert_eq!(p.usable_bytes(), 27 * GIB);
+        assert_eq!(p.machine_name, "MacBook Pro");
+    }
+
+    #[test]
+    fn profile_unknown_chip_has_no_bandwidth() {
+        let p = HardwareProfile::from_raw(raw("Apple M99 Mega", 16 * GIB, None, None));
+        assert!(p.chip.is_none());
+        assert!(p.memory_bandwidth_gbps.is_none());
+    }
+
+    #[test]
+    fn working_set_fallback() {
+        let small = HardwareProfile::from_raw(raw("Apple M1", 16 * GIB, None, None));
+        assert_eq!(small.gpu_working_set_bytes, 16 * GIB / 3 * 2);
+        let large = HardwareProfile::from_raw(raw("Apple M2 Max", 64 * GIB, Some(38), None));
+        assert_eq!(large.gpu_working_set_bytes, 48 * GIB);
+    }
+
+    #[test]
+    fn budget_math() {
+        let snap = MemorySnapshot {
+            available_bytes: 10 * GIB,
+            used_bytes: 0,
+        };
+        // Limited by available memory.
+        assert_eq!(effective_budget(24 * GIB, &snap, 0), 10 * GIB);
+        // A loaded model is freed before loading another.
+        assert_eq!(effective_budget(24 * GIB, &snap, 5 * GIB), 15 * GIB);
+        // Limited by the Metal working set.
+        assert_eq!(effective_budget(12 * GIB, &snap, 5 * GIB), 12 * GIB);
+        // No overflow.
+        assert_eq!(effective_budget(u64::MAX, &snap, u64::MAX), u64::MAX);
+    }
+
+    struct Counting(AtomicUsize);
+    impl HardwareDetector for Counting {
+        fn detect(&self) -> Result<HardwareProfile, HardwareError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(HardwareProfile::from_raw(raw(
+                "Apple M1",
+                8 * GIB,
+                Some(8),
+                Some(5 * GIB),
+            )))
+        }
+    }
+
+    #[tokio::test]
+    async fn service_caches_and_rescans() {
+        let det = Arc::new(Counting(AtomicUsize::new(0)));
+        let svc = HardwareService::new(det.clone());
+        svc.profile().await.unwrap();
+        svc.profile().await.unwrap();
+        assert_eq!(det.0.load(Ordering::SeqCst), 1);
+        svc.rescan().await.unwrap();
+        assert_eq!(det.0.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn snapshot_is_plausible() {
+        let s = MemorySnapshot::current();
+        assert!(s.used_bytes > 0);
+    }
+}
