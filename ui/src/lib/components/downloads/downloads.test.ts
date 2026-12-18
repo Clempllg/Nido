@@ -5,6 +5,7 @@ import type { DownloadJob } from '#lib/api';
 import { downloads } from '#lib/stores/downloads.svelte';
 import Host from '#lib/testing/TestHost.svelte';
 import DownloadRow from './DownloadRow.svelte';
+import SidebarDownloads from './SidebarDownloads.svelte';
 
 const row = (job: DownloadJob) => render(Host, { component: DownloadRow, childProps: { job } });
 
@@ -72,5 +73,19 @@ describe('DownloadRow', () => {
     });
     expect(screen.getByRole('alert')).toHaveTextContent('corrupted');
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+});
+
+describe('SidebarDownloads', () => {
+  it('opens a floating downloads panel when clicked', async () => {
+    vi.spyOn(downloads, 'activeCount', 'get').mockReturnValue(1);
+    vi.spyOn(downloads, 'list', 'get').mockReturnValue([
+      { ...base, state: { kind: 'downloading', downloaded: 1, total: 2, bytesPerSecond: 0 } }
+    ]);
+    const user = userEvent.setup();
+    render(Host, { component: SidebarDownloads, childProps: {} });
+    await user.click(screen.getByRole('button', { name: /1 download in progress/i }));
+    expect(await screen.findByLabelText('Downloads')).toBeInTheDocument();
+    expect(screen.getByText('Tiny')).toBeInTheDocument();
   });
 });
