@@ -7,6 +7,7 @@ use nido_core::chats::ChatService;
 use nido_core::download::DownloadManager;
 use nido_core::hardware::HardwareService;
 use nido_core::models::ModelsService;
+use nido_core::provider::ProviderService;
 use nido_core::secrets::SecretStore;
 use nido_core::settings::SettingsService;
 
@@ -24,6 +25,8 @@ pub struct AppState {
     pub models: ModelsService,
     /// Chats, options and the inference runtime.
     pub chats: ChatService,
+    /// External model providers (Ollama, OpenAI-compatible servers).
+    pub providers: ProviderService,
     /// Where the Hugging Face token lives (macOS Keychain).
     pub secrets: Arc<dyn SecretStore>,
     /// Folder holding `nido.log` (`~/Library/Logs/<identifier>`).

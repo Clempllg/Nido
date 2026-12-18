@@ -84,6 +84,12 @@ pub enum RuntimeError {
     /// The generation request failed.
     #[error("generation failed: {0}")]
     Generation(String),
+    /// An external provider could not be reached.
+    #[error("provider unreachable: {0}")]
+    ProviderUnreachable(String),
+    /// An external provider rejected the credentials.
+    #[error("provider rejected the credentials: {0}")]
+    ProviderUnauthorized(String),
 }
 
 impl From<RuntimeError> for AppError {
@@ -98,6 +104,14 @@ impl From<RuntimeError> for AppError {
             RuntimeError::Superseded => (ErrorCode::Cancelled, "Superseded by a newer request"),
             RuntimeError::NotReady => (ErrorCode::ModelLoadFailed, "No model is loaded"),
             RuntimeError::Generation(_) => (ErrorCode::GenerationFailed, "Generation failed"),
+            RuntimeError::ProviderUnreachable(_) => (
+                ErrorCode::ProviderUnreachable,
+                "The provider is unreachable",
+            ),
+            RuntimeError::ProviderUnauthorized(_) => (
+                ErrorCode::ProviderUnauthorized,
+                "The provider rejected the credentials",
+            ),
         };
         AppError::new(code, message).with_details(details)
     }

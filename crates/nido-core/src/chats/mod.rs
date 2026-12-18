@@ -20,6 +20,7 @@ use crate::error::{AppError, ErrorCode};
 use crate::ids::{now_ms, uuid_v7};
 use crate::models::ModelsService;
 use crate::options::{LoadOptions, ModelDefaults, OptionsPatch, ResolvedOptions};
+use crate::provider::ProviderService;
 use crate::runtime::{
     ChatMessage, ChatRequest, LoadRequest, Runtime, RuntimeError, RuntimeState, StreamItem,
 };
@@ -42,6 +43,7 @@ struct Inner {
     runtime: Runtime,
     models: ModelsService,
     settings: Arc<SettingsService>,
+    providers: ProviderService,
     /// Stop signals of in-flight generations, by chat id.
     active: Mutex<HashMap<String, watch::Sender<bool>>>,
 }
@@ -69,6 +71,7 @@ impl ChatService {
         runtime: Runtime,
         models: ModelsService,
         settings: Arc<SettingsService>,
+        providers: ProviderService,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -76,6 +79,7 @@ impl ChatService {
                 runtime,
                 models,
                 settings,
+                providers,
                 active: Mutex::new(HashMap::new()),
             }),
         }
@@ -116,20 +120,31 @@ impl ChatService {
     }
 
     /// Creates a chat. Without `model_id`, picks the loaded model, then the settings' choice.
-    pub async fn create_chat(&self, model_id: Option<String>) -> Result<Chat, AppError> {
+    /// With `provider_id`, `model_id` names a model served by that external provider.
+    pub async fn create_chat(
+        &self,
+        model_id: Option<String>,
+        provider_id: Option<String>,
+    ) -> Result<Chat, AppError> {
         self.prune_empty().await?;
-        let model_id = match model_id {
-            Some(id) => {
+        if let Some(provider) = &provider_id {
+            self.inner.providers.get(provider).await?;
+        }
+        let model_id = match (model_id, &provider_id) {
+            (Some(id), None) => {
                 self.inner.models.get(&id).await?;
                 Some(id)
             }
-            None => self.pick_default_model().await?,
+            (Some(id), Some(_)) => Some(id),
+            (None, None) => self.pick_default_model().await?,
+            (None, Some(_)) => None,
         };
         let now = now_ms();
         let chat = Chat {
             id: uuid_v7(),
             title: String::new(),
             model_id,
+            provider_id,
             options_override: None,
             created_at: now,
             updated_at: now,
@@ -179,7 +194,9 @@ impl ChatService {
     pub async fn resolve_options(&self, chat: &Chat) -> Result<ResolvedOptions, AppError> {
         let settings = self.inner.settings.get().await?;
         let mut resolved = ResolvedOptions::from_default_preset(settings.general.default_preset);
-        if let Some(model_id) = chat.model_id.clone() {
+        // Saved defaults belong to installed models; external models only get the chat's own
+        // overrides.
+        if let Some(model_id) = chat.model_id.clone().filter(|_| chat.provider_id.is_none()) {
             if let Some(defaults) = self
                 .db(move |db| model_defaults_repo::get(db, &model_id))
                 .await?
@@ -216,26 +233,35 @@ impl ChatService {
         Ok(())
     }
 
-    /// Switches the chat's model. Returns the divider message inserted into the history (none
-    /// when the chat has no messages yet or the model did not change).
+    /// Switches the chat's model (and provider: `None` is Nido's own runtime). Returns the
+    /// divider message inserted into the history (none when the chat has no messages yet or
+    /// neither the model nor the provider changed).
     pub async fn set_chat_model(
         &self,
         chat_id: &str,
         model_id: &str,
+        provider_id: Option<String>,
     ) -> Result<Option<Message>, AppError> {
         let chat = self.chat(chat_id).await?;
-        let record = self.inner.models.get(model_id).await?;
-        if chat.model_id.as_deref() == Some(model_id) {
+        let label = match &provider_id {
+            None => self.inner.models.get(model_id).await?.display_name,
+            Some(pid) => format!(
+                "{} \u{b7} {model_id}",
+                self.inner.providers.get(pid).await?.name
+            ),
+        };
+        if chat.model_id.as_deref() == Some(model_id) && chat.provider_id == provider_id {
             return Ok(None);
         }
         self.stop_generation(chat_id);
         let id = chat.id.clone();
         let model = model_id.to_string();
+        let provider = provider_id.clone();
         let event = Message {
             id: uuid_v7(),
             chat_id: chat.id.clone(),
             role: MessageRole::Event,
-            content: record.display_name,
+            content: label,
             reasoning: None,
             model_id: Some(model_id.to_string()),
             options_snapshot: None,
@@ -248,7 +274,7 @@ impl ChatService {
         let stored = event.clone();
         self.db(move |db| {
             let has_history = messages_repo::count_role(db, &id, MessageRole::User)? > 0;
-            chats_repo::set_model(db, &id, Some(&model), now_ms())?;
+            chats_repo::set_model(db, &id, Some(&model), provider.as_deref(), now_ms())?;
             if has_history {
                 messages_repo::insert(db, &stored)?;
             }
@@ -412,7 +438,9 @@ impl ChatService {
             .model_id
             .clone()
             .ok_or_else(|| AppError::new(ErrorCode::ModelLoadFailed, "No model selected"))?;
-        self.ensure_ready(&model_id)?;
+        if chat.provider_id.is_none() {
+            self.ensure_ready(&model_id)?;
+        }
         let service = self.clone();
         let prepared = chat.clone();
         let model = model_id.clone();
@@ -424,11 +452,13 @@ impl ChatService {
 
     /// Regenerates an assistant answer: the message and everything after it are removed and a
     /// new answer is generated from the history before it. With `model_id`, the chat switches
-    /// to that model first (a divider is added); the model must already be loaded.
+    /// to that model (on `provider_id`, `None` meaning Nido) first and a divider is added; a
+    /// Nido model must already be loaded.
     pub async fn regenerate(
         &self,
         message_id: &str,
         model_id: Option<String>,
+        provider_id: Option<String>,
         sink: GenerationSink,
     ) -> Result<String, AppError> {
         let key = message_id.to_string();
@@ -449,15 +479,24 @@ impl ChatService {
                 "This chat is already generating",
             ));
         }
-        let model_id = model_id
-            .or_else(|| chat.model_id.clone())
-            .ok_or_else(|| AppError::new(ErrorCode::ModelLoadFailed, "No model selected"))?;
-        self.ensure_ready(&model_id)?;
+        let (model_id, provider_id) = match model_id {
+            Some(m) => (m, provider_id),
+            None => (
+                chat.model_id.clone().ok_or_else(|| {
+                    AppError::new(ErrorCode::ModelLoadFailed, "No model selected")
+                })?,
+                chat.provider_id.clone(),
+            ),
+        };
+        if provider_id.is_none() {
+            self.ensure_ready(&model_id)?;
+        }
         let (chat_id, mid) = (chat.id.clone(), target.id.clone());
         self.db(move |db| messages_repo::delete_from(db, &chat_id, &mid))
             .await?;
-        if chat.model_id.as_deref() != Some(model_id.as_str()) {
-            self.set_chat_model(&chat.id, &model_id).await?;
+        if chat.model_id.as_deref() != Some(model_id.as_str()) || chat.provider_id != provider_id {
+            self.set_chat_model(&chat.id, &model_id, provider_id)
+                .await?;
         }
         let chat = self.chat(&chat.id).await?;
         let service = self.clone();
@@ -525,6 +564,7 @@ impl ChatService {
                     service: self.clone(),
                     chat_id: chat.id.clone(),
                     message_id: assistant_id.clone(),
+                    provider_id: chat.provider_id.clone(),
                     model_id,
                     request,
                     snapshot,
@@ -631,6 +671,7 @@ impl ChatService {
             ChatRequest {
                 messages,
                 options: resolved.options,
+                model: chat.provider_id.as_ref().map(|_| model_id.to_string()),
             },
             snapshot,
             uuid_v7(),
@@ -657,6 +698,7 @@ impl ChatService {
             ChatRequest {
                 messages: history_messages(&history),
                 options: resolved.options,
+                model: chat.provider_id.as_ref().map(|_| model_id.to_string()),
             },
             snapshot,
             uuid_v7(),
@@ -713,6 +755,8 @@ struct Generation {
     service: ChatService,
     chat_id: String,
     message_id: String,
+    /// External provider serving the model; `None` for Nido's own runtime.
+    provider_id: Option<String>,
     model_id: String,
     request: ChatRequest,
     snapshot: crate::options::GenerationOptions,
@@ -732,8 +776,30 @@ impl Generation {
     async fn run(self, mut stop: watch::Receiver<bool>, mut epoch: watch::Receiver<u64>) {
         let (mut content, mut reasoning) = (String::new(), String::new());
         let mut thinking = ReasoningClock::default();
-        let outcome = match self.service.inner.runtime.chat_stream(&self.request).await {
-            Err(e) => Outcome::Failed(e.into()),
+        // External providers are not affected by Nido's runtime epoch (model loads and unloads).
+        // The sender is kept alive so `changed()` never fires for them.
+        let (_epoch_keepalive, own_epoch) = watch::channel(0u64);
+        if self.provider_id.is_some() {
+            epoch = own_epoch;
+        }
+        let opened = match &self.provider_id {
+            None => self
+                .service
+                .inner
+                .runtime
+                .chat_stream(&self.request)
+                .await
+                .map_err(AppError::from),
+            Some(id) => {
+                self.service
+                    .inner
+                    .providers
+                    .open_chat(id, &self.request)
+                    .await
+            }
+        };
+        let outcome = match opened {
+            Err(e) => Outcome::Failed(e),
             Ok(mut stream) => loop {
                 tokio::select! {
                     biased;
@@ -765,6 +831,9 @@ impl Generation {
 
     /// The server went away mid-stream: crash/OOM errors are surfaced, anything else is a stop.
     fn interrupted(&self) -> Outcome {
+        if self.provider_id.is_some() {
+            return Outcome::Stopped;
+        }
         match self.service.inner.runtime.state() {
             RuntimeState::Error { error, .. } => Outcome::Failed(error),
             _ => Outcome::Stopped,
@@ -772,6 +841,9 @@ impl Generation {
     }
 
     fn failure(&self, e: RuntimeError) -> Outcome {
+        if self.provider_id.is_some() {
+            return Outcome::Failed(e.into());
+        }
         match self.service.inner.runtime.state() {
             RuntimeState::Error { error, .. } => Outcome::Failed(error),
             _ => Outcome::Failed(e.into()),

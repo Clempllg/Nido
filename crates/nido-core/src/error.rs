@@ -46,6 +46,10 @@ pub enum ErrorCode {
     Cancelled,
     /// A request contained an invalid value (addition to the SPEC §9 list, used by settings).
     InvalidInput,
+    /// A model provider (Ollama, an OpenAI-compatible server) cannot be reached.
+    ProviderUnreachable,
+    /// A model provider rejected the credentials.
+    ProviderUnauthorized,
     /// Unclassified failure (addition to the SPEC §9 list).
     Unknown,
 }

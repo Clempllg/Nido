@@ -8,6 +8,13 @@ use crate::runtime::testing::FakeLauncher;
 use crate::runtime::RuntimeConfig;
 use crate::storage::installed_models_repo::{self, tests::record};
 
+fn test_providers(db: &Arc<Database>) -> crate::provider::ProviderService {
+    crate::provider::ProviderService::new(
+        Arc::clone(db),
+        Arc::new(crate::secrets::MemoryProviderSecrets::default()),
+    )
+}
+
 struct Fixture {
     service: ChatService,
     fake: FakeLauncher,
@@ -39,6 +46,7 @@ fn fixture() -> Fixture {
         runtime,
         ModelsService::new(Arc::clone(&db)),
         settings,
+        test_providers(&db),
     );
     Fixture { service, fake, db }
 }
@@ -76,7 +84,7 @@ async fn sends_a_message_streams_and_persists_everything() {
     let f = fixture();
     let chat = f
         .service
-        .create_chat(Some("a/b:Q4_K_M".into()))
+        .create_chat(Some("a/b:Q4_K_M".into()), None)
         .await
         .unwrap();
     f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
@@ -132,7 +140,7 @@ async fn history_is_sent_with_the_next_request() {
     let f = fixture();
     let chat = f
         .service
-        .create_chat(Some("a/b:Q4_K_M".into()))
+        .create_chat(Some("a/b:Q4_K_M".into()), None)
         .await
         .unwrap();
     f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
@@ -160,7 +168,7 @@ async fn stopping_keeps_the_partial_answer() {
     let f = fixture();
     let chat = f
         .service
-        .create_chat(Some("a/b:Q4_K_M".into()))
+        .create_chat(Some("a/b:Q4_K_M".into()), None)
         .await
         .unwrap();
     f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
@@ -207,18 +215,18 @@ async fn switching_model_inserts_a_divider_and_unloads_the_previous_model() {
     let f = fixture();
     let chat = f
         .service
-        .create_chat(Some("a/b:Q4_K_M".into()))
+        .create_chat(Some("a/b:Q4_K_M".into()), None)
         .await
         .unwrap();
     // Switching in an empty chat does not add a divider.
     assert!(f
         .service
-        .set_chat_model(&chat.id, "c/d:Q4_K_M")
+        .set_chat_model(&chat.id, "c/d:Q4_K_M", None)
         .await
         .unwrap()
         .is_none());
     f.service
-        .set_chat_model(&chat.id, "a/b:Q4_K_M")
+        .set_chat_model(&chat.id, "a/b:Q4_K_M", None)
         .await
         .unwrap();
     f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
@@ -231,7 +239,7 @@ async fn switching_model_inserts_a_divider_and_unloads_the_previous_model() {
 
     let divider = f
         .service
-        .set_chat_model(&chat.id, "c/d:Q4_K_M")
+        .set_chat_model(&chat.id, "c/d:Q4_K_M", None)
         .await
         .unwrap()
         .unwrap();
@@ -280,7 +288,7 @@ async fn refuses_to_send_when_the_chat_model_is_not_loaded() {
     let f = fixture();
     let chat = f
         .service
-        .create_chat(Some("a/b:Q4_K_M".into()))
+        .create_chat(Some("a/b:Q4_K_M".into()), None)
         .await
         .unwrap();
     let err = f
@@ -303,7 +311,7 @@ async fn a_crash_mid_stream_is_reported_and_the_partial_text_kept() {
     let f = fixture();
     let chat = f
         .service
-        .create_chat(Some("a/b:Q4_K_M".into()))
+        .create_chat(Some("a/b:Q4_K_M".into()), None)
         .await
         .unwrap();
     f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
@@ -341,7 +349,7 @@ async fn option_resolution_chain_and_presets() {
     let f = fixture();
     let chat = f
         .service
-        .create_chat(Some("a/b:Q4_K_M".into()))
+        .create_chat(Some("a/b:Q4_K_M".into()), None)
         .await
         .unwrap();
     let base = f.service.get_chat(&chat.id).await.unwrap().options;
@@ -466,9 +474,10 @@ async fn chats_survive_a_restart_and_empty_chats_are_pruned() {
             runtime,
             ModelsService::new(Arc::clone(&db)),
             settings,
+            test_providers(&db),
         );
         let chat = service
-            .create_chat(Some("a/b:Q4_K_M".into()))
+            .create_chat(Some("a/b:Q4_K_M".into()), None)
             .await
             .unwrap();
         chat_id = chat.id.clone();
@@ -490,7 +499,7 @@ async fn chats_survive_a_restart_and_empty_chats_are_pruned() {
             .await
             .unwrap();
         // An empty chat that is never used.
-        let empty = service.create_chat(None).await.unwrap();
+        let empty = service.create_chat(None, None).await.unwrap();
         assert!(service
             .list_chats()
             .await
@@ -508,6 +517,7 @@ async fn chats_survive_a_restart_and_empty_chats_are_pruned() {
         runtime,
         ModelsService::new(Arc::clone(&db)),
         settings,
+        test_providers(&db),
     );
     assert_eq!(service.prune_empty().await.unwrap(), 1);
     let list = service.list_chats().await.unwrap();
@@ -535,14 +545,14 @@ async fn chats_survive_a_restart_and_empty_chats_are_pruned() {
 #[tokio::test]
 async fn new_chats_pick_the_loaded_then_most_recent_model() {
     let f = fixture();
-    let first = f.service.create_chat(None).await.unwrap();
+    let first = f.service.create_chat(None, None).await.unwrap();
     assert!(first.model_id.is_some());
     f.service.load_model("c/d:Q4_K_M", None).await.unwrap();
-    let chat = f.service.create_chat(None).await.unwrap();
+    let chat = f.service.create_chat(None, None).await.unwrap();
     assert_eq!(chat.model_id.as_deref(), Some("c/d:Q4_K_M"));
     assert_eq!(
         f.service
-            .create_chat(Some("nope".into()))
+            .create_chat(Some("nope".into()), None)
             .await
             .unwrap_err()
             .code,
@@ -560,7 +570,7 @@ fn titles_are_truncated_to_fifty_characters() {
 async fn chat_with_answer(f: &Fixture, text: &str) -> (String, String) {
     let chat = f
         .service
-        .create_chat(Some("a/b:Q4_K_M".into()))
+        .create_chat(Some("a/b:Q4_K_M".into()), None)
         .await
         .unwrap();
     f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
@@ -581,7 +591,7 @@ async fn regenerating_replaces_the_answer_with_the_same_history() {
     let events = Events::default();
     let new = f
         .service
-        .regenerate(&old, None, events.sink())
+        .regenerate(&old, None, None, events.sink())
         .await
         .unwrap();
     events.wait_end().await;
@@ -605,7 +615,7 @@ async fn regenerating_replaces_the_answer_with_the_same_history() {
     let user = loaded.messages[0].id.clone();
     assert!(f
         .service
-        .regenerate(&user, None, Events::default().sink())
+        .regenerate(&user, None, None, Events::default().sink())
         .await
         .is_err());
 }
@@ -617,7 +627,12 @@ async fn regenerating_with_another_model_switches_the_chat() {
     // The other model must be loaded first.
     let early = f
         .service
-        .regenerate(&old, Some("c/d:Q4_K_M".into()), Events::default().sink())
+        .regenerate(
+            &old,
+            Some("c/d:Q4_K_M".into()),
+            None,
+            Events::default().sink(),
+        )
         .await;
     assert!(early.is_err());
     assert_eq!(
@@ -629,7 +644,7 @@ async fn regenerating_with_another_model_switches_the_chat() {
     let events = Events::default();
     let new = f
         .service
-        .regenerate(&old, Some("c/d:Q4_K_M".into()), events.sink())
+        .regenerate(&old, Some("c/d:Q4_K_M".into()), None, events.sink())
         .await
         .unwrap();
     events.wait_end().await;
@@ -672,7 +687,7 @@ async fn a_negative_seed_clears_an_inherited_seed() {
     let f = fixture();
     let chat = f
         .service
-        .create_chat(Some("a/b:Q4_K_M".into()))
+        .create_chat(Some("a/b:Q4_K_M".into()), None)
         .await
         .unwrap();
     f.service
@@ -710,4 +725,261 @@ async fn a_negative_seed_clears_an_inherited_seed() {
             .seed,
         None
     );
+}
+
+// ---- External providers -------------------------------------------------------------------
+
+use crate::provider::{NewProvider, ProviderKind};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const OLLAMA_STREAM: &str = include_str!("../../tests/fixtures/ollama_chat_stream_docs_shape.sse");
+
+/// A one-connection HTTP server that streams `events` (one per `pause`) and records the request
+/// body and whether the client hung up before the end.
+struct FakeStreamServer {
+    url: String,
+    body: Arc<Mutex<Option<serde_json::Value>>>,
+    hung_up: Arc<std::sync::atomic::AtomicBool>,
+}
+
+async fn fake_stream_server(events: Vec<String>, pause: Duration) -> FakeStreamServer {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let body = Arc::new(Mutex::new(None));
+    let hung_up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (b, h) = (Arc::clone(&body), Arc::clone(&hung_up));
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        let header_end = loop {
+            let n = sock.read(&mut tmp).await.unwrap();
+            buf.extend_from_slice(&tmp[..n]);
+            if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break i + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..header_end]).to_ascii_lowercase();
+        let len: usize = head
+            .lines()
+            .find_map(|l| l.strip_prefix("content-length:"))
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0);
+        while buf.len() < header_end + len {
+            let n = sock.read(&mut tmp).await.unwrap();
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        *b.lock().unwrap() = serde_json::from_slice(&buf[header_end..header_end + len]).ok();
+        sock.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n",
+        )
+        .await
+        .unwrap();
+        for ev in events {
+            let chunk = format!("{:x}\r\n{ev}\r\n", ev.len());
+            if sock.write_all(chunk.as_bytes()).await.is_err() {
+                h.store(true, Ordering::SeqCst);
+                return;
+            }
+            tokio::time::sleep(pause).await;
+        }
+        let _ = sock.write_all(b"0\r\n\r\n").await;
+    });
+    FakeStreamServer { url, body, hung_up }
+}
+
+fn sse_events(raw: &str) -> Vec<String> {
+    raw.split("\n\n")
+        .filter(|e| !e.trim().is_empty())
+        .map(|e| format!("{e}\n\n"))
+        .collect()
+}
+
+async fn add_ollama(f: &Fixture, url: &str) -> String {
+    f.service
+        .inner
+        .providers
+        .add(NewProvider {
+            kind: ProviderKind::Ollama,
+            name: None,
+            base_url: Some(url.into()),
+            api_key: None,
+            enabled: None,
+        })
+        .await
+        .unwrap()
+        .id
+}
+
+#[tokio::test]
+async fn a_chat_on_an_external_provider_streams_and_remembers_provider_and_model() {
+    let f = fixture();
+    let server = fake_stream_server(sse_events(OLLAMA_STREAM), Duration::from_millis(1)).await;
+    let provider = add_ollama(&f, &server.url).await;
+    let chat = f
+        .service
+        .create_chat(Some("qwen3:0.6b".into()), Some(provider.clone()))
+        .await
+        .unwrap();
+    assert_eq!(chat.provider_id.as_deref(), Some(provider.as_str()));
+    // No Nido model is loaded: external chats do not need one.
+    let events = Events::default();
+    f.service
+        .send_message(&chat.id, "hi", events.sink())
+        .await
+        .unwrap();
+    let seen = events.wait_end().await;
+    assert!(seen.contains(&GenerationEvent::ReasoningDelta {
+        text: "Okay".into()
+    }));
+    let GenerationEvent::Finished {
+        token_count,
+        stopped,
+        ..
+    } = seen.last().unwrap().clone()
+    else {
+        panic!("not finished: {seen:?}");
+    };
+    assert!(!stopped);
+    assert_eq!(token_count, Some(9), "usage.completion_tokens is used");
+
+    let loaded = f.service.get_chat(&chat.id).await.unwrap();
+    assert_eq!(loaded.chat.provider_id.as_deref(), Some(provider.as_str()));
+    let answer = &loaded.messages[1];
+    assert_eq!(answer.content, "Hello there!");
+    assert_eq!(answer.reasoning.as_deref(), Some("Okay, greet."));
+    assert_eq!(answer.model_id.as_deref(), Some("qwen3:0.6b"));
+    let body = server.body.lock().unwrap().clone().unwrap();
+    assert_eq!(body["model"], "qwen3:0.6b");
+    assert_eq!(body["stream"], true);
+    assert_eq!(body["stream_options"]["include_usage"], true);
+    assert!(body.get("chat_template_kwargs").is_none());
+    assert_eq!(
+        f.fake.script.requests.lock().unwrap().len(),
+        0,
+        "Nido's runtime was not used"
+    );
+}
+
+#[tokio::test]
+async fn stopping_an_external_generation_closes_the_http_stream() {
+    let f = fixture();
+    let many: Vec<String> = (0..200)
+        .map(|i| {
+            format!(
+                "data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"w{i} \"}},\"finish_reason\":null}}]}}\n\n"
+            )
+        })
+        .collect();
+    let server = fake_stream_server(many, Duration::from_millis(20)).await;
+    let provider = add_ollama(&f, &server.url).await;
+    let chat = f
+        .service
+        .create_chat(Some("m".into()), Some(provider))
+        .await
+        .unwrap();
+    let events = Events::default();
+    f.service
+        .send_message(&chat.id, "go", events.sink())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    f.service.stop_generation(&chat.id);
+    let seen = events.wait_end().await;
+    assert!(matches!(
+        seen.last().unwrap(),
+        GenerationEvent::Finished { stopped: true, .. }
+    ));
+    for _ in 0..100 {
+        if server.hung_up.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        server.hung_up.load(Ordering::SeqCst),
+        "the connection was closed"
+    );
+    let loaded = f.service.get_chat(&chat.id).await.unwrap();
+    assert_eq!(loaded.messages[1].status, MessageStatus::Stopped);
+    assert!(
+        !loaded.messages[1].content.is_empty(),
+        "partial answer kept"
+    );
+}
+
+#[tokio::test]
+async fn switching_provider_adds_a_divider_like_switching_model() {
+    let f = fixture();
+    let provider = add_ollama(&f, "http://127.0.0.1:9").await;
+    let chat = f
+        .service
+        .create_chat(Some("a/b:Q4_K_M".into()), None)
+        .await
+        .unwrap();
+    // Nothing to divide yet: no history.
+    assert!(f
+        .service
+        .set_chat_model(&chat.id, "llama3.2:3b", Some(provider.clone()))
+        .await
+        .unwrap()
+        .is_none());
+    f.service
+        .set_chat_model(&chat.id, "a/b:Q4_K_M", None)
+        .await
+        .unwrap();
+    f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
+    let events = Events::default();
+    f.service
+        .send_message(&chat.id, "hello", events.sink())
+        .await
+        .unwrap();
+    events.wait_end().await;
+    let divider = f
+        .service
+        .set_chat_model(&chat.id, "llama3.2:3b", Some(provider.clone()))
+        .await
+        .unwrap()
+        .expect("divider");
+    assert_eq!(divider.role, MessageRole::Event);
+    assert_eq!(divider.content, "Ollama \u{b7} llama3.2:3b");
+    // Same provider and model again: no new divider.
+    assert!(f
+        .service
+        .set_chat_model(&chat.id, "llama3.2:3b", Some(provider))
+        .await
+        .unwrap()
+        .is_none());
+    // Back to Nido with the same model name is a change of provider.
+    assert!(f
+        .service
+        .set_chat_model(&chat.id, "a/b:Q4_K_M", None)
+        .await
+        .unwrap()
+        .is_some());
+}
+
+#[tokio::test]
+async fn an_unreachable_provider_fails_the_generation_with_a_clear_code() {
+    let f = fixture();
+    let port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let provider = add_ollama(&f, &format!("http://127.0.0.1:{port}")).await;
+    let chat = f
+        .service
+        .create_chat(Some("m".into()), Some(provider))
+        .await
+        .unwrap();
+    let events = Events::default();
+    f.service
+        .send_message(&chat.id, "hi", events.sink())
+        .await
+        .unwrap();
+    let seen = events.wait_end().await;
+    let GenerationEvent::Error { error } = seen.last().unwrap() else {
+        panic!("expected an error: {seen:?}");
+    };
+    assert_eq!(error.code, crate::error::ErrorCode::ProviderUnreachable);
 }

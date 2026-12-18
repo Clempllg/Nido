@@ -393,6 +393,8 @@ impl RuntimeError {
             Self::Superseded => Self::Superseded,
             Self::NotReady => Self::NotReady,
             Self::Generation(s) => Self::Generation(s.clone()),
+            Self::ProviderUnreachable(s) => Self::ProviderUnreachable(s.clone()),
+            Self::ProviderUnauthorized(s) => Self::ProviderUnauthorized(s.clone()),
         })
     }
 }

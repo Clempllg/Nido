@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use nido_core::error::{AppError, ErrorCode};
 use nido_core::estimate::EstimateEnv;
 use nido_core::hardware::MemorySnapshot;
-use nido_core::models::{DiskUsage, InstalledEstimate, InstalledModel};
+use nido_core::models::{
+    default_store_roots, DiskUsage, ImportResult, ImportScan, InstalledEstimate, InstalledModel,
+};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -32,7 +34,40 @@ pub async fn list_installed_models(
     Ok(state.models.list(env, context).await?)
 }
 
-/// Deletes an installed model and its files.
+/// Looks for GGUF files already on this Mac (Ollama, LM Studio, Hugging Face cache and the
+/// optional folder `custom_dir`). Read-only: nothing is copied or changed.
+#[tauri::command]
+pub async fn scan_importable_models(
+    state: State<'_, AppState>,
+    custom_dir: Option<String>,
+) -> Result<ImportScan, AppError> {
+    let context = state.settings.get().await?.engine.estimate_context_length;
+    let env = match state.hardware.profile().await {
+        Ok(p) => Some(EstimateEnv {
+            budget_bytes: p.usable_bytes(),
+            bandwidth_gbps: p.memory_bandwidth_gbps,
+        }),
+        Err(_) => None,
+    };
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let mut roots = default_store_roots(&home, &|k| std::env::var(k).ok());
+    roots.custom = custom_dir.filter(|d| !d.is_empty()).map(PathBuf::from);
+    Ok(state.models.scan_importable(roots, env, context).await?)
+}
+
+/// Registers models found by the last scan, in place (no copy). Their files stay where they
+/// are and are never deleted by Nido.
+#[tauri::command]
+pub async fn import_models(
+    state: State<'_, AppState>,
+    keys: Vec<String>,
+) -> Result<ImportResult, AppError> {
+    Ok(state.models.import(keys).await?)
+}
+
+/// Deletes an installed model and its files. Imported models are only unregistered.
 #[tauri::command]
 pub async fn delete_model(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
     // Delete guard: a loaded model is unloaded first so its files are never removed under a
