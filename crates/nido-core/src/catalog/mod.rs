@@ -339,7 +339,7 @@ impl CatalogService {
         let meta = inspect_url(
             url,
             hf.user_agent().to_string(),
-            hf.token().map(str::to_string),
+            hf.token(),
         )
         .await?;
         drop(_permit);

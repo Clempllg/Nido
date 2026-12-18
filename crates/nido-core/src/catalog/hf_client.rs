@@ -5,7 +5,7 @@
 //! responses are retried with exponential backoff and jitter.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
@@ -114,7 +114,8 @@ impl RetryPolicy {
 pub struct HfClient {
     http: reqwest::Client,
     base_url: String,
-    token: Option<String>,
+    /// Shared between clones so that a token change applies everywhere at once.
+    token: Arc<RwLock<Option<String>>>,
     user_agent: String,
     permits: Arc<Semaphore>,
     retry: RetryPolicy,
@@ -124,7 +125,7 @@ impl fmt::Debug for HfClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HfClient")
             .field("base_url", &self.base_url)
-            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .field("token", &self.token().map(|_| "<redacted>"))
             .finish_non_exhaustive()
     }
 }
@@ -149,7 +150,7 @@ impl HfClient {
                 .timeout(Duration::from_secs(30))
                 .build()?,
             base_url: base_url.trim_end_matches('/').to_string(),
-            token,
+            token: Arc::new(RwLock::new(token)),
             user_agent: user_agent(),
             permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
             retry: RetryPolicy::default(),
@@ -167,9 +168,20 @@ impl HfClient {
         &self.user_agent
     }
 
-    /// The token, for callers that need to forward it to a ranged GGUF read.
-    pub fn token(&self) -> Option<&str> {
-        self.token.as_deref()
+    /// The current token, for callers that need to forward it (ranged GGUF reads, downloads).
+    pub fn token(&self) -> Option<String> {
+        self.token
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces (or clears) the token for this client and all its clones.
+    pub fn set_token(&self, token: Option<String>) {
+        *self
+            .token
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = token;
     }
 
     /// Shared limiter so that ranged GGUF reads count against the same 4-request budget.
@@ -208,7 +220,7 @@ impl HfClient {
                 .http
                 .get(full_url)
                 .header(reqwest::header::USER_AGENT, &self.user_agent);
-            if let Some(t) = &self.token {
+            if let Some(t) = self.token() {
                 req = req.bearer_auth(t);
             }
             let resp = req.send().await?;

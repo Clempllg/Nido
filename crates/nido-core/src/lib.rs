@@ -7,6 +7,7 @@ pub mod error;
 pub mod estimate;
 pub mod gguf;
 pub mod hardware;
+pub mod secrets;
 pub mod settings;
 pub mod storage;
 
