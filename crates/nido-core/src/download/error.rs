@@ -47,6 +47,12 @@ pub enum DownloadError {
     /// The server ignored or rejected a `Range` request; the file restarts from zero.
     #[error("range not honoured, restarting the file")]
     RestartFile,
+    /// The signed download URL was refused (401/403/410); resolving again gives a new one.
+    #[error("signed download URL expired")]
+    SignedUrlExpired,
+    /// The repository no longer matches what was listed or what the job was pinned to.
+    #[error("repository changed: {0}")]
+    RevisionChanged(String),
     /// File system failure.
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
@@ -74,7 +80,10 @@ impl DownloadError {
     /// Whether retrying (resuming the file) may succeed.
     pub fn is_retryable(&self) -> bool {
         match self {
-            Self::Network(_) | Self::Truncated { .. } | Self::RestartFile => true,
+            Self::Network(_)
+            | Self::Truncated { .. }
+            | Self::RestartFile
+            | Self::SignedUrlExpired => true,
             Self::Hf(
                 crate::catalog::hf_client::HfResponseError::RateLimited
                 | crate::catalog::hf_client::HfResponseError::Status(500..=599),
@@ -89,6 +98,23 @@ impl From<reqwest::Error> for DownloadError {
     fn from(e: reqwest::Error) -> Self {
         // Strip the URL: it is never needed and keeps messages free of signed CDN links.
         Self::Network(e.without_url().to_string())
+    }
+}
+
+impl From<crate::catalog::HfError> for DownloadError {
+    fn from(e: crate::catalog::HfError) -> Self {
+        use crate::catalog::hf_client::HfResponseError as H;
+        use crate::catalog::HfError as E;
+        match e {
+            E::Response(H::Status(s)) | E::Status(s) => Self::Http(s),
+            E::Response(reason) => Self::Hf(reason),
+            E::RateLimited => Self::Hf(H::RateLimited),
+            E::Offline(m) => Self::Network(m),
+            E::Network(e) => e.into(),
+            E::NotFound(_) => Self::Hf(H::NotFound),
+            E::Unauthorized(_) => Self::Hf(H::Unauthorized),
+            E::Parse(m) => Self::Protocol(m),
+        }
     }
 }
 
@@ -136,6 +162,8 @@ impl From<DownloadError> for AppError {
             | DownloadError::Http(_)
             | DownloadError::Truncated { .. }
             | DownloadError::Protocol(_)
+            | DownloadError::SignedUrlExpired
+            | DownloadError::RevisionChanged(_)
             | DownloadError::RestartFile => (ErrorCode::DownloadFailed, "The download failed"),
             DownloadError::Io(_) => (ErrorCode::Io, "File operation failed"),
             DownloadError::Storage(e) => return AppError::from_storage_ref(e, details),

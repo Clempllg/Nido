@@ -208,11 +208,60 @@ impl RetryPolicy {
     }
 }
 
+/// Redirects followed while resolving a file (all on the Hugging Face origin).
+const MAX_RESOLVE_HOPS: usize = 4;
+
+/// Whether `s` is a 40- (SHA-1) or 64-digit (SHA-256) hexadecimal commit id.
+pub fn is_commit_sha(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A file resolved at a revision by [`HfClient::resolve_pinned`].
+///
+/// `Debug` hides the URL because a CDN link carries a signed query string.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PinnedResolve {
+    /// Commit the file was resolved at (40 or 64 lowercase hexadecimal digits).
+    pub commit: String,
+    /// Exact size in bytes (`X-Linked-Size`), when announced.
+    pub size: Option<u64>,
+    /// SHA-256 of the content for LFS files (`X-Linked-ETag`, equal to the LFS oid).
+    pub sha256: Option<String>,
+    /// Where to download from: the signed CDN URL, or the resolver URL for small files.
+    url: String,
+    own_origin: bool,
+}
+
+impl PinnedResolve {
+    /// The URL to request. Treat it as a secret: never log it.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// True when `url` is on the Hugging Face origin, the only place the token may be sent.
+    pub fn sends_token(&self) -> bool {
+        self.own_origin
+    }
+}
+
+impl fmt::Debug for PinnedResolve {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PinnedResolve")
+            .field("commit", &self.commit)
+            .field("size", &self.size)
+            .field("sha256", &self.sha256)
+            .field("url", &"<redacted>")
+            .finish()
+    }
+}
+
 /// Hugging Face client. The optional token is only ever sent as an `Authorization`
 /// header; it is never logged and is redacted from `Debug`.
 #[derive(Clone)]
 pub struct HfClient {
     http: reqwest::Client,
+    /// Never follows redirects: used to read `/resolve` headers and the signed CDN URL.
+    resolver: reqwest::Client,
     base_url: String,
     /// Shared between clones so that a token change applies everywhere at once.
     token: Arc<RwLock<Option<String>>>,
@@ -250,6 +299,11 @@ impl HfClient {
             http: reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(30))
+                .build()?,
+            resolver: reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::none())
                 .build()?,
             base_url: base_url.trim_end_matches('/').to_string(),
             token: Arc::new(RwLock::new(token)),
@@ -423,11 +477,138 @@ impl HfClient {
 
     /// `GET {base}/{repo_id}/resolve/main/{path}`.
     pub fn resolve_url(&self, repo_id: &str, path: &str) -> String {
+        self.resolve_url_at(repo_id, "main", path)
+    }
+
+    /// `GET {base}/{repo_id}/resolve/{revision}/{path}`; `revision` is `main` or a commit id.
+    pub fn resolve_url_at(&self, repo_id: &str, revision: &str, path: &str) -> String {
         format!(
-            "{}/{repo_id}/resolve/main/{}",
+            "{}/{repo_id}/resolve/{}/{}",
             self.base_url,
+            encode_path(revision),
             encode_path(path)
         )
+    }
+
+    /// Whether both URLs share scheme, host and port (so credentials may follow).
+    fn same_origin(&self, url: &str) -> bool {
+        match (
+            reqwest::Url::parse(url),
+            reqwest::Url::parse(&self.base_url),
+        ) {
+            (Ok(a), Ok(b)) => a.origin() == b.origin(),
+            _ => false,
+        }
+    }
+
+    /// Resolves a file at `revision` with a single request to `/resolve` that does not follow
+    /// the redirect (SPEC §4.5, audit #11).
+    ///
+    /// The result carries the commit (`X-Repo-Commit`), the exact size (`X-Linked-Size`), the
+    /// SHA-256 of an LFS file (`X-Linked-ETag`) and the URL to download from (the signed CDN
+    /// `Location`). Redirects that stay on the Hugging Face origin (renamed repositories) are
+    /// followed with the token; the CDN hop is never followed. The call goes through the
+    /// `resolvers` rate-limit bucket and does not retry: callers decide.
+    ///
+    /// The signed URL is a credential: it is returned to the caller but never logged, and
+    /// errors never contain it. Use [`PinnedResolve::sends_token`] before attaching the token.
+    pub async fn resolve_pinned(
+        &self,
+        repo_id: &str,
+        revision: &str,
+        path: &str,
+    ) -> Result<PinnedResolve, HfError> {
+        check_repo_id(repo_id)?;
+        if revision != "main" && !is_commit_sha(revision) {
+            return Err(HfError::Parse("invalid revision".into()));
+        }
+        let mut url = self.resolve_url_at(repo_id, revision, path);
+        let mut commit: Option<String> = None;
+        let mut size: Option<u64> = None;
+        let mut sha256: Option<String> = None;
+        for _hop in 0..MAX_RESOLVE_HOPS {
+            let permit = self.acquire_bucket("resolvers").await?;
+            let mut req = self
+                .resolver
+                .get(&url)
+                .header(reqwest::header::USER_AGENT, &self.user_agent)
+                .header(reqwest::header::ACCEPT_ENCODING, "identity")
+                .header(reqwest::header::RANGE, "bytes=0-0");
+            let token = self.token();
+            let authenticated = token.is_some();
+            if let Some(t) = token {
+                req = req.bearer_auth(t);
+            }
+            let resp = req.send().await?;
+            drop(permit);
+            let status = resp.status().as_u16();
+            let reason = classify_response(status, resp.headers(), authenticated);
+            self.observe_response(
+                "resolvers",
+                matches!(reason, HfResponseError::RateLimited),
+                resp.headers(),
+                self.retry.delay(0, None),
+            );
+            let headers = resp.headers();
+            let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+            if let Some(c) = header("x-repo-commit").filter(|c| is_commit_sha(c)) {
+                commit = Some(c.to_ascii_lowercase());
+            }
+            if let Some(n) = header("x-linked-size").and_then(|v| v.trim().parse().ok()) {
+                size = Some(n);
+            }
+            if let Some(h) = header("x-linked-etag")
+                .map(|v| v.trim().trim_start_matches("W/").trim_matches('"'))
+                .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                sha256 = Some(h.to_ascii_lowercase());
+            }
+            if (300..400).contains(&status) {
+                let location = header("location")
+                    .ok_or_else(|| HfError::Parse("redirect without Location".into()))?;
+                let next = reqwest::Url::parse(&url)
+                    .and_then(|base| base.join(location))
+                    .map_err(|_| HfError::Parse("invalid redirect target".into()))?
+                    .to_string();
+                if self.same_origin(&next) {
+                    url = next;
+                    continue;
+                }
+                return Self::finish_resolve(commit, revision, size, sha256, next, false);
+            }
+            if matches!(status, 200 | 206) {
+                // Small files are served by the resolver itself; nothing was read of the body.
+                if size.is_none() {
+                    size = header("content-range")
+                        .and_then(|v| v.rsplit('/').next())
+                        .or_else(|| header("content-length"))
+                        .and_then(|v| v.trim().parse().ok());
+                }
+                return Self::finish_resolve(commit, revision, size, sha256, url, true);
+            }
+            return Err(reason.into());
+        }
+        Err(HfError::Parse("too many redirects".into()))
+    }
+
+    fn finish_resolve(
+        commit: Option<String>,
+        revision: &str,
+        size: Option<u64>,
+        sha256: Option<String>,
+        url: String,
+        own_origin: bool,
+    ) -> Result<PinnedResolve, HfError> {
+        let commit = commit
+            .or_else(|| is_commit_sha(revision).then(|| revision.to_ascii_lowercase()))
+            .ok_or_else(|| HfError::Parse("response carries no valid X-Repo-Commit".into()))?;
+        Ok(PinnedResolve {
+            commit,
+            size,
+            sha256,
+            url,
+            own_origin,
+        })
     }
 
     /// Whether `url` lives under this client's base URL (so the token may be sent to it).
@@ -564,9 +745,21 @@ impl HfClient {
 
     /// Lists the GGUF quantizations of a repository (follows tree pagination).
     pub async fn list_quants(&self, repo_id: &str) -> Result<Vec<QuantVariant>, HfError> {
+        self.list_quants_at(repo_id, "main").await
+    }
+
+    /// Like [`Self::list_quants`] for `revision` (`main` or a commit id).
+    pub async fn list_quants_at(
+        &self,
+        repo_id: &str,
+        revision: &str,
+    ) -> Result<Vec<QuantVariant>, HfError> {
         check_repo_id(repo_id)?;
+        if revision != "main" && !is_commit_sha(revision) {
+            return Err(HfError::Parse("invalid revision".into()));
+        }
         let mut url = format!(
-            "{}/api/models/{repo_id}/tree/main?recursive=true",
+            "{}/api/models/{repo_id}/tree/{revision}?recursive=true",
             self.base_url
         );
         let mut entries: Vec<Value> = Vec::new();
@@ -602,10 +795,22 @@ impl HfClient {
 
     /// `GET /{repo_id}/raw/main/README.md` without the YAML front matter; `None` if absent.
     pub async fn readme(&self, repo_id: &str) -> Result<Option<String>, HfError> {
+        self.readme_at(repo_id, "main").await
+    }
+
+    /// Like [`Self::readme`] for `revision` (`main` or a commit id).
+    pub async fn readme_at(
+        &self,
+        repo_id: &str,
+        revision: &str,
+    ) -> Result<Option<String>, HfError> {
         check_repo_id(repo_id)?;
+        if revision != "main" && !is_commit_sha(revision) {
+            return Err(HfError::Parse("invalid revision".into()));
+        }
         let (status, fetched) = self
             .get(
-                &format!("{}/{repo_id}/raw/main/README.md", self.base_url),
+                &format!("{}/{repo_id}/raw/{revision}/README.md", self.base_url),
                 &[],
             )
             .await?;
@@ -950,9 +1155,10 @@ pub fn parse_model_info(json: &str) -> Result<RepoInfo, HfError> {
     };
     Ok(RepoInfo {
         summary,
-        commit: raw.sha.filter(|sha| {
-            matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
-        }),
+        commit: raw
+            .sha
+            .filter(|sha| is_commit_sha(sha))
+            .map(|sha| sha.to_ascii_lowercase()),
         license,
         base_model,
         parameter_count,

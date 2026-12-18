@@ -19,6 +19,9 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 const REPO: &str = "Qwen/Qwen2.5-0.5B-Instruct-GGUF";
+/// `sha` of the recorded model-info fixture: trees and READMEs are read at this commit.
+const SHA: &str = "9217f5db79a29953eb74d5343926648285ec7e67";
+const GATED_SHA: &str = "15f73f5eee9c28f53afefef5723e29680c2fc78a";
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -98,14 +101,14 @@ async fn mount_repo(server: &MockServer) {
         .mount(server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("{api}/tree/main")))
+        .and(path(format!("{api}/tree/{SHA}")))
         .respond_with(
             ResponseTemplate::new(200).set_body_bytes(fixture("hf_tree_qwen2.5-0.5b.json")),
         )
         .mount(server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/{REPO}/raw/main/README.md")))
+        .and(path(format!("/{REPO}/raw/{SHA}/README.md")))
         .respond_with(
             ResponseTemplate::new(200).set_body_string("---\nlicense: apache-2.0\n---\n# Readme\n"),
         )
@@ -119,7 +122,9 @@ async fn mount_repo(server: &MockServer) {
 }
 
 fn path_regex_resolve() -> wiremock::matchers::PathRegexMatcher {
-    wiremock::matchers::path_regex(r"^/Qwen/Qwen2\.5-0\.5B-Instruct-GGUF/resolve/main/.+\.gguf$")
+    wiremock::matchers::path_regex(
+        r"^/Qwen/Qwen2\.5-0\.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/.+\.gguf$",
+    )
 }
 
 async fn mount_search(server: &MockServer) {
@@ -362,7 +367,7 @@ async fn unreadable_header_falls_back_to_approximate_estimates() {
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("{api}/tree/main")))
+        .and(path(format!("{api}/tree/{SHA}")))
         .respond_with(
             ResponseTemplate::new(200).set_body_bytes(fixture("hf_tree_qwen2.5-0.5b.json")),
         )
@@ -565,10 +570,12 @@ async fn background_pass_is_capped_and_stops_at_the_per_pass_limit() {
     let report = svc.refresh_recommendations().await;
     assert!(!report.aborted);
     let requests = server.received_requests().await.unwrap();
-    // 3 repositories x (model_info + tree) + the top-downloads search.
-    assert_eq!(requests_to(&requests, "/tree/"), 3, "{requests:?}");
-    assert_eq!(requests_to(&requests, "/api/models/"), 6, "{requests:?}");
-    assert_eq!(requests.len(), 7);
+    // The tree is read at the commit model_info announces, so a repository that answers 404
+    // costs one request, not two: 3 x model_info + the top-downloads search. (A healthy
+    // repository still costs model_info + tree, see the next test.)
+    assert_eq!(requests_to(&requests, "/tree/"), 0, "{requests:?}");
+    assert_eq!(requests_to(&requests, "/api/models/"), 3, "{requests:?}");
+    assert_eq!(requests.len(), 4);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -678,14 +685,14 @@ async fn gated_repositories_are_flagged() {
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/api/models/{gated}/tree/main")))
+        .and(path(format!("/api/models/{gated}/tree/{GATED_SHA}")))
         .respond_with(
             ResponseTemplate::new(200).set_body_bytes(fixture("hf_tree_qwen2.5-0.5b.json")),
         )
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/{gated}/raw/main/README.md")))
+        .and(path(format!("/{gated}/raw/{GATED_SHA}/README.md")))
         .respond_with(ResponseTemplate::new(404))
         .mount(&server)
         .await;
@@ -723,7 +730,7 @@ async fn detail_and_quick_rating_share_tree_fetch() {
     assert_eq!(
         requests
             .iter()
-            .filter(|r| r.url.path().ends_with("/tree/main"))
+            .filter(|r| r.url.path().ends_with(&format!("/tree/{SHA}")))
             .count(),
         1
     );
@@ -776,7 +783,7 @@ async fn concurrent_tree_misses_share_a_single_fetch() {
         .await
         .unwrap()
         .iter()
-        .filter(|r| r.url.path().ends_with("/tree/main"))
+        .filter(|r| r.url.path().ends_with(&format!("/tree/{SHA}")))
         .count();
     assert_eq!(trees, 1);
 }
@@ -815,4 +822,127 @@ async fn card_rating_uses_cached_exact_tree_with_quant_label() {
     summary.repo_id = REPO.to_string();
     let rating = svc.quick_rating_card(&summary, 8192).await.unwrap();
     assert!(rating.quant.is_some(), "verified variant keeps its label");
+}
+
+/// Serves the recorded model info with a `sha` that tests can change.
+struct MovingHead(std::sync::Mutex<String>);
+
+impl Respond for MovingHead {
+    fn respond(&self, _req: &Request) -> ResponseTemplate {
+        let body = String::from_utf8(fixture("hf_model_qwen2.5-0.5b.json"))
+            .unwrap()
+            .replace(SHA, &self.0.lock().unwrap());
+        ResponseTemplate::new(200).set_body_string(body)
+    }
+}
+
+fn tree_requests(requests: &[Request]) -> Vec<String> {
+    requests
+        .iter()
+        .filter(|r| r.url.path().contains("/tree/"))
+        .map(|r| r.url.path().rsplit('/').next().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tree_readme_and_header_reads_are_pinned_to_the_commit() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    svc.details(REPO).await.unwrap();
+    svc.estimate_variants(REPO, 8192).await.unwrap();
+    let requests = server.received_requests().await.unwrap();
+    let paths: Vec<_> = requests.iter().map(|r| r.url.path().to_string()).collect();
+    assert!(paths.iter().any(|p| p.ends_with(&format!("/tree/{SHA}"))));
+    assert!(paths
+        .iter()
+        .any(|p| p.ends_with(&format!("/raw/{SHA}/README.md"))));
+    assert!(paths
+        .iter()
+        .any(|p| p.contains(&format!("/resolve/{SHA}/")) && p.ends_with(".gguf")));
+    assert!(
+        paths
+            .iter()
+            .all(|p| !p.contains("/main/") && !p.ends_with("/tree/main")),
+        "nothing is read from a moving branch: {paths:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn caches_are_keyed_by_commit_and_accept_64_digit_ids() {
+    const C2: &str = "2222222222222222222222222222222222222222";
+    let c3 = "3".repeat(64);
+    let server = MockServer::start().await;
+    let head = Arc::new(MovingHead(std::sync::Mutex::new(SHA.to_string())));
+    struct Shared(Arc<MovingHead>);
+    impl Respond for Shared {
+        fn respond(&self, req: &Request) -> ResponseTemplate {
+            self.0.respond(req)
+        }
+    }
+    Mock::given(method("GET"))
+        .and(path(format!("/api/models/{REPO}")))
+        .respond_with(Shared(Arc::clone(&head)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path_regex(format!(
+            r"^/api/models/{}/tree/[0-9a-f]+$",
+            REPO.replace('.', r"\.")
+        )))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_bytes(fixture("hf_tree_qwen2.5-0.5b.json")),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path_regex(
+            r"/raw/[0-9a-f]+/README\.md$",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_string("# Readme\n"))
+        .mount(&server)
+        .await;
+
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let now = Arc::new(AtomicI64::new(0));
+    let clock = Arc::clone(&now);
+    let cache = CatalogCache::with_clock(
+        Arc::clone(&db),
+        Arc::new(move || clock.load(Ordering::SeqCst)),
+    );
+    let svc = CatalogService::with_cache(
+        cache,
+        hardware(),
+        HfClient::with_base_url(&server.uri(), None).unwrap(),
+    );
+    let day = 25 * 60 * 60 * 1000;
+    let set = |sha: &str| *head.0.lock().unwrap() = sha.to_string();
+    let trees = || async { tree_requests(&server.received_requests().await.unwrap()) };
+
+    svc.details(REPO).await.unwrap();
+    assert_eq!(trees().await, vec![SHA.to_string()]);
+
+    // Details are fresh: neither the tree nor the listing is requested again.
+    svc.details(REPO).await.unwrap();
+    assert_eq!(trees().await.len(), 1);
+
+    // The repository moves on: a new commit means a new tree.
+    set(C2);
+    now.store(day, Ordering::SeqCst);
+    svc.details(REPO).await.unwrap();
+    assert_eq!(trees().await, vec![SHA.to_string(), C2.to_string()]);
+
+    // A 64-digit (SHA-256) commit id is accepted.
+    set(&c3);
+    now.store(2 * day, Ordering::SeqCst);
+    svc.details(REPO).await.unwrap();
+    assert_eq!(trees().await.last(), Some(&c3));
+
+    // Back to a commit seen before: its tree is still cached, no new tree request.
+    set(SHA);
+    now.store(3 * day, Ordering::SeqCst);
+    let details = svc.details(REPO).await.unwrap();
+    assert!(!details.stale);
+    assert_eq!(trees().await.len(), 3);
 }

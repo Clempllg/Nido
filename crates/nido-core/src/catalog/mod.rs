@@ -25,9 +25,9 @@ pub use cache::{
     SEARCH_TTL_MS,
 };
 pub use hf_client::{
-    extract_cursor, is_valid_repo_id, parse_link_next, parse_model_info, parse_search,
-    parse_size_from_name, parse_tree, strip_front_matter, HfClient, HfError, RepoInfo, RetryPolicy,
-    HF_BASE_URL, MAX_CONCURRENT_REQUESTS,
+    extract_cursor, is_commit_sha, is_valid_repo_id, parse_link_next, parse_model_info,
+    parse_search, parse_size_from_name, parse_tree, strip_front_matter, HfClient, HfError,
+    PinnedResolve, RepoInfo, RetryPolicy, HF_BASE_URL, MAX_CONCURRENT_REQUESTS,
 };
 pub use models::{
     GgufFile, ModelDetails, ModelSummary, Page, QuantVariant, QuickRating, RecommendationSection,
@@ -289,49 +289,150 @@ impl CatalogService {
         )
     }
 
-    async fn cached_tree(&self, repo_id: &str) -> Result<(Vec<QuantVariant>, bool), CatalogError> {
-        let key = format!("tree:{repo_id}");
-        let lock = {
-            let mut locks = self.inner.locks.lock().await;
-            Arc::clone(locks.entry(key.clone()).or_default())
+    /// Jittered time-to-live shared by the head pointer, details and README of a repository
+    /// (one value per repository, whatever the commit).
+    pub(crate) fn details_ttl_ms(repo_id: &str) -> i64 {
+        jittered_ttl_ms(DETAILS_TTL_MS, &format!("details:{repo_id}"))
+    }
+
+    /// Cached details of the last known head, with no request (for local-only consumers).
+    pub(crate) async fn cached_details_entry(
+        &self,
+        repo_id: &str,
+    ) -> Result<Option<Entry<ModelDetails>>, CatalogError> {
+        let commit = self.known_head(repo_id).await?.flatten();
+        self.cache()
+            .get::<ModelDetails>(&Self::details_key(repo_id, commit.as_deref()))
+            .await
+    }
+
+    /// Latest commit of `main`, cached for [`DETAILS_TTL_MS`]; `None` when the API did not
+    /// announce a valid commit id. Everything revision-dependent is keyed by this value.
+    async fn head_commit(&self, repo_id: &str) -> Result<Option<String>, CatalogError> {
+        let key = format!("head:{repo_id}");
+        let cache = self.cache();
+        if let Some(e) = cache.get::<Option<String>>(&key).await? {
+            if e.is_fresh(Self::details_ttl_ms(repo_id), cache.now_ms()) {
+                return Ok(e.value);
+            }
+        }
+        let lock = self.lock_for(&key).await;
+        let _guard = lock.lock().await;
+        // Another caller may have filled it while this one waited.
+        if let Some(e) = cache.get::<Option<String>>(&key).await? {
+            if e.is_fresh(Self::details_ttl_ms(repo_id), cache.now_ms()) {
+                return Ok(e.value);
+            }
+        }
+        let hf = self.inner.hf.clone();
+        let repo = repo_id.to_string();
+        let (commit, _) = self
+            .cached(
+                &key,
+                0,
+                || async move { Ok(hf.model_info(&repo).await?.commit) },
+            )
+            .await?;
+        Ok(commit)
+    }
+
+    async fn lock_for(&self, key: &str) -> Arc<Mutex<()>> {
+        let mut locks = self.inner.locks.lock().await;
+        Arc::clone(locks.entry(key.to_string()).or_default())
+    }
+
+    /// Cache key of the tree of `repo_id` at `commit` (`main` when no commit is known).
+    fn tree_key(repo_id: &str, commit: Option<&str>) -> String {
+        format!("tree:{repo_id}:{}", commit.unwrap_or("main"))
+    }
+
+    /// The tree of a repository at `commit`, shared by every consumer and fetched once even
+    /// when callers miss concurrently. A commit is immutable, so its tree never expires; a
+    /// listing of `main` (no commit announced) keeps the usual time-to-live.
+    async fn cached_tree(
+        &self,
+        repo_id: &str,
+        commit: Option<&str>,
+    ) -> Result<(Vec<QuantVariant>, bool), CatalogError> {
+        let commit = match commit {
+            Some(c) => Some(c.to_string()),
+            None => self.head_commit(repo_id).await?,
         };
+        let key = Self::tree_key(repo_id, commit.as_deref());
+        let lock = self.lock_for(&key).await;
         let _guard = lock.lock().await;
         let hf = self.inner.hf.clone();
         let repo = repo_id.to_string();
-        self.cached(&key, jittered_ttl_ms(DETAILS_TTL_MS, &key), || async move {
-            hf.list_quants(&repo).await
+        let ttl = if commit.is_some() {
+            FOREVER_MS
+        } else {
+            jittered_ttl_ms(DETAILS_TTL_MS, &key)
+        };
+        let revision = commit.unwrap_or_else(|| "main".to_string());
+        self.cached(&key, ttl, || async move {
+            hf.list_quants_at(&repo, &revision).await
         })
         .await
     }
 
+    /// Last known head commit of `repo_id` without any network request (`None` when the
+    /// head was never read; `Some(None)` when the API announced no commit).
+    async fn known_head(&self, repo_id: &str) -> Result<Option<Option<String>>, CatalogError> {
+        Ok(self
+            .cache()
+            .get::<Option<String>>(&format!("head:{repo_id}"))
+            .await?
+            .map(|e| e.value))
+    }
+
+    fn details_key(repo_id: &str, commit: Option<&str>) -> String {
+        format!("details:{repo_id}:{}", commit.unwrap_or("main"))
+    }
+
     /// Repository information and file listing, without the README.
     pub(crate) async fn core_details(&self, repo_id: &str) -> Result<ModelDetails, CatalogError> {
-        let key = format!("details:{repo_id}");
         let cache = self.cache();
-        let old = cache.get::<ModelDetails>(&key).await?;
+        let known = self.known_head(repo_id).await?;
+        let old = match &known {
+            Some(commit) => {
+                cache
+                    .get::<ModelDetails>(&Self::details_key(repo_id, commit.as_deref()))
+                    .await?
+            }
+            None => None,
+        };
         if let Some(entry) = &old {
-            if entry.is_fresh(jittered_ttl_ms(DETAILS_TTL_MS, &key), cache.now_ms()) {
+            let ttl = Self::details_ttl_ms(repo_id);
+            let head_fresh = cache
+                .get::<Option<String>>(&format!("head:{repo_id}"))
+                .await?
+                .is_some_and(|h| h.is_fresh(ttl, cache.now_ms()));
+            if head_fresh && entry.is_fresh(ttl, cache.now_ms()) {
                 let mut details = entry.value.clone();
                 details.stale = false;
                 return Ok(details);
             }
         }
-        let (info, tree) =
-            tokio::join!(self.inner.hf.model_info(repo_id), self.cached_tree(repo_id));
-        let (info, (variants, stale)) = match (info, tree) {
-            (Ok(info), Ok(tree)) => (info, tree),
-            (Err(error), _) if error.is_transient() && old.is_some() => {
+        let info = match self.inner.hf.model_info(repo_id).await {
+            Ok(info) => info,
+            Err(error) if error.is_transient() && old.is_some() => {
                 let mut details = old.expect("checked above").value;
                 details.stale = true;
                 return Ok(details);
             }
-            (_, Err(CatalogError::Hf(error))) if error.is_transient() && old.is_some() => {
+            Err(error) => return Err(error.into()),
+        };
+        let _ = cache
+            .put(&format!("head:{repo_id}"), &info.commit.clone())
+            .await;
+        let (variants, stale) = match self.cached_tree(repo_id, info.commit.as_deref()).await {
+            Ok(tree) => tree,
+            Err(CatalogError::Hf(error)) if error.is_transient() && old.is_some() => {
                 let mut details = old.expect("checked above").value;
                 details.stale = true;
                 return Ok(details);
             }
-            (Err(error), _) => return Err(error.into()),
-            (_, Err(error)) => return Err(error),
+            Err(error) => return Err(error),
         };
         let details = ModelDetails {
             summary: info.summary,
@@ -345,7 +446,12 @@ impl CatalogService {
             stale,
         };
         if !stale {
-            let _ = cache.put(&key, &details).await;
+            let _ = cache
+                .put(
+                    &Self::details_key(repo_id, info.commit.as_deref()),
+                    &details,
+                )
+                .await;
         }
         Ok(details)
     }
@@ -355,13 +461,15 @@ impl CatalogService {
         let mut details = self.core_details(repo_id).await?;
         let hf = self.inner.hf.clone();
         let repo = repo_id.to_string();
+        let commit = self.known_head(repo_id).await?.flatten();
+        let revision = commit.clone().unwrap_or_else(|| "main".to_string());
         // The README is optional: any failure leaves it out.
-        let readme_key = format!("readme:{repo_id}");
+        let readme_key = format!("readme:{repo_id}:{}", commit.as_deref().unwrap_or("main"));
         let readme = self
             .cached::<Option<String>, _, _>(
                 &readme_key,
-                jittered_ttl_ms(DETAILS_TTL_MS, &readme_key),
-                || async move { hf.readme(&repo).await },
+                Self::details_ttl_ms(repo_id),
+                || async move { hf.readme_at(&repo, &revision).await },
             )
             .await
             .ok()
@@ -434,7 +542,9 @@ impl CatalogService {
             return Ok(e.value);
         }
         let hf = &self.inner.hf;
-        let url = hf.resolve_url(repo_id, &file.path);
+        // Read the header of the same commit the listing came from.
+        let commit = self.known_head(repo_id).await?.flatten();
+        let url = hf.resolve_url_at(repo_id, commit.as_deref().unwrap_or("main"), &file.path);
         let permits = hf.permits();
         let _permit = permits
             .acquire()
@@ -513,13 +623,15 @@ impl CatalogService {
         context_length: u32,
     ) -> Result<QuickRating, CatalogError> {
         let repo_id = &summary.repo_id;
+        // Cache lookups only: a card never triggers a request.
+        let commit = self.known_head(repo_id).await?.flatten();
         let details = self
             .cache()
-            .get::<ModelDetails>(&format!("details:{repo_id}"))
+            .get::<ModelDetails>(&Self::details_key(repo_id, commit.as_deref()))
             .await?;
         let tree = self
             .cache()
-            .get::<Vec<QuantVariant>>(&format!("tree:{repo_id}"))
+            .get::<Vec<QuantVariant>>(&Self::tree_key(repo_id, commit.as_deref()))
             .await?;
         let synthetic = details.is_none() && tree.is_none();
         let (variants, params) = if let Some(details) = details {
@@ -570,14 +682,15 @@ impl CatalogService {
         repo_id: &str,
         context_length: u32,
     ) -> Result<QuickRating, CatalogError> {
+        let commit = self.known_head(repo_id).await?.flatten();
         let cached_details = self
             .cache()
-            .get::<ModelDetails>(&format!("details:{repo_id}"))
+            .get::<ModelDetails>(&Self::details_key(repo_id, commit.as_deref()))
             .await?;
         let (variants, parameter_count) = match cached_details {
             Some(e) => (e.value.variants, e.value.parameter_count),
             None => {
-                let (variants, _) = self.cached_tree(repo_id).await?;
+                let (variants, _) = self.cached_tree(repo_id, None).await?;
                 (variants, None)
             }
         };
