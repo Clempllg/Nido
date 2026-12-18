@@ -713,7 +713,7 @@
     "settingsSave": "Your change could not be saved.",
     "HardwareDetectionFailed": "Nido could not detect this Mac's hardware. Try Re-scan in Settings.",
     "NetworkUnavailable": "You appear to be offline. Check your connection and try again.",
-    "HfRateLimited": "Hugging Face is limiting requests. Try again in a minute.",
+    "HfRateLimited": "Hugging Face is limiting requests. Nido retries automatically once the limit resets.",
     "HfUnavailable": "This repository is unavailable or private.",
     "HfDisabled": "This repository has been disabled on Hugging Face.",
     "HfEgressLimit": "This repository has reached its Hugging Face download allowance.",
