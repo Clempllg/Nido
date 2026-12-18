@@ -2,6 +2,7 @@
 //!
 //! This crate must never depend on Tauri; `src-tauri` is a thin adapter on top of it.
 
+pub mod gguf;
 pub mod hardware;
 
 /// Returns the version of the `nido-core` crate.
