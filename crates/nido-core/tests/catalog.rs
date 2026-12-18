@@ -14,7 +14,7 @@ use nido_core::error::{AppError, ErrorCode};
 use nido_core::estimate::{Quant, Rating};
 use nido_core::hardware::{HardwareDetector, HardwareError, HardwareProfile, HardwareService};
 use nido_core::storage::Database;
-use wiremock::matchers::{method, path, query_param};
+use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -114,11 +114,36 @@ async fn mount_repo(server: &MockServer) {
         )
         .mount(server)
         .await;
+    // Like the real service: `/resolve` redirects to a signed URL on another origin.
     Mock::given(method("GET"))
         .and(path_regex_resolve())
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", cdn_url(server))
+                .insert_header("x-repo-commit", SHA),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/cdn/.+\.gguf$"))
         .respond_with(ServeBytes(fixture("qwen2.5-0.5b-q4_k_m.head.gguf")))
         .mount(server)
         .await;
+}
+
+/// A signed link on `localhost`, a different origin than the mock's `127.0.0.1`.
+fn cdn_url(server: &MockServer) -> String {
+    format!(
+        "http://localhost:{}/cdn/model.gguf?X-Amz-Signature=sig-secret",
+        server.address().port()
+    )
+}
+
+fn count_path(requests: &[Request], needle: &str) -> usize {
+    requests
+        .iter()
+        .filter(|r| r.url.path().contains(needle))
+        .count()
 }
 
 fn path_regex_resolve() -> wiremock::matchers::PathRegexMatcher {
@@ -945,4 +970,197 @@ async fn caches_are_keyed_by_commit_and_accept_64_digit_ids() {
     let details = svc.details(REPO).await.unwrap();
     assert!(!details.stale);
     assert_eq!(trees().await.len(), 3);
+}
+
+/// A CDN that answers 403 to the first `failures` range requests, then serves the header.
+struct ExpiringCdn {
+    bytes: ServeBytes,
+    failures: usize,
+    seen: std::sync::atomic::AtomicUsize,
+}
+
+impl Respond for ExpiringCdn {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        if self.seen.fetch_add(1, Ordering::SeqCst) < self.failures {
+            return ResponseTemplate::new(403);
+        }
+        self.bytes.respond(req)
+    }
+}
+
+async fn mount_repo_with_cdn(server: &MockServer, failures: usize) {
+    let api = format!("/api/models/{REPO}");
+    Mock::given(method("GET"))
+        .and(path(api.clone()))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_bytes(fixture("hf_model_qwen2.5-0.5b.json")),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{api}/tree/{SHA}")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_bytes(fixture("hf_tree_qwen2.5-0.5b.json")),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex_resolve())
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", cdn_url(server))
+                .insert_header("x-repo-commit", SHA),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/cdn/.+\.gguf$"))
+        .respond_with(ExpiringCdn {
+            bytes: ServeBytes(fixture("qwen2.5-0.5b-q4_k_m.head.gguf")),
+            failures,
+            seen: std::sync::atomic::AtomicUsize::new(0),
+        })
+        .mount(server)
+        .await;
+}
+
+fn service_with_token(base: &str, db: &Arc<Database>) -> CatalogService {
+    let hf = HfClient::with_base_url(base, Some("hf_secret".into()))
+        .unwrap()
+        .with_retry_policy(fast_retry());
+    CatalogService::new(Arc::clone(db), hardware(), hf)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn detail_header_read_is_one_resolve_then_ranges_on_the_cdn_without_credentials() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_with_token(&server.uri(), &db);
+    let all = svc.estimate_variants(REPO, 8192).await.unwrap();
+    assert!(all.iter().all(|v| !v.estimate.is_approximate));
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(count_path(&reqs, "/resolve/"), 1);
+    let ranges: Vec<_> = reqs
+        .iter()
+        .filter(|r| r.url.path().starts_with("/cdn/"))
+        .collect();
+    assert!(!ranges.is_empty());
+    assert!(
+        reqs.iter().all(|r| r.method.as_str() != "HEAD"),
+        "no HEAD request"
+    );
+    // The token goes to the Hugging Face origin only.
+    assert!(reqs
+        .iter()
+        .filter(|r| r.url.path().contains("/resolve/"))
+        .all(|r| r.headers.contains_key("authorization")));
+    assert!(ranges
+        .iter()
+        .all(|r| !r.headers.contains_key("authorization")));
+    assert!(ranges.iter().all(|r| r.url.host_str() == Some("localhost")));
+    // Same bytes, same parse as reading the file directly.
+    let direct = nido_core::gguf::read_metadata_from_path(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/qwen2.5-0.5b-q4_k_m.head.gguf"),
+    )
+    .unwrap();
+    let q4 = all
+        .iter()
+        .find(|v| v.quant == Quant::new("Q4_K_M"))
+        .unwrap();
+    assert_eq!(
+        q4.estimate.kv_cache_bytes,
+        u64::from(direct.block_count)
+            * u64::from(direct.head_count_kv)
+            * 8192
+            * (u64::from(direct.key_length.unwrap_or(64))
+                + u64::from(direct.value_length.unwrap_or(64)))
+            * 2
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cached_or_card_paths_never_resolve_or_range() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    svc.estimate_variants(REPO, 8192).await.unwrap();
+    let before = server.received_requests().await.unwrap().len();
+    // Cached exact metadata: no header request of any kind.
+    svc.estimate_variants(REPO, 16384).await.unwrap();
+    svc.quick_rating(REPO, 8192).await.unwrap();
+    assert_eq!(server.received_requests().await.unwrap().len(), before);
+
+    // A card with only the search summary makes no request at all.
+    let fresh = MockServer::start().await;
+    let db2 = Arc::new(Database::open_in_memory().unwrap());
+    let svc2 = service_for(&fresh.uri(), &db2);
+    let page = {
+        let s = MockServer::start().await;
+        mount_search(&s).await;
+        service_for(&s.uri(), &db2)
+            .search(&qwen_query())
+            .await
+            .unwrap()
+    };
+    for card in &page.items {
+        svc2.quick_rating_card(card, 8192).await.unwrap();
+    }
+    assert!(fresh.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expired_signed_url_is_resolved_again_exactly_once() {
+    let server = MockServer::start().await;
+    mount_repo_with_cdn(&server, 1).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let all = svc.estimate_variants(REPO, 8192).await.unwrap();
+    assert!(all.iter().all(|v| !v.estimate.is_approximate));
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(count_path(&reqs, "/resolve/"), 2);
+    assert!(reqs.iter().all(|r| r.method.as_str() != "HEAD"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persistently_forbidden_cdn_is_not_resolved_more_than_twice() {
+    let server = MockServer::start().await;
+    mount_repo_with_cdn(&server, usize::MAX).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let all = svc.estimate_variants(REPO, 8192).await.unwrap();
+    assert!(all.iter().all(|v| v.estimate.is_approximate));
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(count_path(&reqs, "/resolve/"), 2);
+    assert_eq!(count_path(&reqs, "/cdn/"), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn header_read_errors_never_contain_the_signed_url() {
+    let server = MockServer::start().await;
+    mount_repo_with_cdn(&server, usize::MAX).await;
+    let url = cdn_url(&server);
+    let err = nido_core::gguf::inspect_resolved_url(url, "test".into(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.http_status(), Some(403));
+    for text in [err.to_string(), format!("{err:?}")] {
+        assert!(
+            !text.contains("sig-secret") && !text.contains("X-Amz"),
+            "{text}"
+        );
+    }
+    // A connection failure (reqwest embeds the URL by default) is clean too.
+    let dead = "http://localhost:1/cdn/m.gguf?X-Amz-Signature=sig-secret".to_string();
+    let err = nido_core::gguf::inspect_resolved_url(dead, "test".into(), None)
+        .await
+        .unwrap_err();
+    for text in [err.to_string(), format!("{err:?}")] {
+        assert!(
+            !text.contains("sig-secret") && !text.contains("X-Amz"),
+            "{text}"
+        );
+    }
 }
