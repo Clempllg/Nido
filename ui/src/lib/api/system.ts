@@ -23,7 +23,7 @@ export async function setMenuState(state: MenuState): Promise<void> {
 
 /** Opens an https URL in the default browser. */
 export async function openExternal(url: string): Promise<void> {
-  if (!url.startsWith('https://')) return;
+  if (!/^https:\/\//i.test(url)) return;
   if (!isTauri()) {
     window.open(url, '_blank', 'noopener,noreferrer');
     return;

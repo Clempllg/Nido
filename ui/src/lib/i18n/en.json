@@ -7,10 +7,7 @@
     "cancel": "Cancel",
     "retry": "Retry",
     "loading": "Loading…",
-    "offline": "Offline",
-    "unavailable": "Unavailable",
-    "unknown": "Unknown",
-    "notAvailable": "Not available"
+    "unknown": "Unknown"
   },
   "sidebar": {
     "label": "Sidebar",
@@ -19,7 +16,6 @@
     "settings": "Settings",
     "collapse": "Hide sidebar",
     "expand": "Show sidebar",
-    "chatsHeading": "Chats",
     "noChats": "No conversations yet",
     "groups": {
       "today": "Today",
@@ -51,7 +47,6 @@
       "open": "Search chats",
       "label": "Search chats",
       "placeholder": "Search chats",
-      "clear": "Clear search",
       "close": "Close search",
       "results": "Search results",
       "titles": "Titles",
@@ -75,7 +70,6 @@
     "localGenerationBusy": "Another chat is using the local model. You can send a message when it finishes.",
     "greeting": "What can I help you with?",
     "noModels": {
-      "title": "No models installed yet",
       "description": "Download a model from the Marketplace, or connect Ollama or LM Studio to use models you already have.",
       "cta": "Browse the Marketplace",
       "connect": "Connect a provider"
@@ -165,9 +159,7 @@
       "region": "Reasoning"
     },
     "exported": "Chat exported",
-    "exportFailed": "The chat could not be exported.",
     "regenerate": "Regenerate",
-    "regenerateWith": "Regenerate with…",
     "regenerateMenu": "Regenerate with another model",
     "regenerateNoModels": "No other model installed",
     "actions": "Message actions",
@@ -195,7 +187,6 @@
       "previous": "Previous match",
       "close": "Close search"
     },
-    "match": "Search match",
     "providerMissing": "The provider of this chat is not available anymore. Pick another model to continue.",
     "providerDisabled": "This chat's provider is turned off. Turn it on in Settings > Providers.",
     "infoExternal": "{model} · {preset} · {speed} tok/s",
@@ -224,7 +215,6 @@
         "cta": "Browse recommended models"
       }
     },
-    "downloads": "Downloads",
     "offline": "Offline",
     "offlineHint": "You are offline. Showing saved results.",
     "hardware": {
@@ -313,7 +303,6 @@
       "ratingPending": "Rating…",
       "ratingUnavailable": "Rating unavailable",
       "noVariants": "No GGUF files",
-      "approximateHint": "Estimated from the model size. Open the model for exact numbers.",
       "bestVariant": "Best variant: {quant}",
       "gated": "Gated",
       "installed": "Installed"
@@ -329,7 +318,6 @@
       "openOnHuggingFace": "Open on Hugging Face",
       "context": "Context length for estimates",
       "contextOption": "{value} tokens",
-      "memoryTitle": "Memory",
       "gaugeCaption": "Will use {used} of {total} available",
       "breakdown": "Weights {weights} · Context cache {kv} · Overhead {overhead}",
       "approximate": "These numbers are approximate: the file header could not be read.",
@@ -353,7 +341,6 @@
       "noReadme": "No README available.",
       "loadError": "The model details could not be loaded.",
       "estimateError": "Estimates could not be computed.",
-      "estimating": "Updating estimates…",
       "speedUnknown": "Unknown",
       "selected": "Selected",
       "selectShort": "Select",
@@ -365,8 +352,6 @@
       "paused": "Paused · {percent}%",
       "queued": "Queued",
       "verifying": "Verifying…",
-      "starting": "Starting…",
-      "showDownloads": "Show downloads",
       "gatedWithToken": "This model is gated. Make sure you accepted its license on Hugging Face.",
       "selectedQuant": "Selected {quant}"
     },
@@ -412,7 +397,6 @@
     "title": "Settings",
     "titleWithSection": "Settings — {section}",
     "sectionsLabel": "Settings sections",
-    "comingSoon": "This section is not available yet. Its controls arrive in a later release.",
     "sections": {
       "general": "General",
       "appearance": "Appearance",
@@ -518,8 +502,7 @@
       "viewNotices": "View notices",
       "noticesDescription": "Licenses of the software bundled with Nido.",
       "noticesLoading": "Loading notices…",
-      "noticesError": "The notices could not be loaded.",
-      "logsOpenFailed": "The logs folder could not be opened."
+      "noticesError": "The notices could not be loaded."
     },
     "models": {
       "folder": "Models folder",
@@ -532,8 +515,7 @@
       "diskIncomplete": "{size} in incomplete downloads",
       "diskUnknown": "Not measured yet",
       "cleanupDone": "Freed {size}.",
-      "cleanupNothing": "No incomplete downloads to clean up.",
-      "pickError": "The folder could not be changed."
+      "cleanupNothing": "No incomplete downloads to clean up."
     },
     "engine": {
       "contextLength": "Context length",
@@ -562,7 +544,6 @@
       "addToken": "Add token",
       "removeToken": "Remove token",
       "tokenSaved": "A token is stored in your Keychain.",
-      "tokenNone": "No token stored.",
       "tokenPlaceholder": "hf_…",
       "tokenInputLabel": "Hugging Face access token",
       "tokenSave": "Save",
@@ -604,10 +585,8 @@
         "openai-compatible": "LM Studio, llama.cpp server, vLLM and any server with an OpenAI-style /v1 API."
       },
       "disabled": "Disabled",
-      "local": "Runs on this Mac",
       "network": "On your network",
       "list": "Providers",
-      "details": "Provider details",
       "form": {
         "addTitle": "Add a provider",
         "editTitle": "Edit {name}",
@@ -701,8 +680,7 @@
   "ui": {
     "dismiss": "Dismiss",
     "notifications": "Notifications",
-    "progress": "Progress",
-    "gauge": "{used} of {total}"
+    "progress": "Progress"
   },
   "rating": {
     "good": "Good",
@@ -741,9 +719,7 @@
   },
   "a11y": {
     "skipToContent": "Skip to content",
-    "mainContent": "Main content",
-    "loading": "Loading",
-    "live": "Status messages"
+    "mainContent": "Main content"
   },
   "downloads": {
     "popover": {
@@ -758,11 +734,9 @@
       "verifying": "Verifying…",
       "installed": "Installed",
       "paused": "Paused",
-      "cancelled": "Cancelled",
-      "failed": "Failed"
+      "cancelled": "Cancelled"
     },
     "progress": "{done} of {total}",
-    "speed": "{rate}",
     "eta": "{time} left",
     "pause": "Pause",
     "resume": "Resume",
@@ -803,7 +777,6 @@
     "switchLabel": "Provider: {name}. Switch provider",
     "providerMenu": "Providers",
     "nidoName": "Nido",
-    "nidoHint": "Runs on this Mac with Nido's engine",
     "managed": "Runs in {name}. The server decides how much memory it uses.",
     "addProvider": "Add a provider…",
     "manageProviders": "Manage providers",
@@ -854,7 +827,6 @@
     "reloadNotice": "Applying will reload the model (~{seconds} s)",
     "apply": "Apply",
     "applying": "Reloading…",
-    "applyNeedsModel": "Load a model to change its memory settings.",
     "advanced": "Advanced",
     "gpuLayers": "GPU layers",
     "gpuAll": "All",
@@ -875,13 +847,11 @@
     "thinkingHint": "Let the model reason before it answers (models that support it)",
     "saveDefault": "Save as default for this model",
     "savedDefault": "Saved as the default for {model}",
-    "noModel": "Choose a model to edit its options.",
     "seedClear": "Clear seed",
     "externalNotice": "{provider} decides how the model is loaded, so context length and GPU settings are managed there. Sampling options and the system prompt still apply (some servers ignore top-k, min-p or repeat penalty)."
   },
   "network": {
     "offline": "You are offline",
-    "offlineHint": "Showing saved data. Downloads and searches resume when you reconnect.",
-    "back": "Back online"
+    "offlineHint": "Showing saved data. Downloads and searches resume when you reconnect."
   }
 }
