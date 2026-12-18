@@ -18,7 +18,7 @@ async fn context_length(state: &AppState, requested: Option<u32>) -> Result<u32,
     }
 }
 
-/// Searches GGUF repositories on Hugging Face.
+/// Searches Hugging Face repositories by model format.
 #[tauri::command]
 pub async fn search_models(
     state: State<'_, AppState>,

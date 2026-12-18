@@ -44,9 +44,11 @@ otherwise.
 
 ## Features
 
-- **Hardware-aware ratings**: every model and quantization is rated Good / Fair / Poor / Won't
+- **Hardware-aware ratings**: each GGUF quantization is rated Good / Fair / Poor / Won't
   fit for your chip, memory and bandwidth, with an estimated speed.
-- **Marketplace**: curated recommendations, search and filters over Hugging Face GGUF models.
+- **Marketplace**: recommendations and search for GGUF models that run in Nido. Browse MLX
+  suggestions separately and open their Hugging Face model cards. Running MLX requires a
+  compatible external server.
 - **Providers and existing models** (optional): chat with models served by Ollama, LM Studio
   or any OpenAI-compatible server on this Mac or your network, and import GGUF files you
   already have from Ollama, LM Studio, the Hugging Face cache or a folder, without copying

@@ -234,6 +234,19 @@
       "loading": "Detecting your Mac…"
     },
     "recommended": {
+      "format": {
+        "label": "Model format",
+        "gguf": "GGUF",
+        "mlx": "MLX"
+      },
+      "mlx": {
+        "title": "Popular MLX models",
+        "description": "These models require a separate MLX runtime. Open the model page for setup and hardware requirements.",
+        "parameters": "{count} parameters",
+        "open": "View on Hugging Face",
+        "openModel": "View on Hugging Face: {model}",
+        "empty": "No MLX models found"
+      },
       "sections": {
         "bestForThisMac": "Best for this Mac",
         "fastAndLight": "Fast & light",

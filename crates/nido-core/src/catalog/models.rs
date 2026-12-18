@@ -43,11 +43,34 @@ impl SearchSort {
     }
 }
 
+/// Model format used to filter Hugging Face repositories.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub enum ModelFormat {
+    /// GGUF models for Nido's llama.cpp runtime.
+    #[default]
+    Gguf,
+    /// MLX models for discovery.
+    Mlx,
+}
+
+impl ModelFormat {
+    pub(super) fn hf_filter(self) -> &'static str {
+        match self {
+            Self::Gguf => "gguf",
+            Self::Mlx => "mlx",
+        }
+    }
+}
+
 /// Parameters of `search_models`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export, rename_all = "camelCase")]
 pub struct SearchQuery {
+    /// Model format. Defaults to GGUF.
+    pub format: ModelFormat,
     /// Free text.
     pub query: String,
     /// Sort order.

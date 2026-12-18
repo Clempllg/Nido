@@ -1,0 +1,129 @@
+[
+  {
+    "_id": "6a4852b6534648dc27a9d1c2",
+    "id": "prism-ml/Ternary-Bonsai-27B-mlx-2bit",
+    "gated": false,
+    "downloads": 902447,
+    "tags": [
+      "mlx",
+      "safetensors",
+      "qwen3_5",
+      "conversational",
+      "ternary",
+      "2-bit",
+      "cuda",
+      "metal",
+      "on-device",
+      "hybrid-attention",
+      "prismml",
+      "bonsai",
+      "text-generation",
+      "base_model:Qwen/Qwen3.6-27B",
+      "base_model:finetune:Qwen/Qwen3.6-27B",
+      "license:apache-2.0",
+      "region:us"
+    ],
+    "pipeline_tag": "text-generation"
+  },
+  {
+    "_id": "6a4852d753e5330d3a18c9ac",
+    "id": "prism-ml/Bonsai-27B-mlx-1bit",
+    "gated": false,
+    "downloads": 898811,
+    "tags": [
+      "mlx",
+      "safetensors",
+      "qwen3_5",
+      "conversational",
+      "1-bit",
+      "cuda",
+      "metal",
+      "on-device",
+      "hybrid-attention",
+      "prismml",
+      "bonsai",
+      "text-generation",
+      "base_model:Qwen/Qwen3.6-27B",
+      "base_model:finetune:Qwen/Qwen3.6-27B",
+      "license:apache-2.0",
+      "region:us"
+    ],
+    "pipeline_tag": "text-generation"
+  },
+  {
+    "_id": "6a85c354733ca524c25bd6b5",
+    "id": "OBLITERATUS/Qwen3.8-27B-OBLITERATED",
+    "gated": false,
+    "downloads": 724948,
+    "tags": [
+      "mlx",
+      "safetensors",
+      "gguf",
+      "qwen3_5",
+      "abliterated",
+      "uncensored",
+      "obliteratus",
+      "qwen3",
+      "qwen3.8",
+      "red-team",
+      "ai-safety-research",
+      "text-generation",
+      "conversational",
+      "base_model:Qwen/Qwen3.8-27B",
+      "base_model:quantized:Qwen/Qwen3.8-27B",
+      "license:apache-2.0",
+      "endpoints_compatible",
+      "region:us"
+    ],
+    "pipeline_tag": "text-generation"
+  },
+  {
+    "_id": "6a8402db0cd772e5cab783c0",
+    "id": "ornith-ai/Ornith-1.5-35B-A3B-MLX",
+    "gated": false,
+    "downloads": 391304,
+    "tags": [
+      "mlx",
+      "safetensors",
+      "qwen3_5_moe",
+      "text-generation",
+      "conversational",
+      "en",
+      "region:us"
+    ],
+    "pipeline_tag": "text-generation"
+  },
+  {
+    "_id": "6a84006a14612e66f7bbe91b",
+    "id": "ornith-ai/Ornith-1.5-9B-MLX",
+    "gated": false,
+    "downloads": 368066,
+    "tags": [
+      "mlx",
+      "safetensors",
+      "qwen3_5",
+      "text-generation",
+      "conversational",
+      "en",
+      "region:us"
+    ],
+    "pipeline_tag": "text-generation"
+  },
+  {
+    "_id": "6a84085e93e37b071d7dd06c",
+    "id": "ornith-ai/Ornith-1.5-9B-MLX-8bit",
+    "gated": false,
+    "downloads": 367251,
+    "tags": [
+      "mlx",
+      "safetensors",
+      "qwen3_5",
+      "text-generation",
+      "conversational",
+      "en",
+      "8-bit",
+      "region:us"
+    ],
+    "pipeline_tag": "text-generation"
+  }
+]
