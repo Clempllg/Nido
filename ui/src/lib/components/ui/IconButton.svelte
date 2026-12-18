@@ -9,14 +9,24 @@
     label: string;
     size?: 'sm' | 'md';
     children?: Snippet;
+    /** The button element (bindable), e.g. to hand focus back to it later. */
+    ref?: HTMLButtonElement | null;
   }
 
-  let { label, size = 'md', class: className, children, ...rest }: Props = $props();
+  let {
+    label,
+    size = 'md',
+    class: className,
+    children,
+    ref = $bindable(null),
+    ...rest
+  }: Props = $props();
 </script>
 
 <Tooltip content={label}>
   {#snippet trigger({ props })}
     <button
+      bind:this={ref}
       type="button"
       {...props}
       {...rest}

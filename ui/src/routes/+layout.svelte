@@ -18,6 +18,7 @@
   import { downloads } from '#lib/stores/downloads.svelte';
   import { hardware } from '#lib/stores/hardware.svelte';
   import { models } from '#lib/stores/models.svelte';
+  import { search } from '#lib/stores/search.svelte';
   import { settings } from '#lib/stores/settings.svelte';
   import { ui } from '#lib/stores/ui.svelte';
   import { findShortcut, type ShortcutId } from '#lib/utils/keyboard';
@@ -58,6 +59,13 @@
     marketplace: () => void goto(resolve('/marketplace/recommended')),
     settings: () => ui.openSettings(),
     toggleSidebar: () => ui.toggleSidebar(),
+    find: () => {
+      if (ui.sidebarCollapsed) ui.toggleSidebar();
+      search.show();
+    },
+    deleteChat: () => {
+      if (page.url.pathname.startsWith('/chat/')) ui.deleteChatRequests++;
+    },
     modelPicker: () => {
       if (page.url.pathname.startsWith('/chat/')) ui.modelPickerOpen = !ui.modelPickerOpen;
     }
@@ -66,6 +74,7 @@
   function run(id: ShortcutId): boolean {
     // Stopping is only claimed while an answer is streaming, so Esc keeps closing overlays.
     if (id === 'stopGeneration') {
+      // Esc closes an open search field first.
       if (!chats.generating) return false;
       void chats.stop();
       return true;

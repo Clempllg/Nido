@@ -4,8 +4,9 @@
   import { untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { Check, ChevronDown, Power, Search, Store } from '@lucide/svelte';
-  import { estimateVariant, type Estimate, type InstalledModel } from '#lib/api';
+  import { estimateInstalledModels, type Estimate, type InstalledModel } from '#lib/api';
   import { t } from '#lib/i18n/t';
+  import { chats } from '#lib/stores/chats.svelte';
   import { models } from '#lib/stores/models.svelte';
   import { runtime } from '#lib/stores/runtime.svelte';
   import { ui } from '#lib/stores/ui.svelte';
@@ -13,7 +14,7 @@
   import { formatSpeed } from '#lib/utils/format';
   import { formatShortcut, shortcuts } from '#lib/utils/keyboard';
   import RatingBadge from '../marketplace/RatingBadge.svelte';
-  import { ConfirmDialog, Kbd, Popover, ProgressRing } from '../ui';
+  import { ConfirmDialog, Kbd, Popover, ProgressRing, Switch } from '../ui';
 
   interface Props {
     /** The model of the open chat. */
@@ -33,6 +34,7 @@
   let query = $state('');
   let active = $state(0);
   let estimates = $state<Record<string, Estimate>>({});
+  let estimateFailed = $state(false);
   let pending = $state<InstalledModel | null>(null);
   let input = $state<HTMLInputElement>();
 
@@ -74,6 +76,8 @@
     entries.filter((e): e is Extract<Entry, { kind: 'model' }> => e.kind === 'model')
   );
   const current = $derived(models.items.find((m) => m.id === modelId));
+  const canThink = $derived(!!current?.supportsThinking);
+  const thinkingOn = $derived(chats.options?.options.thinking ?? true);
   const loadingThis = $derived(runtime.isLoading && runtime.activeModel === modelId);
 
   // Reset and refresh (ratings use the memory available right now) every time it opens.
@@ -82,12 +86,14 @@
     untrack(() => {
       query = '';
       active = 0;
-      void models.refresh().then(() => {
-        for (const m of models.items) {
-          if (!m.available) continue;
-          estimateVariant(m.repoId, m.quant)
-            .then((e) => (estimates[m.id] = e))
-            .catch(() => {});
+      // One local call (stored metadata, live memory): no network, no per-model requests.
+      void models.refresh().then(async () => {
+        try {
+          const live = await estimateInstalledModels();
+          estimates = Object.fromEntries(live.map((e) => [e.modelId, e.estimate]));
+          estimateFailed = false;
+        } catch {
+          estimateFailed = true;
         }
       });
     });
@@ -244,10 +250,29 @@
       {/each}
       {#if entries.length === 0}
         <li role="presentation" class="px-3 py-6 text-center text-sm text-fg-secondary">
-          {t('picker.empty')}
+          {usable.length === 0 ? t('picker.noModels') : t('picker.empty')}
         </li>
       {/if}
     </ul>
+    {#if estimateFailed}
+      <p class="border-t border-border px-3 py-1.5 text-xs text-fg-secondary" role="status">
+        {t('picker.estimateFailed')}
+      </p>
+    {/if}
+
+    {#if canThink}
+      <div class="flex items-center gap-3 border-t border-border px-3 py-2">
+        <div class="min-w-0 flex-1">
+          <p class="text-sm text-fg">{t('picker.thinking')}</p>
+          <p class="text-xs text-fg-secondary">{t('picker.thinkingHint')}</p>
+        </div>
+        <Switch
+          checked={thinkingOn}
+          label={t('picker.thinking')}
+          onCheckedChange={(on) => chats.setOptions({ thinking: on })}
+        />
+      </div>
+    {/if}
 
     <div class="flex items-center justify-between gap-2 border-t border-border p-1">
       <button

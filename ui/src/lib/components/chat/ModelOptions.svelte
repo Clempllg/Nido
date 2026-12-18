@@ -9,6 +9,7 @@
   } from '#lib/api';
   import { t } from '#lib/i18n/t';
   import { slidePanel } from '#lib/motion';
+  import { ui } from '#lib/stores/ui.svelte';
   import { chats, type OptionsScope } from '#lib/stores/chats.svelte';
   import { models } from '#lib/stores/models.svelte';
   import { runtime } from '#lib/stores/runtime.svelte';
@@ -98,14 +99,38 @@
     applying = false;
   }
 
+  /** Moves focus to the first control when the panel opens. */
+  function focusOnOpen(node: HTMLElement) {
+    queueMicrotask(() => node.querySelector<HTMLElement>('button, input, textarea')?.focus());
+  }
+
+  async function saveDefault() {
+    if (!model) return;
+    if (await chats.saveAsModelDefault()) {
+      ui.toast(t('options.savedDefault', { model: model.displayName }), 'success');
+    }
+  }
+
   function optionalNumber(raw: string): number | null {
     const n = Number(raw);
     return raw.trim() === '' || !Number.isFinite(n) || n <= 0 ? null : Math.round(n);
   }
 </script>
 
-<section
+<!-- A non-modal dialog: focus moves in on open, Esc closes it, the opener gets focus back. -->
+<div
+  role="dialog"
+  aria-modal="false"
   aria-label={t('options.title')}
+  tabindex="-1"
+  use:focusOnOpen
+  onkeydown={(e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      onclose();
+    }
+  }}
   transition:slidePanel|global={{ side: 'bottom' }}
   class="absolute inset-x-0 bottom-full mb-2 flex max-h-[60vh] flex-col gap-4 overflow-y-auto rounded-xl border border-border bg-elevated p-4 shadow-lg"
 >
@@ -198,16 +223,42 @@
         <input
           type="number"
           step="1"
+          min="0"
           value={options.options.seed ?? ''}
           placeholder={t('options.seedPlaceholder')}
           onchange={(e) => {
             const raw = e.currentTarget.valueAsNumber;
-            if (Number.isFinite(raw)) void chats.setOptions({ seed: Math.round(raw) }, scope);
+            // Empty means random: a negative seed clears the stored one at every level.
+            void chats.setOptions(
+              { seed: Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : -1 },
+              scope
+            );
           }}
           class="h-(--control-h-sm) w-32 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums placeholder:text-fg-secondary"
         />
+        {#if options.options.seed !== null}
+          <Button size="sm" variant="ghost" onclick={() => chats.setOptions({ seed: -1 }, scope)}>
+            {t('options.seedClear')}
+          </Button>
+        {/if}
       </label>
     </fieldset>
+
+    {#if model?.supportsThinking}
+      <fieldset class="flex flex-col gap-2">
+        <legend class="mb-1 text-xs font-medium text-fg-secondary uppercase">
+          {t('options.thinking')} · {t('options.instant')}
+        </legend>
+        <div class="flex items-center gap-3 text-sm text-fg">
+          <span class="min-w-0 flex-1">{t('options.thinkingHint')}</span>
+          <Switch
+            label={t('options.thinking')}
+            checked={options.options.thinking ?? true}
+            onCheckedChange={(on) => chats.setOptions({ thinking: on }, scope)}
+          />
+        </div>
+      </fieldset>
+    {/if}
 
     <fieldset class="flex flex-col gap-2">
       <legend class="mb-1 text-xs font-medium text-fg-secondary uppercase">
@@ -230,6 +281,10 @@
       </label>
     </fieldset>
   {/if}
+
+  <div class="flex justify-end">
+    <Button size="sm" disabled={!model} onclick={saveDefault}>{t('options.saveDefault')}</Button>
+  </div>
 
   <fieldset class="flex flex-col gap-3">
     <legend class="mb-1 text-xs font-medium text-fg-secondary uppercase">
@@ -348,4 +403,4 @@
       </div>
     {/if}
   </fieldset>
-</section>
+</div>

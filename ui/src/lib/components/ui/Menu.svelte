@@ -5,6 +5,7 @@
     label: string;
     icon?: Component<{ class?: string }>;
     danger?: boolean;
+    disabled?: boolean;
     onselect: () => void;
   }
 </script>
@@ -43,8 +44,9 @@
               {#each items as item (item.label)}
                 <DropdownMenu.Item
                   onSelect={item.onselect}
+                  disabled={item.disabled}
                   class={cn(
-                    'flex h-(--control-h) items-center gap-2 rounded-sm px-2 text-sm data-highlighted:bg-accent-subtle',
+                    'flex h-(--control-h) items-center gap-2 rounded-sm px-2 text-sm data-highlighted:bg-accent-subtle data-disabled:opacity-50',
                     item.danger ? 'text-poor-text' : 'text-fg'
                   )}
                 >
