@@ -179,6 +179,23 @@ impl HfClient {
             .clone()
     }
 
+    /// Validates a candidate without changing the currently active token.
+    pub async fn validate_token(&self, candidate: &str) -> Result<(), HfError> {
+        let response = self
+            .http
+            .get(format!("{}/api/whoami-v2", self.base_url))
+            .header(reqwest::header::USER_AGENT, &self.user_agent)
+            .bearer_auth(candidate)
+            .send()
+            .await?;
+        match response.status().as_u16() {
+            200 => Ok(()),
+            401 | 403 => Err(HfError::Unauthorized("token".into())),
+            429 => Err(HfError::RateLimited),
+            status => Err(HfError::Status(status)),
+        }
+    }
+
     /// Replaces (or clears) the token for this client and all its clones.
     pub fn set_token(&self, token: Option<String>) {
         *self
@@ -894,6 +911,34 @@ mod tests {
             c.resolve_url("a/b", "dir/my file.gguf"),
             "https://example.test/a/b/resolve/main/dir/my%20file.gguf"
         );
+    }
+
+    #[tokio::test]
+    async fn validation_uses_candidate_and_preserves_active_token() {
+        use wiremock::matchers::{header, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/whoami-v2"))
+            .and(header("authorization", "Bearer candidate"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/whoami-v2"))
+            .and(header("authorization", "Bearer invalid"))
+            .respond_with(ResponseTemplate::new(401))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = HfClient::with_base_url(&server.uri(), Some("previous".into())).unwrap();
+        assert!(client.validate_token("candidate").await.is_ok());
+        assert!(matches!(
+            client.validate_token("invalid").await,
+            Err(HfError::Unauthorized(_))
+        ));
+        assert_eq!(client.token().as_deref(), Some("previous"));
     }
 
     #[test]

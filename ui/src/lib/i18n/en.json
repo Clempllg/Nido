@@ -552,7 +552,7 @@
     "downloads": {
       "concurrent": "Concurrent downloads",
       "token": "Hugging Face token",
-      "tokenHint": "Stored in the macOS Keychain, never in a file.",
+      "tokenHint": "Use a fine-grained read-only token. It is stored in the macOS Keychain, never in a file. Hugging Face account egress allowances may limit downloads.",
       "addToken": "Add token",
       "removeToken": "Remove token",
       "tokenSaved": "A token is stored in your Keychain.",
