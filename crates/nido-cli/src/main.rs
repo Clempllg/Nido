@@ -19,7 +19,8 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
 use nido_core::catalog::{
-    CatalogService, HfClient, QuantVariant, SearchQuery, SearchSort, HF_BASE_URL,
+    CatalogService, HfClient, QuantVariant, RefreshPolicy, SearchQuery, SearchSort, Snapshot,
+    HF_BASE_URL,
 };
 use nido_core::download::{DownloadJob, DownloadManager, DownloadState};
 use nido_core::estimate::{
@@ -35,7 +36,8 @@ const USAGE: &str = "usage:
   nido-cli estimate <repo_id> [--quant Q4_K_M] [--ctx 8192]
   nido-cli search <query> [--sort downloads|trending|updated] [--limit 10] [--db P] [--base-url U]
   nido-cli details <repo_id> [--ctx 8192] [--db P] [--base-url U]
-  nido-cli recommend [--ctx 8192] [--db P] [--base-url U]
+  nido-cli recommend [--ctx 8192] [--refresh [--spacing-ms N]] [--db P] [--base-url U]
+  nido-cli snapshot --out <file.json> --date <YYYY-MM-DD> [--spacing-ms 500] [--db P] [--base-url U]
   nido-cli download <repo_id> <quant> --dir <path> [--pause-at-mb N [--corrupt]] [--db P] [--base-url U]";
 
 #[tokio::main]
@@ -51,6 +53,7 @@ async fn main() -> Result<()> {
         Some("search") => cmd_search(&args[1..]).await,
         Some("details") => cmd_details(&args[1..]).await,
         Some("recommend") => cmd_recommend(&args[1..]).await,
+        Some("snapshot") => cmd_snapshot(&args[1..]).await,
         Some("download") => cmd_download(&args[1..]).await,
         Some("--version" | "-V") => {
             println!("nido-cli {}", nido_core::version());
@@ -556,10 +559,50 @@ async fn cmd_details(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Capture tool for the bundled recommended-repositories snapshot (issue #15). Contacts the
+/// real Hugging Face unless `--base-url` is given; the output holds only public repository
+/// metadata. Use a throw-away `--db`.
+async fn cmd_snapshot(args: &[String]) -> Result<()> {
+    let out = flag(args, "--out").ok_or_else(|| anyhow!("{USAGE}"))?;
+    let date = flag(args, "--date").ok_or_else(|| anyhow!("{USAGE}"))?;
+    let spacing_ms: u64 = flag(args, "--spacing-ms").map_or(Ok(500), str::parse)?;
+    let svc = catalog_service(args)?;
+    let mut file = svc
+        .capture_snapshot(std::time::Duration::from_millis(spacing_ms))
+        .await?;
+    file.generated_at = date.to_string();
+    std::fs::write(out, file.to_json_pretty()?)?;
+    println!("{} repositories written to {out}", file.entries.len());
+    Ok(())
+}
+
 async fn cmd_recommend(args: &[String]) -> Result<()> {
     let ctx = ctx_flag(args)?;
-    let svc = catalog_service(args)?;
-    for section in svc.recommendations(ctx).await? {
+    let refresh = args.iter().any(|a| a == "--refresh");
+    let mut svc = catalog_service(args)?;
+    if refresh {
+        // The pass is awaited below instead of being spawned.
+        svc = svc.with_recommendation_options(
+            Snapshot::bundled().clone(),
+            RefreshPolicy {
+                enabled: false,
+                spacing: std::time::Duration::from_millis(
+                    flag(args, "--spacing-ms").map_or(Ok(0), str::parse)?,
+                ),
+                ..RefreshPolicy::default()
+            },
+        );
+    }
+    let sections = svc.recommendations(ctx).await?;
+    if refresh {
+        let report = svc.refresh_recommendations().await;
+        println!(
+            "background pass: {} repositories refreshed{}",
+            report.refreshed,
+            if report.aborted { " (aborted)" } else { "" }
+        );
+    }
+    for section in sections {
         println!(
             "== {:?}{}",
             section.id,

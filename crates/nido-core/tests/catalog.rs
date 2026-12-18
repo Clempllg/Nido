@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nido_core::catalog::{
-    CatalogCache, CatalogService, HfClient, HfError, RetryPolicy, SearchQuery, SectionId,
-    SEARCH_TTL_MS,
+    jittered_ttl_ms, CatalogCache, CatalogService, HfClient, HfError, RefreshPolicy, RetryPolicy,
+    SearchQuery, SectionId, Snapshot, DETAILS_TTL_MS, JITTER_FLOOR_PERCENT, SEARCH_TTL_MS,
 };
 use nido_core::error::{AppError, ErrorCode};
 use nido_core::estimate::{Quant, Rating};
@@ -487,43 +487,183 @@ async fn at_most_four_requests_run_concurrently() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn recommendations_come_from_seeds_and_work_offline_once_cached() {
-    let server = MockServer::start().await;
-    mount_repo(&server).await;
-    // Top downloads: only a gated model (skipped) and the seed itself.
-    Mock::given(method("GET"))
-        .and(path("/api/models"))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("hf_search_qwen.json")))
-        .mount(&server)
-        .await;
-    let db = Arc::new(Database::open_in_memory().unwrap());
-    let svc = service_for(&server.uri(), &db);
-    let sections = svc.recommendations(8192).await.unwrap();
-    // Only one seed repository exists on the mock server: 0.5B is both best and fast & light.
-    let ids: Vec<_> = sections.iter().map(|s| s.id).collect();
-    assert!(ids.contains(&SectionId::BestForThisMac));
-    assert!(ids.contains(&SectionId::FastAndLight));
-    assert!(!ids.contains(&SectionId::Coding));
-    let best = &sections[0].items[0];
-    assert_eq!(best.summary.repo_id, REPO);
-    assert_eq!(best.estimate.rating, Rating::Good);
-    assert!(best.estimate.is_approximate);
-    assert!(!sections[0].stale);
+/// A service whose recommendation data is the bundled snapshot, with instant refresh pacing.
+fn service_with_policy(base: &str, db: &Arc<Database>, policy: RefreshPolicy) -> CatalogService {
+    service_for(base, db).with_recommendation_options(Snapshot::bundled().clone(), policy)
+}
 
-    drop(server);
-    let offline = service_for("http://127.0.0.1:1", &db);
-    // Fresh cache entries (< 24 h) are served without touching the network at all.
-    let again = offline.recommendations(8192).await.unwrap();
-    assert_eq!(again[0].items[0].summary.repo_id, REPO);
+fn instant_refresh(max_repos_per_pass: usize) -> RefreshPolicy {
+    RefreshPolicy {
+        enabled: true,
+        initial_delay: Duration::ZERO,
+        spacing: Duration::ZERO,
+        max_repos_per_pass,
+    }
+}
+
+fn requests_to(requests: &[Request], needle: &str) -> usize {
+    requests
+        .iter()
+        .filter(|r| r.url.path().contains(needle))
+        .count()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn recommendations_fail_cleanly_when_offline_and_empty() {
+async fn first_open_serves_the_bundled_snapshot_with_zero_requests() {
+    let server = MockServer::start().await;
     let db = Arc::new(Database::open_in_memory().unwrap());
-    let svc = service_for("http://127.0.0.1:1", &db);
-    let err = svc.recommendations(8192).await.unwrap_err();
-    assert_eq!(AppError::from(err).code, ErrorCode::NetworkUnavailable);
+    // Default policy: the background pass waits 30 s, far longer than this test.
+    let svc = service_with_policy(&server.uri(), &db, RefreshPolicy::default());
+    let sections = svc.recommendations(8192).await.unwrap();
+    let ids: Vec<_> = sections.iter().map(|s| s.id).collect();
+    assert!(ids.contains(&SectionId::BestForThisMac));
+    assert!(ids.contains(&SectionId::Coding));
+    assert!(sections.iter().all(|s| !s.stale && !s.items.is_empty()));
+    assert!(sections[0].items.iter().all(|m| m.estimate.is_approximate));
+    assert_eq!(
+        server.received_requests().await.unwrap().len(),
+        0,
+        "no network request on first open"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn first_open_works_offline_and_empty_cache() {
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_with_policy("http://127.0.0.1:1", &db, RefreshPolicy::default());
+    let sections = svc.recommendations(8192).await.unwrap();
+    assert!(!sections.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_snapshot_and_cache_yield_no_sections_and_no_error() {
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for("http://127.0.0.1:1", &db)
+        .with_recommendation_options(Snapshot::empty(), RefreshPolicy::default());
+    assert!(svc.recommendations(8192).await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cached_details_take_precedence_over_the_snapshot() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db)
+        .with_recommendation_options(Snapshot::empty(), RefreshPolicy::default());
+    svc.details(REPO).await.unwrap();
+    let before = server.received_requests().await.unwrap().len();
+    let sections = svc.recommendations(8192).await.unwrap();
+    assert_eq!(sections[0].items[0].summary.repo_id, REPO);
+    assert_eq!(server.received_requests().await.unwrap().len(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn background_pass_is_capped_and_stops_at_the_per_pass_limit() {
+    let server = MockServer::start().await; // every repository answers 404
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_with_policy(&server.uri(), &db, instant_refresh(3));
+    let report = svc.refresh_recommendations().await;
+    assert!(!report.aborted);
+    let requests = server.received_requests().await.unwrap();
+    // 3 repositories x (model_info + tree) + the top-downloads search.
+    assert_eq!(requests_to(&requests, "/tree/"), 3, "{requests:?}");
+    assert_eq!(requests_to(&requests, "/api/models/"), 6, "{requests:?}");
+    assert_eq!(requests.len(), 7);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn background_pass_refreshes_stalest_first_then_leaves_fresh_entries_alone() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    // `Qwen/Qwen2.5-0.5B-Instruct-GGUF` sorts first among the never-cached seeds.
+    let svc = service_with_policy(&server.uri(), &db, instant_refresh(1));
+    let report = svc.refresh_recommendations().await;
+    assert_eq!(report.refreshed, 1);
+    let first = server.received_requests().await.unwrap();
+    assert_eq!(requests_to(&first, REPO), 2);
+    // The refreshed repository is now cached and fresh: the next pass moves on.
+    svc.refresh_recommendations().await;
+    let second = server.received_requests().await.unwrap();
+    assert_eq!(requests_to(&second, REPO), 2, "fresh entry not refetched");
+    assert!(second.len() > first.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn background_pass_waits_between_repositories() {
+    let server = MockServer::start().await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let policy = RefreshPolicy {
+        spacing: Duration::from_millis(60),
+        ..instant_refresh(3)
+    };
+    let svc = service_with_policy(&server.uri(), &db, policy);
+    let started = std::time::Instant::now();
+    svc.refresh_recommendations().await;
+    assert!(
+        started.elapsed() >= Duration::from_millis(120),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn background_pass_aborts_on_rate_limit_instead_of_hammering() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1"))
+        .mount(&server)
+        .await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_with_policy(&server.uri(), &db, instant_refresh(6));
+    let report = svc.refresh_recommendations().await;
+    assert!(report.aborted);
+    assert_eq!(report.refreshed, 0);
+    let n = server.received_requests().await.unwrap().len();
+    // Only the first repository was attempted (two parallel calls, each retried a bounded
+    // number of times), not the other five.
+    assert!(n <= 6, "{n} requests");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recommendations_start_a_single_background_pass() {
+    let server = MockServer::start().await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_with_policy(&server.uri(), &db, instant_refresh(2));
+    svc.recommendations(8192).await.unwrap();
+    svc.recommendations(8192).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let n = server.received_requests().await.unwrap().len();
+    // 2 repositories x 2 calls + search, once; never one pass per open.
+    assert!(n <= 5 + 5, "{n} requests");
+    assert!(n >= 5, "{n} requests");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn detail_ttl_is_jittered_per_repository_and_never_exceeds_24h() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let now = Arc::new(AtomicI64::new(1_000_000));
+    let clock = Arc::clone(&now);
+    let cache = CatalogCache::with_clock(
+        Arc::clone(&db),
+        Arc::new(move || clock.load(Ordering::SeqCst)),
+    );
+    let hf = HfClient::with_base_url(&server.uri(), None).unwrap();
+    let svc = CatalogService::with_cache(cache, hardware(), hf);
+    svc.details(REPO).await.unwrap();
+    let n = server.received_requests().await.unwrap().len();
+
+    let ttl = jittered_ttl_ms(DETAILS_TTL_MS, &format!("details:{REPO}"));
+    assert!((DETAILS_TTL_MS / 100 * JITTER_FLOOR_PERCENT..=DETAILS_TTL_MS).contains(&ttl));
+    now.fetch_add(ttl - 1, Ordering::SeqCst);
+    svc.details(REPO).await.unwrap();
+    assert_eq!(server.received_requests().await.unwrap().len(), n);
+    // Past the (jittered) TTL of the details entry the repository is refetched.
+    now.fetch_add(DETAILS_TTL_MS, Ordering::SeqCst);
+    svc.details(REPO).await.unwrap();
+    assert!(server.received_requests().await.unwrap().len() > n);
 }
 
 #[tokio::test(flavor = "multi_thread")]

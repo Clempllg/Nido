@@ -2,16 +2,21 @@
 //! repositories, scored against this Mac.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use serde::Deserialize;
-use tokio::task::JoinSet;
 
 use super::approx::{approximate_metadata, infer_params_billions};
 use super::models::{
     ModelDetails, RecommendationSection, RecommendedModel, SearchQuery, SearchSort, SectionId,
 };
-use super::{variant_estimates, CatalogError, CatalogService};
+use super::snapshot::SnapshotFile;
+use super::{
+    jittered_ttl_ms, variant_estimates, CachedPage, CatalogError, CatalogService, DETAILS_TTL_MS,
+    SEARCH_TTL_MS,
+};
 use crate::estimate::{Estimate, EstimateEnv, Quant, Rating};
 
 /// Maximum number of models in a section.
@@ -94,14 +99,65 @@ pub(crate) fn score(params_billions: f64, quant: &Quant, rating: Rating, downloa
     quality * fit_bonus * (downloads.max(3) as f64).ln()
 }
 
+/// Pacing of the background refresh of recommended repositories (issue #15).
+///
+/// Defaults: wait 30 s after the screen opens, then refresh at most 6 repositories (2 calls
+/// each) one every 10 s, i.e. about 0.2 call/s against the 500 calls / 300 s anonymous `api`
+/// window, and always through `pace_background` so a low observed budget slows it further.
+#[derive(Debug, Clone, Copy)]
+pub struct RefreshPolicy {
+    /// Whether `recommendations` starts a background pass at all.
+    pub enabled: bool,
+    /// Delay before the first request of a pass.
+    pub initial_delay: Duration,
+    /// Pause between two repositories.
+    pub spacing: Duration,
+    /// Repositories refreshed per pass (stalest first).
+    pub max_repos_per_pass: usize,
+}
+
+impl Default for RefreshPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            initial_delay: Duration::from_secs(30),
+            spacing: Duration::from_secs(10),
+            max_repos_per_pass: 6,
+        }
+    }
+}
+
+/// Outcome of one background refresh pass.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RefreshReport {
+    /// Repositories whose details were refreshed.
+    pub refreshed: usize,
+    /// True when the pass stopped early (rate limit, offline, budget).
+    pub aborted: bool,
+}
+
+/// Releases the single-flight flag when a pass ends, however it ends.
+struct RefreshGuard<'a>(&'a AtomicBool);
+
+impl Drop for RefreshGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+fn top_downloads_query() -> SearchQuery {
+    SearchQuery {
+        sort: SearchSort::Downloads,
+        task: Some("text-generation".into()),
+        limit: Some(40),
+        ..SearchQuery::default()
+    }
+}
+
 impl CatalogService {
-    /// `get_recommendations`: sections tailored to this Mac, built from cached repository
-    /// data whenever possible (so it keeps working offline once the cache is warm).
-    pub async fn recommendations(
-        &self,
-        context_length: u32,
-    ) -> Result<Vec<RecommendationSection>, CatalogError> {
-        let env = self.env().await?;
+    /// Seed repositories plus the non-seed repositories of the cached "top downloads" list
+    /// (any age, never fetched here).
+    async fn recommendation_pool(&self) -> Vec<(String, Category)> {
         let mut pool: Vec<(String, Category)> = Vec::new();
         let seeds = seeds();
         for (list, cat) in [
@@ -113,20 +169,12 @@ impl CatalogService {
             pool.extend(list.iter().map(|r| (r.clone(), cat)));
         }
         let known: HashSet<String> = pool.iter().map(|(r, _)| r.to_lowercase()).collect();
-
-        // Top GGUF repositories by downloads (cached like any search).
-        let top = self
-            .search(&SearchQuery {
-                sort: SearchSort::Downloads,
-                task: Some("text-generation".into()),
-                limit: Some(40),
-                ..SearchQuery::default()
-            })
-            .await
-            .ok();
-        if let Some(top) = top {
+        let key = Self::search_key(&top_downloads_query());
+        if let Ok(Some(entry)) = self.cache().get::<CachedPage>(&key).await {
             pool.extend(
-                top.items
+                entry
+                    .value
+                    .items
                     .into_iter()
                     .filter(|m| !m.gated && !known.contains(&m.repo_id.to_lowercase()))
                     .take(MAX_TOP_DOWNLOADS)
@@ -136,46 +184,160 @@ impl CatalogService {
                     }),
             );
         }
+        pool
+    }
 
-        let mut set = JoinSet::new();
-        for (repo, cat) in pool {
-            self.hf().pace_background("api").await;
-            let svc = self.clone();
-            set.spawn(async move { svc.evaluate(&repo, cat, context_length, &env).await });
+    /// Details from the local cache (any age), else the bundled snapshot. Never touches the
+    /// network.
+    async fn local_details(&self, repo_id: &str) -> Option<ModelDetails> {
+        if let Ok(Some(entry)) = self
+            .cache()
+            .get::<ModelDetails>(&format!("details:{repo_id}"))
+            .await
+        {
+            let mut details = entry.value;
+            details.stale = false;
+            return Some(details);
         }
+        self.inner.snapshot.get(repo_id).cloned()
+    }
+
+    /// `get_recommendations`: sections tailored to this Mac, built from the local cache and
+    /// the bundled snapshot with no network request, so the first open is instant and the
+    /// screen works offline. A slow background pass then refreshes stale repositories within
+    /// the rate-limit budget (see [`RefreshPolicy`]); its results show up on the next open.
+    pub async fn recommendations(
+        &self,
+        context_length: u32,
+    ) -> Result<Vec<RecommendationSection>, CatalogError> {
+        let env = self.env().await?;
+        let pool = self.recommendation_pool().await;
         let mut candidates = Vec::new();
-        let mut first_error = None;
-        while let Some(joined) = set.join_next().await {
-            match joined {
-                Ok(Ok(Some(c))) => candidates.push(c),
-                Ok(Ok(None)) => {}
-                Ok(Err(e)) => {
-                    first_error.get_or_insert(e);
-                }
-                Err(e) => {
-                    first_error.get_or_insert(CatalogError::Task(e.to_string()));
-                }
+        for (repo, cat) in &pool {
+            if let Some(c) = self
+                .evaluate_local(repo, *cat, context_length, &env)
+                .await?
+            {
+                candidates.push(c);
             }
         }
-        if candidates.is_empty() {
-            return match first_error {
-                Some(e) => Err(e),
-                None => Ok(Vec::new()),
-            };
-        }
+        self.spawn_background_refresh();
         Ok(build_sections(dedupe(candidates)))
     }
 
-    /// Evaluates one repository: its best variant against the usable memory budget.
-    /// `Ok(None)` when it is gated, has no variants or is worse than Fair.
-    async fn evaluate(
+    fn spawn_background_refresh(&self) {
+        let policy = self.inner.refresh;
+        if !policy.enabled || self.inner.refreshing.load(Ordering::SeqCst) {
+            return;
+        }
+        let svc = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(policy.initial_delay).await;
+            let _ = svc.refresh_recommendations().await;
+        });
+    }
+
+    /// One slow background pass: refreshes the stalest recommended repositories (missing or
+    /// expired details, jittered TTL), one at a time, waiting `spacing` between repositories
+    /// and going through `pace_background` before each request. Stops at the first transient
+    /// error (rate limit, offline) instead of retrying. At most one pass runs at a time.
+    pub async fn refresh_recommendations(&self) -> RefreshReport {
+        let policy = self.inner.refresh;
+        let mut report = RefreshReport::default();
+        if self.inner.refreshing.swap(true, Ordering::SeqCst) {
+            return report;
+        }
+        let _guard = RefreshGuard(&self.inner.refreshing);
+        let cache = self.cache();
+        let now = cache.now_ms();
+        // Age of each pool entry: `i64::MAX` when never cached (served from the snapshot).
+        let mut due: Vec<(i64, String)> = Vec::new();
+        for (repo, _) in self.recommendation_pool().await {
+            let key = format!("details:{repo}");
+            let ttl = jittered_ttl_ms(DETAILS_TTL_MS, &key);
+            match cache.get::<ModelDetails>(&key).await {
+                Ok(Some(e)) if e.is_fresh(ttl, now) => {}
+                Ok(Some(e)) => due.push((now.saturating_sub(e.fetched_at), repo)),
+                _ => due.push((i64::MAX, repo)),
+            }
+        }
+        due.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        due.truncate(policy.max_repos_per_pass);
+        for (i, (_, repo)) in due.iter().enumerate() {
+            if i > 0 {
+                tokio::time::sleep(policy.spacing).await;
+            }
+            self.hf().pace_background("api").await;
+            match self.core_details(repo).await {
+                Ok(d) if !d.stale => report.refreshed += 1,
+                // Stale means the fetch failed transiently: stop, do not hammer.
+                Ok(_) => {
+                    report.aborted = true;
+                    return report;
+                }
+                Err(CatalogError::Hf(e)) if e.is_transient() => {
+                    report.aborted = true;
+                    return report;
+                }
+                // A repository that vanished or is unavailable must not block the others.
+                Err(_) => {}
+            }
+        }
+        // The "top downloads" list itself: one call when expired, only with budget to spare.
+        let query = top_downloads_query();
+        if !self.hf().background_budget_low("api") {
+            let key = Self::search_key(&query);
+            let expired = !matches!(
+                cache.get::<CachedPage>(&key).await,
+                Ok(Some(e)) if e.is_fresh(SEARCH_TTL_MS, now)
+            );
+            if expired {
+                self.hf().pace_background("api").await;
+                let _ = self.search(&query).await;
+            }
+        }
+        report
+    }
+
+    /// Capture tool for the bundled snapshot: fetches every seed repository from the
+    /// configured Hugging Face base URL, one at a time. Used by `nido-cli snapshot`, never by
+    /// tests.
+    pub async fn capture_snapshot(&self, spacing: Duration) -> Result<SnapshotFile, CatalogError> {
+        let mut entries = Vec::new();
+        let s = seeds();
+        for repo in s
+            .general
+            .iter()
+            .chain(&s.coding)
+            .chain(&s.small_fast)
+            .chain(&s.reasoning)
+        {
+            self.hf().pace_background("api").await;
+            let mut details = self.core_details(repo).await?;
+            details.readme_markdown = None;
+            details.stale = false;
+            entries.push(details);
+            tokio::time::sleep(spacing).await;
+        }
+        Ok(SnapshotFile {
+            generated_at: String::new(),
+            entries,
+        })
+    }
+
+    /// Evaluates one repository from local data: its best variant against the usable memory
+    /// budget. `Ok(None)` when nothing is known locally, or it is gated, has no variants or
+    /// is worse than Fair.
+    async fn evaluate_local(
         &self,
         repo_id: &str,
         category: Category,
         context_length: u32,
         env: &EstimateEnv,
     ) -> Result<Option<Candidate>, CatalogError> {
-        let details = self.core_details(repo_id).await?;
+        let Some(details) = self.local_details(repo_id).await else {
+            return Ok(None);
+        };
         if details.summary.gated || details.variants.is_empty() {
             return Ok(None);
         }

@@ -7,6 +7,7 @@ pub mod hf_client;
 mod models;
 pub mod rate_limit;
 mod recommend;
+mod snapshot;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -20,7 +21,8 @@ pub use approx::{
     approximate_metadata, bits_per_weight, infer_params_billions, params_from_variants,
 };
 pub use cache::{
-    CatalogCache, Clock, Entry, DETAILS_TTL_MS, FOREVER_MS, RECOMMENDATIONS_TTL_MS, SEARCH_TTL_MS,
+    jittered_ttl_ms, CatalogCache, Clock, Entry, DETAILS_TTL_MS, FOREVER_MS, JITTER_FLOOR_PERCENT,
+    SEARCH_TTL_MS,
 };
 pub use hf_client::{
     extract_cursor, is_valid_repo_id, parse_link_next, parse_model_info, parse_search,
@@ -31,7 +33,8 @@ pub use models::{
     GgufFile, ModelDetails, ModelSummary, Page, QuantVariant, QuickRating, RecommendationSection,
     RecommendedModel, SearchQuery, SearchSort, SectionId, VariantEstimate,
 };
-pub use recommend::{seeds, Seeds};
+pub use recommend::{seeds, RefreshPolicy, RefreshReport, Seeds};
+pub use snapshot::{Snapshot, SnapshotFile};
 
 use crate::error::{AppError, ErrorCode};
 use crate::estimate::{
@@ -155,6 +158,12 @@ struct Inner {
     hardware: Arc<HardwareService>,
     /// Per-key locks so concurrent callers share one GGUF header fetch.
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Bundled recommended-repository metadata served before any network request.
+    snapshot: Snapshot,
+    /// Pacing of the background refresh of recommended repositories.
+    refresh: RefreshPolicy,
+    /// True while a background refresh pass runs (one at a time).
+    refreshing: std::sync::atomic::AtomicBool,
 }
 
 /// Catalog service. Cheap to clone.
@@ -177,8 +186,28 @@ impl CatalogService {
                 cache,
                 hardware,
                 locks: Mutex::new(HashMap::new()),
+                snapshot: Snapshot::bundled().clone(),
+                refresh: RefreshPolicy::default(),
+                refreshing: std::sync::atomic::AtomicBool::new(false),
             }),
         }
+    }
+
+    /// Replaces the bundled snapshot and the refresh pacing (tests, CLI). Call right after
+    /// construction, before the service is cloned.
+    ///
+    /// # Panics
+    /// If the service was already cloned.
+    #[must_use]
+    pub fn with_recommendation_options(
+        mut self,
+        snapshot: Snapshot,
+        refresh: RefreshPolicy,
+    ) -> Self {
+        let inner = Arc::get_mut(&mut self.inner).expect("configure before cloning the service");
+        inner.snapshot = snapshot;
+        inner.refresh = refresh;
+        self
     }
 
     /// The Hugging Face client (for the CLI and future download code).
@@ -233,14 +262,7 @@ impl CatalogService {
 
     /// `search_models`: searches GGUF repositories.
     pub async fn search(&self, q: &SearchQuery) -> Result<Page<ModelSummary>, CatalogError> {
-        let key = format!(
-            "search:{}:{:?}:{}:{}:{}",
-            q.query.trim().to_lowercase(),
-            q.sort,
-            q.task.as_deref().unwrap_or(""),
-            q.cursor.as_deref().unwrap_or(""),
-            q.limit.unwrap_or(hf_client::DEFAULT_PAGE_SIZE),
-        );
+        let key = Self::search_key(q);
         let hf = self.inner.hf.clone();
         let query = q.clone();
         let (page, stale) = self
@@ -256,6 +278,17 @@ impl CatalogService {
         })
     }
 
+    fn search_key(q: &SearchQuery) -> String {
+        format!(
+            "search:{}:{:?}:{}:{}:{}",
+            q.query.trim().to_lowercase(),
+            q.sort,
+            q.task.as_deref().unwrap_or(""),
+            q.cursor.as_deref().unwrap_or(""),
+            q.limit.unwrap_or(hf_client::DEFAULT_PAGE_SIZE),
+        )
+    }
+
     async fn cached_tree(&self, repo_id: &str) -> Result<(Vec<QuantVariant>, bool), CatalogError> {
         let key = format!("tree:{repo_id}");
         let lock = {
@@ -265,7 +298,7 @@ impl CatalogService {
         let _guard = lock.lock().await;
         let hf = self.inner.hf.clone();
         let repo = repo_id.to_string();
-        self.cached(&key, DETAILS_TTL_MS, || async move {
+        self.cached(&key, jittered_ttl_ms(DETAILS_TTL_MS, &key), || async move {
             hf.list_quants(&repo).await
         })
         .await
@@ -277,7 +310,7 @@ impl CatalogService {
         let cache = self.cache();
         let old = cache.get::<ModelDetails>(&key).await?;
         if let Some(entry) = &old {
-            if entry.is_fresh(DETAILS_TTL_MS, cache.now_ms()) {
+            if entry.is_fresh(jittered_ttl_ms(DETAILS_TTL_MS, &key), cache.now_ms()) {
                 let mut details = entry.value.clone();
                 details.stale = false;
                 return Ok(details);
@@ -323,10 +356,11 @@ impl CatalogService {
         let hf = self.inner.hf.clone();
         let repo = repo_id.to_string();
         // The README is optional: any failure leaves it out.
+        let readme_key = format!("readme:{repo_id}");
         let readme = self
             .cached::<Option<String>, _, _>(
-                &format!("readme:{repo_id}"),
-                DETAILS_TTL_MS,
+                &readme_key,
+                jittered_ttl_ms(DETAILS_TTL_MS, &readme_key),
                 || async move { hf.readme(&repo).await },
             )
             .await
