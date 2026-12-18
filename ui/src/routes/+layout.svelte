@@ -1,13 +1,12 @@
 <script lang="ts">
   import '../app.css';
   import { onMount } from 'svelte';
-  import { onNavigate } from '$app/navigation';
   import { page } from '$app/state';
   import { Tooltip } from 'bits-ui';
   import { isTauri, onMenuAction, setMenuState, setNativeTheme } from '#lib/api';
   import { errorMessage } from '#lib/i18n/errors';
   import { t } from '#lib/i18n/t';
-  import { fadeSlide, navigateWithTransition, reduced, supportsViewTransitions } from '#lib/motion';
+  import { fadeSlide, reduced } from '#lib/motion';
   import { SettingsModal } from '#lib/components/settings';
   import { AppShell } from '#lib/components/layout';
   import { Toaster } from '#lib/components/ui';
@@ -28,8 +27,6 @@
 
   const spaceOf = (pathname: string) => pathname.split('/')[1] ?? '';
   const space = $derived(spaceOf(page.url.pathname));
-  // Without the View Transitions API, route changes fall back to a keyed fadeSlide.
-  const fallbackTransition = !supportsViewTransitions();
 
   settings.onError((error) => ui.toast(errorMessage(error), 'error'));
 
@@ -46,18 +43,6 @@
   $effect(() => {
     const theme = settings.value.appearance.theme;
     void setNativeTheme(theme === 'system' ? null : theme).catch(() => {});
-  });
-
-  onNavigate((navigation) => {
-    // Moves inside one space (e.g. marketplace tabs, chat to chat) animate locally.
-    if (
-      navigation.from &&
-      navigation.to &&
-      spaceOf(navigation.from.url.pathname) === spaceOf(navigation.to.url.pathname)
-    ) {
-      return;
-    }
-    return navigateWithTransition(navigation);
   });
 
   function onKeydown(event: KeyboardEvent) {
@@ -100,21 +85,19 @@
 <Tooltip.Provider delayDuration={400}>
   {#if settings.loaded}
     <AppShell>
-      {#if fallbackTransition}
-        <div class="grid min-h-0 flex-1">
-          {#key space}
-            <div
-              in:fadeSlide={{ y: 8 }}
-              out:fadeSlide={{ y: 0, duration: 100 }}
-              class="col-start-1 row-start-1 flex min-h-0 flex-col"
-            >
-              {@render children()}
-            </div>
-          {/key}
-        </div>
-      {:else}
-        {@render children()}
-      {/if}
+      <!-- Only the content area animates (live DOM). A whole-window view transition would also move
+           the translucent sidebar, which read as a tremor on every page change. -->
+      <div class="grid min-h-0 flex-1">
+        {#key space}
+          <div
+            in:fadeSlide={{ y: 8 }}
+            out:fadeSlide={{ y: 0, duration: 100 }}
+            class="col-start-1 row-start-1 flex min-h-0 flex-col"
+          >
+            {@render children()}
+          </div>
+        {/key}
+      </div>
     </AppShell>
     <SettingsModal />
     <Toaster />

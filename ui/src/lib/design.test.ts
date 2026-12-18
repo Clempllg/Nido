@@ -146,11 +146,6 @@ describe('reduced motion tokens', () => {
       expect(reduced[name]).toBe('1ms');
     }
   });
-
-  it('keep view transitions as plain fades', () => {
-    expect(css).toMatch(/html\[data-reduce-motion='true'\]::view-transition-old\(root\)/);
-    expect(css).toMatch(/html\[data-reduce-motion='true'\]::view-transition-new\(root\)/);
-  });
 });
 
 describe('coding conventions (CLAUDE.md)', () => {

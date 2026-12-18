@@ -10,6 +10,5 @@ export {
 } from './transitions';
 export type { CrossfadePair } from './transitions';
 export { appear, pop, createSpring } from './actions';
-export { navigateWithTransition, supportsViewTransitions } from './viewTransition';
 export { streamTextWords } from './streamText';
 export type { StreamTextParams } from './streamText';
