@@ -208,6 +208,20 @@ impl RetryPolicy {
     }
 }
 
+/// Rate-limit bucket of a request: Hugging Face counts `/{owner}/{name}/resolve/...` and
+/// `/{owner}/{name}/raw/...` in `resolvers`; everything else (`/api/...`) is `api`.
+fn bucket_for_url(url: &str) -> &'static str {
+    let is_resolver = reqwest::Url::parse(url).is_ok_and(|u| {
+        let mut segments = u.path_segments().into_iter().flatten();
+        segments.next() != Some("api") && matches!(segments.nth(1), Some("resolve" | "raw"))
+    });
+    if is_resolver {
+        "resolvers"
+    } else {
+        "api"
+    }
+}
+
 /// Redirects followed while resolving a file (all on the Hugging Face origin).
 const MAX_RESOLVE_HOPS: usize = 4;
 
@@ -624,11 +638,7 @@ impl HfClient {
 
     async fn get(&self, url: &str, query: &[(&str, String)]) -> Result<(u16, Fetched), HfError> {
         let mut attempt = 0;
-        let bucket = if url.contains("/resolve/") {
-            "resolvers"
-        } else {
-            "api"
-        };
+        let bucket = bucket_for_url(url);
         loop {
             let _permit = self.acquire_bucket(bucket).await?;
             let full_url = if query.is_empty() {
@@ -1412,6 +1422,63 @@ mod tests {
         .await
         .is_ok());
         assert!(client.background_budget_low("api"));
+    }
+
+    #[tokio::test]
+    async fn readme_rate_limit_blocks_the_resolvers_bucket_not_api() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/o/n/raw/main/README.md"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .insert_header("ratelimit", "\"resolvers\";r=0;t=30")
+                    .insert_header("retry-after", "30"),
+            )
+            .mount(&server)
+            .await;
+        let client = HfClient::with_base_url(&server.uri(), None)
+            .unwrap()
+            .with_retry_policy(RetryPolicy {
+                max_retries: 0,
+                base_delay: Duration::from_millis(5),
+            });
+        let (status, _) = client
+            .get(&format!("{}/o/n/raw/main/README.md", server.uri()), &[])
+            .await
+            .unwrap();
+        assert_eq!(status, 429);
+        let now = std::time::Instant::now();
+        assert!(client
+            .rate_limits()
+            .bucket("resolvers")
+            .unwrap()
+            .blocked_until
+            .is_some_and(|d| d > now));
+        assert!(client
+            .rate_limits()
+            .bucket("api")
+            .is_none_or(|b| b.blocked_until.is_none()));
+    }
+
+    #[test]
+    fn bucket_is_chosen_from_the_path_not_a_substring() {
+        let base = "https://example.test";
+        assert_eq!(
+            bucket_for_url(&format!("{base}/o/n/resolve/main/f")),
+            "resolvers"
+        );
+        assert_eq!(
+            bucket_for_url(&format!("{base}/o/n/raw/main/README.md")),
+            "resolvers"
+        );
+        assert_eq!(bucket_for_url(&format!("{base}/api/models/o/raw")), "api");
+        assert_eq!(
+            bucket_for_url(&format!("{base}/api/models/o/n/tree/x/raw/y")),
+            "api"
+        );
+        assert_eq!(bucket_for_url(&format!("{base}/raw/n/tree/main")), "api");
     }
 
     #[test]
