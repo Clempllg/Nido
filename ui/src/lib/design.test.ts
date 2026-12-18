@@ -128,6 +128,17 @@ describe('design tokens (SPEC 6.2)', () => {
   }
 });
 
+describe('focus ring (SPEC 6.10)', () => {
+  it('is visible on keyboard focus and always on with the setting', () => {
+    expect(css).toMatch(/:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent-text\)/);
+    expect(css).toMatch(/html\[data-focus-ring='always'\] :focus\s*\{[^}]*outline/);
+  });
+
+  it('uses an accent text color that reads on the page in every theme (checked above)', () => {
+    expect(css).toMatch(/--accent-text:/);
+  });
+});
+
 describe('reduced motion tokens', () => {
   it('collapse CSS durations to 1ms, never 0', () => {
     const reduced = vars(`html[data-reduce-motion='true']`);

@@ -157,7 +157,9 @@
     <button
       type="button"
       {...props}
-      aria-label={t('picker.triggerLabel', { model: current?.displayName ?? t('picker.trigger') })}
+      aria-label={current
+        ? t('picker.triggerLabel', { model: current.displayName })
+        : t('picker.trigger')}
       class="inline-flex h-(--control-h) max-w-64 items-center gap-2 rounded-md px-2 text-sm text-fg-secondary transition-colors duration-(--dur-fast) ease-standard hover:bg-elevated hover:text-fg"
     >
       {#if loadingThis}

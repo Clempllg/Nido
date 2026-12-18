@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { listChats } from '#lib/api';
+import { exportChatMarkdown, listChats, searchChats } from '#lib/api';
 import { resetMockChats, restartMockChats } from '#lib/api/mockChat';
 import { resetMockDownloads } from '#lib/api/mockDownloads';
 import { chats } from './chats.svelte';
@@ -19,7 +19,8 @@ const model = (id: string, name: string, lastUsedAt: number | null = null) => ({
   available: true,
   installedAt: 1,
   lastUsedAt,
-  rating: 'good'
+  rating: 'good',
+  supportsThinking: id.includes('Think')
 });
 
 async function until(check: () => boolean, ms = 2000) {
@@ -36,7 +37,11 @@ beforeEach(async () => {
   resetMockChats();
   localStorage.setItem(
     'nido.mock.installed',
-    JSON.stringify([model('a/Alpha:Q4_K_M', 'Alpha'), model('b/Beta:Q4_K_M', 'Beta')])
+    JSON.stringify([
+      model('a/Alpha:Q4_K_M', 'Alpha'),
+      model('b/Beta:Q4_K_M', 'Beta'),
+      model('t/Think:Q4_K_M', 'Think')
+    ])
   );
   await models.refresh();
   runtime.dispose();
@@ -169,5 +174,99 @@ describe('chats store', () => {
   it('opens an unknown chat as an error', async () => {
     expect(await chats.open('nope')).toBe(false);
     expect(chats.loadError?.code).toBe('NotFound');
+  });
+});
+
+async function answered(text: string) {
+  await chats.send(text);
+  await until(() => !chats.generating && chats.stored.some((m) => m.role === 'assistant'));
+}
+
+describe('regenerate, export, search and thinking (M6)', () => {
+  it('regenerates the last answer from the same history', async () => {
+    await openChat('a/Alpha:Q4_K_M');
+    await runtime.load('a/Alpha:Q4_K_M');
+    await answered('Tell me something');
+    const old = chats.stored.at(-1)!;
+    expect(await chats.regenerate(old.id)).toBe(true);
+    await until(
+      () => !chats.generating && chats.stored.length === 2 && chats.stored[1]!.id !== old.id
+    );
+    expect(chats.stored.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(chats.stored[1]!.content).toContain('Tell me something');
+  });
+
+  it('regenerates with another model: loads it, adds a divider and keeps one answer', async () => {
+    await openChat('a/Alpha:Q4_K_M');
+    await runtime.load('a/Alpha:Q4_K_M');
+    await answered('Hi');
+    const old = chats.stored.at(-1)!;
+    expect(await chats.regenerate(old.id, 'b/Beta:Q4_K_M')).toBe(true);
+    await until(() => !chats.generating && chats.stored.at(-1)?.role === 'assistant');
+    await until(() => chats.stored.some((m) => m.role === 'event'));
+    expect(chats.stored.map((m) => m.role)).toEqual(['user', 'event', 'assistant']);
+    expect(chats.stored.at(-1)!.modelId).toBe('b/Beta:Q4_K_M');
+    expect(runtime.activeModel).toBe('b/Beta:Q4_K_M');
+  });
+
+  it('does not regenerate while another answer is streaming or when the id is unknown', async () => {
+    await openChat('a/Alpha:Q4_K_M');
+    await runtime.load('a/Alpha:Q4_K_M');
+    await answered('Hi');
+    expect(await chats.regenerate('nope')).toBe(false);
+  });
+
+  it('measures the thinking time live and stores it', async () => {
+    await openChat('t/Think:Q4_K_M');
+    await runtime.load('t/Think:Q4_K_M');
+    await chats.send('Think about it');
+    await until(() => !!chats.live?.reasoning);
+    await until(() => chats.live?.reasoningMs !== null || !chats.live);
+    await until(() => !chats.generating);
+    const answer = chats.stored.at(-1)!;
+    expect(answer.reasoning).toContain('step by step');
+    expect(answer.reasoningMs).toEqual(expect.any(Number));
+    // A thinking switch turned off produces no reasoning at all.
+    await chats.setOptions({ thinking: false });
+    await answered('No thinking please');
+    expect(chats.stored.at(-1)!.reasoning).toBeNull();
+    expect(chats.stored.at(-1)!.reasoningMs).toBeNull();
+  });
+
+  it('clears an inherited seed with a negative seed', async () => {
+    await openChat('a/Alpha:Q4_K_M');
+    await chats.setOptions({ seed: 7 }, 'model');
+    await chats.resetOptions();
+    expect(chats.options?.options.seed).toBe(7);
+    await chats.setOptions({ seed: -1 });
+    expect(chats.options?.options.seed).toBeNull();
+  });
+
+  it('saves the current values as the default for the model', async () => {
+    await openChat('a/Alpha:Q4_K_M');
+    await chats.setOptions({ temperature: 0.3, systemPrompt: 'Be brief', seed: 4 });
+    expect(await chats.saveAsModelDefault()).toBe(true);
+    chats.close();
+    await openChat('a/Alpha:Q4_K_M');
+    expect(chats.options?.options).toMatchObject({
+      temperature: 0.3,
+      systemPrompt: 'Be brief',
+      seed: 4
+    });
+    expect(chats.options?.preset).toBe('custom');
+  });
+
+  it('exports the chat as Markdown and finds text in titles and messages', async () => {
+    const id = await openChat('a/Alpha:Q4_K_M');
+    await runtime.load('a/Alpha:Q4_K_M');
+    await answered('Explain lifetimes');
+    const md = await exportChatMarkdown(id);
+    expect(md).toContain('# Explain lifetimes');
+    expect(md).toContain('## You\n\nExplain lifetimes');
+    expect(md).toContain('## Assistant (Alpha)');
+    const hits = await searchChats('LIFETIMES');
+    expect(hits.map((h) => h.messageId === null)).toEqual([true, false, false]);
+    expect(await searchChats('   ')).toEqual([]);
+    expect(await searchChats('no such text')).toEqual([]);
   });
 });

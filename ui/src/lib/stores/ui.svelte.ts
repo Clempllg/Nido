@@ -16,6 +16,10 @@ class UiStore {
   modelPickerOpen = $state(false);
   /** Incremented by the delete-chat shortcut; the open chat asks for confirmation. */
   deleteChatRequests = $state(0);
+  /** Chat whose deletion awaits confirmation (one dialog for the whole sidebar). */
+  chatPendingDelete = $state<{ id: string; title: string } | null>(null);
+  /** Chat id whose row should switch to its inline rename field (from the context menu). */
+  chatRenameRequest = $state<string | null>(null);
   toasts = $state<Toast[]>([]);
   /** Sidebar state lives in the persisted settings; this is the live mirror. */
   sidebarCollapsed = $derived(settings.value.ui.sidebarCollapsed);
@@ -25,6 +29,10 @@ class UiStore {
   /** Syncs from persisted settings once they are loaded. */
   restore() {
     this.settingsSection = settings.value.ui.lastSettingsSection;
+  }
+
+  requestChatDelete(chat: { id: string; title: string }) {
+    this.chatPendingDelete = { id: chat.id, title: chat.title };
   }
 
   openSettings(section?: string) {

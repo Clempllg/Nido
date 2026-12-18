@@ -2,7 +2,15 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import { MessageSquare, PanelLeftClose, Plus, Settings, Store } from '@lucide/svelte';
+  import {
+    MessageSquare,
+    PanelLeftClose,
+    Pencil,
+    Plus,
+    Settings,
+    Store,
+    Trash2
+  } from '@lucide/svelte';
   import { crossfadePair } from '#lib/motion';
   import { t, type MessageKey } from '#lib/i18n/t';
   import { errorMessage } from '#lib/i18n/errors';
@@ -13,7 +21,15 @@
   import { ui } from '#lib/stores/ui.svelte';
   import { formatShortcut, shortcuts } from '#lib/utils/keyboard';
   import { cn } from '#lib/utils/cn';
-  import { Button, IconButton, Kbd, Skeleton } from '../ui';
+  import {
+    Button,
+    ConfirmDialog,
+    ContextMenu,
+    IconButton,
+    Kbd,
+    Skeleton,
+    type MenuItem
+  } from '../ui';
   import ChatListItem from './ChatListItem.svelte';
   import SearchResults from './SearchResults.svelte';
   import SidebarSearch from './SidebarSearch.svelte';
@@ -37,6 +53,48 @@
     if (s.kind === 'ready') return t('sidebar.runtime.ready', { model: modelName(s.modelId) });
     return t('sidebar.runtime.error', { model: modelName(s.modelId) });
   });
+
+  // One context menu serves every chat row: it is built for the row that was right-clicked
+  // (a menu widget per row made a long history slow to mount).
+  let menuChatId = $state<string | null>(null);
+  const menuChat = $derived(chats.find(menuChatId ?? ''));
+  const chatMenu = $derived<MenuItem[]>(
+    menuChat
+      ? [
+          {
+            label: t('sidebar.chat.rename'),
+            icon: Pencil,
+            onselect: () => (ui.chatRenameRequest = menuChat.id)
+          },
+          {
+            label: t('sidebar.chat.delete'),
+            icon: Trash2,
+            danger: true,
+            onselect: () => ui.requestChatDelete(menuChat)
+          }
+        ]
+      : []
+  );
+
+  function onRowContextMenu(event: MouseEvent) {
+    const id = (event.target as Element).closest('[data-chat-id]')?.getAttribute('data-chat-id');
+    if (id) {
+      menuChatId = id;
+    } else {
+      // Not on a chat: leave the default behavior and do not open the chat menu.
+      event.stopPropagation();
+    }
+  }
+
+  const pendingTitle = $derived(ui.chatPendingDelete?.title || t('sidebar.chat.untitled'));
+
+  async function confirmDelete() {
+    const pending = ui.chatPendingDelete;
+    ui.chatPendingDelete = null;
+    if (!pending) return;
+    const wasOpen = isActiveChat(pending.id);
+    if ((await chats.remove(pending.id)) && wasOpen) await goto(resolve('/'));
+  }
 
   // Opens the model picker of the current chat (starting one when needed).
   async function openPicker() {
@@ -86,20 +144,24 @@
         <p class="text-xs text-fg-secondary">{t('sidebar.noChatsHint')}</p>
       </div>
     {:else}
-      {#each chats.groups as group (group.id)}
-        <section class="mt-3 first:mt-1">
-          <h2 class="px-2 pb-1 text-xs font-medium text-fg-secondary">
-            {t(`sidebar.groups.${group.id}` as MessageKey)}
-          </h2>
-          <ul class="flex flex-col gap-0.5">
-            {#each group.items as chat (chat.id)}
-              <li class="nido-row">
-                <ChatListItem {chat} active={isActiveChat(chat.id)} {pill} />
-              </li>
-            {/each}
-          </ul>
-        </section>
-      {/each}
+      <ContextMenu items={chatMenu}>
+        <div oncontextmenucapture={onRowContextMenu} role="presentation">
+          {#each chats.groups as group (group.id)}
+            <section class="mt-3 first:mt-1">
+              <h2 class="px-2 pb-1 text-xs font-medium text-fg-secondary">
+                {t(`sidebar.groups.${group.id}` as MessageKey)}
+              </h2>
+              <ul class="flex flex-col gap-0.5">
+                {#each group.items as chat (chat.id)}
+                  <li class="nido-row">
+                    <ChatListItem {chat} active={isActiveChat(chat.id)} {pill} />
+                  </li>
+                {/each}
+              </ul>
+            </section>
+          {/each}
+        </div>
+      </ContextMenu>
     {/if}
   </div>
 
@@ -144,3 +206,12 @@
     </button>
   </div>
 </nav>
+
+<ConfirmDialog
+  open={ui.chatPendingDelete !== null}
+  title={t('chat.delete.title')}
+  description={t('chat.delete.description', { title: pendingTitle })}
+  confirmLabel={t('chat.delete.confirm')}
+  onconfirm={confirmDelete}
+  oncancel={() => (ui.chatPendingDelete = null)}
+/>
