@@ -11,7 +11,6 @@ use crate::estimate::Quant;
 
 /// Identifier of a download job.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
-#[serde(transparent)]
 #[ts(export, type = "string")]
 pub struct JobId(pub String);
 

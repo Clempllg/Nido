@@ -8,7 +8,9 @@ use ts_rs::TS;
 use crate::estimate::{Quant, Rating};
 use crate::gguf::GgufMetadata;
 
-pub use service::{DiskSpaceFn, ModelsError, ModelsService};
+pub use service::{
+    dir_size, system_disk_space, DiskSpace, DiskSpaceFn, ModelsError, ModelsService, INCOMPLETE_DIR,
+};
 
 /// Id of an installed model: `<repo_id>:<quant>`.
 pub fn model_id(repo_id: &str, quant: &Quant) -> String {

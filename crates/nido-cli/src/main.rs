@@ -278,7 +278,7 @@ async fn fetch_metadata(hf: &HfClient, repo: &str, path: &str) -> Result<GgufMet
     Ok(gguf::inspect_url(
         url,
         hf.user_agent().to_string(),
-        hf.token().map(str::to_string),
+        hf.token(),
     )
     .await?)
 }
