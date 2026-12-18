@@ -146,7 +146,7 @@ describe('VariantTable', () => {
     expect(q4.getByText('6.5 GB')).toBeInTheDocument(); // memory needed
     expect(q4.getByText('19 t/s')).toBeInTheDocument();
     expect(q4.getByText('Good')).toBeInTheDocument();
-    expect(rows[2]).toHaveAttribute('aria-selected', 'true');
+    expect(rows[2]).toHaveAttribute('aria-current', 'true');
     expect(within(rows[1]!).getByText('Fair')).toBeInTheDocument();
   });
 

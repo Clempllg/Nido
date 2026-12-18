@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DownloadJob } from '#lib/api';
@@ -50,6 +50,13 @@ describe('DownloadRow', () => {
     await user.click(screen.getByRole('button', { name: 'Pause' }));
     expect(pause).toHaveBeenCalledWith('j1');
     await user.click(screen.getByRole('button', { name: 'Cancel download' }));
+    // Part of the file exists: cancelling asks first, and keeping it does nothing.
+    expect(cancel).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(cancel).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Cancel download' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Discard download' }));
     expect(cancel).toHaveBeenCalledWith('j1');
     view.unmount();
     row({ ...base, state: { kind: 'paused', downloaded: 1, total: 2 } });

@@ -24,6 +24,11 @@
 
   let { message, canRegenerate = false }: Props = $props();
 
+  // Only the data URLs the composer produces are rendered; anything else (a remote URL, an SVG,
+  // a script URL) would come from a corrupted or hand-edited history.
+  const isSafeImage = (source: string) =>
+    source.startsWith('data:image/png;base64,') || source.startsWith('data:image/jpeg;base64,');
+
   let copied = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -100,11 +105,15 @@
       )}
     >
       {#each message.images ?? [] as image, index (index)}
-        <img
-          src={image}
-          alt={t('chat.composer.attachedImage')}
-          class="mb-1 max-h-60 max-w-full rounded-md object-contain"
-        />
+        {#if isSafeImage(image)}
+          <img
+            src={image}
+            alt={t('chat.composer.attachedImage', { n: index + 1 })}
+            class="mb-1 max-h-60 max-w-full rounded-md object-contain"
+          />
+        {:else}
+          <span class="mb-1 block text-xs text-fg-secondary">{t('chat.imageUnavailable')}</span>
+        {/if}
       {/each}
       <span class="sr-only">{t('chat.messages.you')}: </span>{userContent?.text}
       {#if userContent?.snippets.length}

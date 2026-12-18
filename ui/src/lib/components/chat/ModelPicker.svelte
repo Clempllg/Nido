@@ -287,13 +287,7 @@
         role="combobox"
         aria-expanded="true"
         aria-controls="model-picker-list"
-        aria-activedescendant={external
-          ? extModels[active]
-            ? `picker-ext-${extModels[active].id}`
-            : undefined
-          : selectable[active]
-            ? `picker-${selectable[active].model.id}`
-            : undefined}
+        aria-activedescendant={selectableCount > 0 ? `picker-option-${active}` : undefined}
         placeholder={t('picker.search')}
         aria-label={t('picker.search')}
         class="h-(--control-h) min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-fg-secondary nido-bare-focus"
@@ -304,7 +298,7 @@
     <ul
       id="model-picker-list"
       role="listbox"
-      aria-label={t('picker.label') + ' · ' + listboxLabel}
+      aria-label={t('picker.listLabel', { name: listboxLabel })}
       class="max-h-72 overflow-y-auto p-1"
     >
       {#if external}
@@ -313,7 +307,7 @@
           <!-- Keyboard use goes through the search field (arrows, Enter); rows are for pointers. -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <li
-            id="picker-ext-{model.id}"
+            id="picker-option-{i}"
             role="option"
             tabindex="-1"
             aria-selected={providerId === shown?.id && model.id === modelId}
@@ -394,11 +388,12 @@
             {@const model = entry.model}
             {@const rating = ratingOf(model)}
             {@const speed = formatSpeed(estimates[model.id]?.tokensPerSecond ?? null)}
-            {@const highlighted = selectable[active]?.model.id === model.id}
+            {@const position = selectable.findIndex((s) => s.model.id === model.id)}
+            {@const highlighted = position === active}
             <!-- Keyboard use goes through the search field (arrows, Enter); rows are for pointers. -->
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <li
-              id="picker-{model.id}"
+              id="picker-option-{position}"
               role="option"
               tabindex="-1"
               aria-selected={model.id === modelId}
@@ -408,7 +403,7 @@
                 highlighted && 'bg-accent-subtle'
               )}
               onclick={() => choose(model)}
-              onpointermove={() => (active = selectable.findIndex((s) => s.model.id === model.id))}
+              onpointermove={() => (active = position)}
             >
               <span class="flex size-4 shrink-0 items-center justify-center">
                 {#if model.id === modelId}<Check

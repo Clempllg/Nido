@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import type { Component } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { defaultSettings } from '#lib/api';
+import { defaultSettings, type ProviderModel } from '#lib/api';
 import { resetMockChats } from '#lib/api/mockChat';
 import { resetMockDownloads } from '#lib/api/mockDownloads';
 import { resetMockProviders } from '#lib/api/mockProviders';
@@ -196,6 +196,27 @@ describe('ModelPicker provider switch', () => {
     const error = await screen.findByTestId('provider-error');
     expect(error).toHaveTextContent('Far is not reachable.');
     expect(within(error).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('uses safe DOM ids for models whose ids contain spaces, slashes and colons', async () => {
+    const p = (await providers.add({
+      kind: 'ollama',
+      name: 'Odd',
+      baseUrl: null,
+      apiKey: null,
+      enabled: true
+    }))!;
+    providers.pickerId = p.id;
+    const { onselectProvider, search, user } = await open(p.id, 'x');
+    await screen.findAllByRole('option');
+    const odd = 'org/My Model:7b q4';
+    providers.modelsById[p.id] = [{ id: odd, displayName: 'My Model' } as ProviderModel];
+    const option = await screen.findByRole('option', { name: /My Model/ });
+    expect(option.id).toMatch(/^[\w-]+$/);
+    expect(search.getAttribute('aria-activedescendant')).toBe(option.id);
+    await user.click(search);
+    await user.keyboard('{Enter}');
+    expect(onselectProvider).toHaveBeenCalledWith(p.id, odd);
   });
 
   it('keeps a way to get models in the empty Nido list', async () => {
