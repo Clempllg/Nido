@@ -38,6 +38,37 @@ pub enum StorageError {
     Poisoned,
 }
 
+/// Makes the database private to the user: its folder `0700`, the file and its `-wal` / `-shm`
+/// companions `0600`. The file is created empty first when missing so that SQLite never
+/// creates it with the default umask. No-op outside unix.
+#[cfg(unix)]
+fn restrict_permissions(path: &Path) -> Result<(), StorageError> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(suffix);
+        let file = std::path::PathBuf::from(name);
+        if file.exists() {
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn restrict_permissions(_path: &Path) -> Result<(), StorageError> {
+    Ok(())
+}
+
 /// A SQLite database with WAL mode, foreign keys and migrations applied.
 pub struct Database {
     conn: Mutex<Connection>,
@@ -49,8 +80,13 @@ impl Database {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        restrict_permissions(path)?;
         let conn = Connection::open(path)?;
-        Self::init(conn, true)
+        let db = Self::init(conn, true)?;
+        // SQLite creates `-wal` / `-shm` with the permissions of the main file; tighten any
+        // that already exist (older installs) as well.
+        restrict_permissions(path)?;
+        Ok(db)
     }
 
     /// Opens an in-memory database (tests).
@@ -79,5 +115,54 @@ impl Database {
         Ok(self
             .lock()?
             .pragma_query_value(None, "user_version", |r| r.get(0))?)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    fn mode(p: &Path) -> u32 {
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn database_files_are_private_and_old_installs_are_tightened() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("data");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("nido.db");
+        // An existing install created with the default umask.
+        {
+            let db = Database::open(&path).unwrap();
+            drop(db);
+        }
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let db = Database::open(&path).unwrap();
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&path), 0o600);
+        db.lock()
+            .unwrap()
+            .execute_batch("CREATE TABLE t(x); INSERT INTO t VALUES (1);")
+            .unwrap();
+        for suffix in ["-wal", "-shm"] {
+            let p = dir.join(format!("nido.db{suffix}"));
+            if p.exists() {
+                assert_eq!(mode(&p), 0o600, "{suffix}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_database_is_created_private() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("fresh").join("nido.db");
+        let _db = Database::open(&path).unwrap();
+        assert_eq!(mode(path.parent().unwrap()), 0o700);
+        assert_eq!(mode(&path), 0o600);
     }
 }
