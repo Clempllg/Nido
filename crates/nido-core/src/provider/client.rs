@@ -15,6 +15,9 @@ use crate::error::{AppError, ErrorCode};
 /// Time allowed for a probe or a model listing.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Largest accepted model-list or version response.
+pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
 /// Errors raised while talking to a provider.
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
@@ -119,7 +122,7 @@ async fn get_json(
     url: String,
     api_key: Option<&str>,
 ) -> Result<serde_json::Value, ProviderError> {
-    let response = request(client, url, api_key).send().await.map_err(|e| {
+    let mut response = request(client, url, api_key).send().await.map_err(|e| {
         if e.is_connect() || e.is_timeout() {
             ProviderError::Unreachable(e.to_string())
         } else {
@@ -127,10 +130,22 @@ async fn get_json(
         }
     })?;
     match response.status() {
-        s if s.is_success() => response
-            .json()
-            .await
-            .map_err(|e| ProviderError::Unexpected(e.to_string())),
+        s if s.is_success() => {
+            let mut body = Vec::new();
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|e| ProviderError::Unexpected(e.to_string()))?
+            {
+                if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+                    return Err(ProviderError::Unexpected(
+                        "the response is too large".into(),
+                    ));
+                }
+                body.extend_from_slice(&chunk);
+            }
+            serde_json::from_slice(&body).map_err(|e| ProviderError::Unexpected(e.to_string()))
+        }
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(ProviderError::Unauthorized),
         s => Err(ProviderError::Unexpected(format!("HTTP {s}"))),
     }

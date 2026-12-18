@@ -243,6 +243,14 @@ impl ChatService {
     pub async fn delete_chat(&self, id: &str) -> Result<(), AppError> {
         let _setup = self.inner.setup.lock().await;
         self.stop_generation(id);
+        // Let the generation task persist its last message first, so it does not hit a
+        // missing chat. Bounded: a stuck task must not block the deletion.
+        for _ in 0..150 {
+            if !self.is_generating(id) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
         let key = id.to_string();
         self.db(move |db| chats_repo::delete(db, &key)).await?;
         Ok(())
@@ -820,54 +828,98 @@ impl ChatService {
     }
 }
 
-fn validate_images(images: &[String]) -> Result<(), AppError> {
+const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+
+/// Most images re-sent from the history in one request.
+const HISTORY_MAX_IMAGES: usize = 8;
+
+/// Most encoded image bytes re-sent from the history in one request.
+const HISTORY_MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+
+/// True for a `data:image/png|jpeg;base64,` URL with valid base64 and matching magic bytes,
+/// at most [`MAX_IMAGE_BYTES`] once decoded.
+fn is_valid_image(url: &str) -> bool {
     use base64::{engine::general_purpose::STANDARD, Engine};
-    const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+    url.split_once(',').is_some_and(|(header, data)| {
+        if data.len() > MAX_IMAGE_BYTES.div_ceil(3) * 4 {
+            return false;
+        }
+        STANDARD.decode(data).is_ok_and(|bytes| {
+            bytes.len() <= MAX_IMAGE_BYTES
+                && match header {
+                    "data:image/png;base64" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+                    "data:image/jpeg;base64" => bytes.starts_with(b"\xff\xd8\xff"),
+                    _ => false,
+                }
+        })
+    })
+}
+
+fn validate_images(images: &[String]) -> Result<(), AppError> {
     if images.len() > 4 {
         return Err(AppError::new(
             ErrorCode::InvalidInput,
             "Attach up to four images per message",
         ));
     }
-    for url in images {
-        let valid = url.split_once(',').is_some_and(|(header, data)| {
-            if data.len() > MAX_IMAGE_BYTES.div_ceil(3) * 4 {
-                return false;
-            }
-            STANDARD.decode(data).is_ok_and(|bytes| {
-                bytes.len() <= MAX_IMAGE_BYTES
-                    && match header {
-                        "data:image/png;base64" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-                        "data:image/jpeg;base64" => bytes.starts_with(b"\xff\xd8\xff"),
-                        _ => false,
-                    }
-            })
-        });
-        if !valid {
-            return Err(AppError::new(
-                ErrorCode::InvalidInput,
-                "Only PNG and JPEG images up to 5 MiB are supported",
-            ));
-        }
+    if !images.iter().all(|url| is_valid_image(url)) {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "Only PNG and JPEG images up to 5 MiB are supported",
+        ));
     }
     Ok(())
 }
 
-/// The part of a stored history that is sent to the model.
+/// The part of a stored history that is sent to the model. Stored images are validated again
+/// (the database is not trusted) and capped, newest first: older ones, or invalid ones, are
+/// replaced by a text placeholder.
 fn history_messages(history: &[Message]) -> Vec<ChatMessage> {
-    history
+    let mut kept_images = 0;
+    let mut kept_bytes = 0;
+    let mut out: Vec<ChatMessage> = history
         .iter()
+        .rev()
         .filter(|m| match m.role {
             MessageRole::User => true,
             MessageRole::Assistant => !m.content.is_empty(),
             _ => false,
         })
-        .map(|m| ChatMessage {
-            role: m.role.as_str().to_string(),
-            content: m.content.clone(),
-            images: m.images.clone(),
+        .map(|m| {
+            let mut content = m.content.clone();
+            let mut images = Vec::new();
+            let mut omitted = 0;
+            // Newest image first inside a message too.
+            for url in m.images.iter().flatten().rev() {
+                if kept_images < HISTORY_MAX_IMAGES
+                    && kept_bytes + url.len() <= HISTORY_MAX_IMAGE_BYTES
+                    && is_valid_image(url)
+                {
+                    kept_images += 1;
+                    kept_bytes += url.len();
+                    images.push(url.clone());
+                } else {
+                    omitted += 1;
+                }
+            }
+            images.reverse();
+            if omitted > 0 {
+                let note = format!("[{omitted} earlier image(s) omitted]");
+                content = if content.is_empty() {
+                    note
+                } else {
+                    format!("{note}\n{content}")
+                };
+            }
+            ChatMessage {
+                role: m.role.as_str().to_string(),
+                content,
+                images: (!images.is_empty()).then_some(images),
+            }
         })
-        .collect()
+        .collect();
+    out.reverse();
+    out
 }
 
 /// Measures how long the model reasoned: from the first reasoning delta to the first answer
@@ -1060,6 +1112,17 @@ impl Generation {
             })
             .await;
         self.service.finish_active(&self.chat_id);
+        // The chat may have been deleted while the answer was streaming: nothing to report.
+        let chat_gone = if saved.is_err() {
+            let key = self.chat_id.clone();
+            matches!(
+                self.service.db(move |db| chats_repo::get(db, &key)).await,
+                Ok(None)
+            )
+        } else {
+            false
+        };
+        let saved = if chat_gone { Ok(()) } else { saved };
         // Never log the conversation itself: only ids, status and counters.
         tracing::info!(
             chat = %self.chat_id,
