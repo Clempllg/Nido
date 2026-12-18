@@ -1,0 +1,271 @@
+{
+  "app": {
+    "name": "Nido"
+  },
+  "common": {
+    "close": "Close",
+    "cancel": "Cancel",
+    "retry": "Retry",
+    "loading": "Loading…",
+    "offline": "Offline",
+    "unavailable": "Unavailable",
+    "unknown": "Unknown",
+    "notAvailable": "Not available"
+  },
+  "sidebar": {
+    "label": "Sidebar",
+    "newChat": "New chat",
+    "marketplace": "Marketplace",
+    "settings": "Settings",
+    "collapse": "Hide sidebar",
+    "expand": "Show sidebar",
+    "chatsHeading": "Chats",
+    "noChats": "No conversations yet",
+    "groups": {
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "previous7": "Previous 7 days",
+      "previous30": "Previous 30 days",
+      "older": "Older"
+    },
+    "runtime": {
+      "none": "No model loaded",
+      "ready": "{model} · Ready",
+      "loading": "Loading {model}…"
+    },
+    "placeholderChats": {
+      "one": "Trip planning ideas",
+      "two": "Explain borrow checking",
+      "three": "Weekly meal plan",
+      "four": "Draft a cover letter",
+      "five": "Regex for log parsing",
+      "six": "Summarize a long article"
+    }
+  },
+  "chat": {
+    "untitled": "New chat",
+    "greeting": "What can I help you with?",
+    "placeholderTitle": "Conversation preview",
+    "placeholderBody": "Conversations will appear here once chatting is available.",
+    "noModels": {
+      "title": "No models installed yet",
+      "description": "Download a model from the Marketplace to start chatting on your Mac.",
+      "cta": "Browse the Marketplace"
+    },
+    "composer": {
+      "disabledReason": "Load a model to start chatting",
+      "label": "Message"
+    }
+  },
+  "marketplace": {
+    "title": "Marketplace",
+    "tabs": {
+      "label": "Marketplace sections",
+      "recommended": "Recommended",
+      "explore": "Explore",
+      "installed": "Installed"
+    },
+    "empty": {
+      "recommended": {
+        "title": "Recommendations are on their way",
+        "description": "Nido will suggest the best models for your Mac here."
+      },
+      "explore": {
+        "title": "Model search is coming",
+        "description": "Browse and search Hugging Face GGUF models with a rating for your Mac."
+      },
+      "installed": {
+        "title": "Nothing installed yet",
+        "description": "Models you download will show up here."
+      }
+    },
+    "downloads": "Downloads"
+  },
+  "settings": {
+    "title": "Settings",
+    "sectionsLabel": "Settings sections",
+    "comingSoon": "This section is not available yet. Its controls arrive in a later release.",
+    "sections": {
+      "general": "General",
+      "appearance": "Appearance",
+      "accessibility": "Accessibility",
+      "models": "Models & Storage",
+      "engine": "Engine",
+      "downloads": "Downloads",
+      "hardware": "Hardware",
+      "about": "About"
+    },
+    "general": {
+      "defaultModel": "Default model",
+      "defaultModelHint": "Models you install will be selectable here.",
+      "defaultModelNone": "None",
+      "defaultPreset": "Default preset",
+      "presets": {
+        "precise": "Precise",
+        "balanced": "Balanced",
+        "creative": "Creative"
+      },
+      "newChatModel": "New chats use",
+      "newChatModelOptions": {
+        "lastUsed": "Last used model",
+        "default": "Default model"
+      },
+      "launchAtLogin": "Launch at login",
+      "launchAtLoginHint": "Open Nido automatically when you log in to your Mac."
+    },
+    "appearance": {
+      "theme": "Theme",
+      "themeOptions": {
+        "system": "System",
+        "light": "Light",
+        "dark": "Dark"
+      },
+      "accent": "Accent color",
+      "accentOptions": {
+        "blue": "Blue",
+        "purple": "Purple",
+        "pink": "Pink",
+        "orange": "Orange",
+        "green": "Green",
+        "graphite": "Graphite"
+      },
+      "density": "Density",
+      "densityOptions": {
+        "comfortable": "Comfortable",
+        "compact": "Compact"
+      }
+    },
+    "accessibility": {
+      "reduceMotion": "Reduce motion",
+      "reduceMotionHint": "Replaces animations with short fades.",
+      "reduceMotionOptions": {
+        "system": "System",
+        "on": "On",
+        "off": "Off"
+      },
+      "increaseContrast": "Increase contrast",
+      "increaseContrastHint": "Stronger borders and secondary text.",
+      "textSize": "Text size",
+      "textSizeOptions": {
+        "s": "S",
+        "m": "M",
+        "l": "L",
+        "xl": "XL"
+      },
+      "focusRing": "Always show focus ring",
+      "focusRingHint": "Keep the keyboard focus outline visible after mouse clicks too."
+    },
+    "hardware": {
+      "profile": "Detected hardware",
+      "machine": "Machine",
+      "model": "Model identifier",
+      "chip": "Chip",
+      "cpu": "CPU cores",
+      "cpuValue": "{performance} performance + {efficiency} efficiency",
+      "gpu": "GPU cores",
+      "memory": "Unified memory",
+      "usable": "Usable for models",
+      "bandwidth": "Memory bandwidth",
+      "bandwidthValue": "~{value} GB/s",
+      "macos": "macOS",
+      "explanation": "Nido rates models against the memory macOS lets the GPU use (Metal's recommended working set), not the full amount of RAM. Ratings shown in the Marketplace use this stable figure.",
+      "rescan": "Re-scan hardware",
+      "rescanning": "Scanning…",
+      "rescanned": "Hardware re-scanned",
+      "error": "Hardware could not be detected."
+    },
+    "about": {
+      "version": "Version",
+      "license": "License",
+      "licenseValue": "MIT or Apache-2.0",
+      "github": "GitHub repository",
+      "githubLink": "Open on GitHub",
+      "llama": "llama.cpp version",
+      "logs": "Logs",
+      "openLogs": "Open logs folder",
+      "notices": "Third-party notices",
+      "viewNotices": "View notices"
+    },
+    "placeholder": {
+      "models": "Model folder, disk usage and cleanup tools arrive with downloads.",
+      "engine": "Context length, GPU layers and other engine options arrive with chat.",
+      "downloads": "Download limits and your Hugging Face token arrive with the Marketplace."
+    },
+    "models": {
+      "folder": "Models folder",
+      "change": "Change…",
+      "reveal": "Reveal in Finder",
+      "disk": "Disk usage",
+      "diskValue": "Not measured yet",
+      "cleanup": "Clean up incomplete downloads",
+      "cleanupAction": "Clean up"
+    },
+    "engine": {
+      "contextLength": "Context length",
+      "gpuLayers": "GPU layers",
+      "gpuLayersAll": "All",
+      "flashAttention": "Flash attention",
+      "flashOptions": {
+        "auto": "Auto",
+        "on": "On",
+        "off": "Off"
+      },
+      "threads": "Threads",
+      "threadsAuto": "Auto",
+      "batchSize": "Batch size",
+      "batchSizeDefault": "Default",
+      "estimateContext": "Context length used for estimates"
+    },
+    "downloads": {
+      "concurrent": "Concurrent downloads",
+      "token": "Hugging Face token",
+      "tokenHint": "Stored in the macOS Keychain, never in a file.",
+      "addToken": "Add token"
+    }
+  },
+  "shortcuts": {
+    "newChat": "New chat",
+    "marketplace": "Marketplace",
+    "settings": "Settings",
+    "toggleSidebar": "Toggle sidebar"
+  },
+  "ui": {
+    "dismiss": "Dismiss",
+    "notifications": "Notifications",
+    "progress": "Progress",
+    "gauge": "{used} of {total}"
+  },
+  "rating": {
+    "good": "Good",
+    "fair": "Fair",
+    "poor": "Poor",
+    "wontFit": "Won't fit"
+  },
+  "errors": {
+    "settingsLoad": "Settings could not be loaded. Defaults are in use.",
+    "settingsSave": "Your change could not be saved.",
+    "HardwareDetectionFailed": "Nido could not detect this Mac's hardware.",
+    "NetworkUnavailable": "No network connection. Check your connection and try again.",
+    "HfRateLimited": "Hugging Face is limiting requests. Try again in a minute.",
+    "HfUnauthorized": "Hugging Face rejected your token. Check it in Settings.",
+    "HfGated": "This model requires access on Hugging Face.",
+    "NotFound": "That item could not be found.",
+    "InvalidGguf": "This file is not a valid GGUF model.",
+    "InsufficientDiskSpace": "Not enough free disk space.",
+    "ChecksumMismatch": "The downloaded file is corrupted. Download it again.",
+    "DownloadFailed": "The download failed.",
+    "ModelLoadFailed": "The model could not be loaded.",
+    "OutOfMemory": "Not enough memory for this model. Try a smaller quantization like Q4_K_M or a shorter context.",
+    "RuntimeCrashed": "The inference engine stopped unexpectedly.",
+    "GenerationFailed": "The response could not be generated.",
+    "Database": "Nido could not read or write its data.",
+    "Io": "A file operation failed.",
+    "Cancelled": "Cancelled.",
+    "InvalidInput": "That value is not valid.",
+    "Unknown": "Something went wrong."
+  },
+  "a11y": {
+    "skipToContent": "Skip to content",
+    "mainContent": "Main content"
+  }
+}

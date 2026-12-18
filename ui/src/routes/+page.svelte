@@ -1,1 +1,5 @@
-<main data-tauri-drag-region class="h-full"></main>
+<script lang="ts">
+  import ChatEmpty from '#lib/components/chat/ChatEmpty.svelte';
+</script>
+
+<ChatEmpty />

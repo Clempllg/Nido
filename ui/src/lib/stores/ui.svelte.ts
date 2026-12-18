@@ -1,0 +1,58 @@
+import { settings } from './settings.svelte';
+
+export type ToastKind = 'info' | 'success' | 'error';
+
+export interface Toast {
+  id: number;
+  kind: ToastKind;
+  message: string;
+}
+
+export const TOAST_TIMEOUT_MS = 4000;
+
+class UiStore {
+  settingsOpen = $state(false);
+  settingsSection = $state('general');
+  modelPickerOpen = $state(false);
+  toasts = $state<Toast[]>([]);
+  /** Sidebar state lives in the persisted settings; this is the live mirror. */
+  sidebarCollapsed = $derived(settings.value.ui.sidebarCollapsed);
+
+  #nextToastId = 1;
+
+  /** Syncs from persisted settings once they are loaded. */
+  restore() {
+    this.settingsSection = settings.value.ui.lastSettingsSection;
+  }
+
+  openSettings(section?: string) {
+    if (section) this.setSettingsSection(section);
+    this.settingsOpen = true;
+  }
+
+  closeSettings() {
+    this.settingsOpen = false;
+  }
+
+  setSettingsSection(section: string) {
+    this.settingsSection = section;
+    void settings.update({ ui: { lastSettingsSection: section } });
+  }
+
+  toggleSidebar() {
+    void settings.update({ ui: { sidebarCollapsed: !settings.value.ui.sidebarCollapsed } });
+  }
+
+  toast(message: string, kind: ToastKind = 'info'): number {
+    const id = this.#nextToastId++;
+    this.toasts = [...this.toasts, { id, kind, message }];
+    setTimeout(() => this.dismissToast(id), TOAST_TIMEOUT_MS);
+    return id;
+  }
+
+  dismissToast(id: number) {
+    this.toasts = this.toasts.filter((t) => t.id !== id);
+  }
+}
+
+export const ui = new UiStore();

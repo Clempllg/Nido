@@ -3,9 +3,11 @@
 //! Every bandwidth value is documented with its source in `docs/chip-table.md`.
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// Tier of an Apple Silicon chip within its generation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub enum ChipTier {
     /// Base chip (e.g. M3).
     Base,
@@ -18,7 +20,8 @@ pub enum ChipTier {
 }
 
 /// A parsed Apple Silicon chip, e.g. generation 3 + [`ChipTier::Pro`] for "Apple M3 Pro".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct AppleChip {
     /// Generation number (the `3` in "M3").
     pub generation: u8,
