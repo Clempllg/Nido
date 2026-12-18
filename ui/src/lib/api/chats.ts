@@ -1,3 +1,4 @@
+import { isImageDataUrl } from '#lib/utils/images';
 import { call, isTauri } from './client';
 import type { Chat } from './types/Chat';
 import type { ChatSearchHit } from './types/ChatSearchHit';
@@ -80,6 +81,13 @@ export async function sendMessage(
   onEvent: (event: GenerationEvent) => void,
   images?: string[]
 ): Promise<string> {
+  if (images?.some((image) => !isImageDataUrl(image))) {
+    throw {
+      code: 'InvalidInput',
+      message: 'Only PNG and JPEG images can be attached',
+      details: null
+    };
+  }
   if (!isTauri()) {
     const { mockSendMessage } = await import('./mockChat');
     return mockSendMessage(chatId, content, onEvent, images);

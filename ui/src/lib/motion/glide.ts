@@ -32,6 +32,8 @@ export function glideToBottom(el: HTMLElement, options: GlideOptions = {}): () =
   const start = performance.now();
   let frame = 0;
   let cancelled = false;
+  /** Where the last frame left the scroller: a `scroll` event elsewhere came from the user. */
+  let expected = from;
 
   const stop = () => {
     cancelled = true;
@@ -39,13 +41,22 @@ export function glideToBottom(el: HTMLElement, options: GlideOptions = {}): () =
     el.removeEventListener('wheel', stop);
     el.removeEventListener('touchstart', stop);
     el.removeEventListener('keydown', stop);
+    el.removeEventListener('pointerdown', stop);
+    el.removeEventListener('scroll', onScroll);
+  };
+
+  // Our own writes fire `scroll` too; anything that lands elsewhere is the user (scrollbar drag,
+  // trackpad momentum, keyboard).
+  const onScroll = () => {
+    if (Math.abs(el.scrollTop - expected) > 2) stop();
   };
 
   const step = (now: number) => {
     if (cancelled) return;
     const t = Math.min(1, (now - start) / total);
     const eased = easingFn.emphasized(t);
-    el.scrollTop = from + (bottom() - from) * eased;
+    expected = from + (bottom() - from) * eased;
+    el.scrollTop = expected;
     if (t < 1) frame = requestAnimationFrame(step);
     else stop();
   };
@@ -53,6 +64,8 @@ export function glideToBottom(el: HTMLElement, options: GlideOptions = {}): () =
   el.addEventListener('wheel', stop, { passive: true });
   el.addEventListener('touchstart', stop, { passive: true });
   el.addEventListener('keydown', stop);
+  el.addEventListener('pointerdown', stop);
+  el.addEventListener('scroll', onScroll, { passive: true });
   frame = requestAnimationFrame(step);
   return stop;
 }
