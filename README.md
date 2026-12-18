@@ -33,11 +33,11 @@ chats run entirely on your Mac through a bundled [llama.cpp](https://github.com/
 provider (below), Nido also talks to that server, which is on your Mac unless you choose
 otherwise.
 
-![Marketplace](docs/screenshots/marketplace-light.png)
+![Chat](docs/screenshots/chat-dark.png)
 
-| Explore | Chat | Settings |
+| Marketplace | Explore | Settings |
 |---|---|---|
-| ![Explore](docs/screenshots/explore-dark.png) | ![Chat](docs/screenshots/chat-dark.png) | ![Settings](docs/screenshots/settings-light.png) |
+| ![Marketplace](docs/screenshots/marketplace-light.png) | ![Explore](docs/screenshots/explore-dark.png) | ![Settings](docs/screenshots/settings-light.png) |
 
 > The screenshots are of the app UI running with sample data (browser preview), not of a
 > recording on real hardware. There are no demo GIFs yet.
