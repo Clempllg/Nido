@@ -26,6 +26,8 @@ pub const DEFAULT_PAGE_SIZE: u32 = 30;
 pub const MAX_PAGE_SIZE: u32 = 100;
 /// README bytes kept (larger files are truncated).
 pub const MAX_README_BYTES: usize = 256 * 1024;
+/// Largest JSON/README response accepted; larger bodies are aborted while streaming.
+pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum number of pages followed when listing a repository tree.
 const MAX_TREE_PAGES: usize = 5;
 
@@ -251,7 +253,7 @@ impl HfClient {
                 .and_then(|v| v.to_str().ok())
                 .and_then(parse_link_next);
             let body = if status == 200 {
-                resp.text().await?
+                read_body_capped(resp, MAX_BODY_BYTES).await?
             } else {
                 String::new()
             };
@@ -364,6 +366,22 @@ impl HfClient {
             other => Err(HfError::Status(other)),
         }
     }
+}
+
+/// Reads a response body as text, aborting once it exceeds `max` bytes.
+async fn read_body_capped(mut resp: reqwest::Response, max: usize) -> Result<String, HfError> {
+    let too_big = || HfError::Parse(format!("response larger than {} MiB", max / (1024 * 1024)));
+    if resp.content_length().is_some_and(|n| n > max as u64) {
+        return Err(too_big());
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if buf.len() + chunk.len() > max {
+            return Err(too_big());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    String::from_utf8(buf).map_err(|_| HfError::Parse("response is not valid UTF-8".into()))
 }
 
 /// Whether `repo_id` is shaped like `owner/name` with only the characters Hugging Face allows
@@ -885,6 +903,20 @@ mod tests {
         ] {
             assert!(!is_valid_repo_id(bad), "{bad:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn oversized_responses_are_rejected() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![b' '; MAX_BODY_BYTES + 1]))
+            .mount(&server)
+            .await;
+        let client = HfClient::with_base_url(&server.uri(), None).unwrap();
+        assert!(matches!(client.readme("a/b").await, Err(HfError::Parse(_))));
     }
 
     #[tokio::test]
