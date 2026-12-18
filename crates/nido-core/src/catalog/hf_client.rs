@@ -14,6 +14,7 @@ use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use super::models::{GgufFile, ModelSummary, QuantVariant, SearchQuery};
+use super::rate_limit::{response_reset, RateLimits};
 use crate::estimate::Quant;
 use crate::gguf::parse_split;
 
@@ -218,6 +219,7 @@ pub struct HfClient {
     user_agent: String,
     permits: Arc<Semaphore>,
     retry: RetryPolicy,
+    rate_limits: RateLimits,
 }
 
 impl fmt::Debug for HfClient {
@@ -254,6 +256,7 @@ impl HfClient {
             user_agent: user_agent(),
             permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
             retry: RetryPolicy::default(),
+            rate_limits: RateLimits::default(),
         })
     }
 
@@ -276,8 +279,114 @@ impl HfClient {
             .clone()
     }
 
+    /// Shared rate-limit observations for resolver and background callers.
+    pub fn rate_limits(&self) -> RateLimits {
+        self.rate_limits.clone()
+    }
+
+    /// Waits without holding a request permit while the bucket is blocked.
+    pub async fn wait_for_bucket(&self, bucket: &str) {
+        loop {
+            let deadline = self
+                .rate_limits
+                .bucket(bucket)
+                .and_then(|b| b.blocked_until);
+            match deadline.and_then(|d| d.checked_duration_since(std::time::Instant::now())) {
+                Some(delay) if !delay.is_zero() => tokio::time::sleep(delay).await,
+                _ => return,
+            }
+        }
+    }
+
+    /// Acquires a permit only after the bucket is unblocked, rechecking after contention.
+    pub async fn acquire_bucket(
+        &self,
+        bucket: &str,
+    ) -> Result<tokio::sync::OwnedSemaphorePermit, HfError> {
+        loop {
+            self.wait_for_bucket(bucket).await;
+            let permit = self
+                .permits
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|e| HfError::Offline(e.to_string()))?;
+            if !self
+                .rate_limits
+                .bucket(bucket)
+                .and_then(|b| b.blocked_until)
+                .is_some_and(|until| until > std::time::Instant::now())
+            {
+                return Ok(permit);
+            }
+        }
+    }
+
+    /// Paces background work when the observed budget is nearly exhausted.
+    pub async fn pace_background(&self, bucket: &str) {
+        self.wait_for_bucket(bucket).await;
+        if self.background_budget_low(bucket) {
+            if let Some(b) = self.rate_limits.bucket(bucket) {
+                if let (Some(expiry), Some(remaining)) = (b.reset_at, b.remaining) {
+                    let delay = expiry.saturating_duration_since(std::time::Instant::now())
+                        / u32::try_from(remaining.max(1)).unwrap_or(u32::MAX);
+                    tokio::time::sleep(delay).await;
+                }
+            }
+            self.wait_for_bucket(bucket).await;
+        }
+    }
+
+    /// Indicates whether the observed budget has fallen below ten percent.
+    pub fn background_budget_low(&self, bucket: &str) -> bool {
+        self.rate_limits
+            .bucket(bucket)
+            .is_some_and(|b| match (b.remaining, b.quota) {
+                (Some(remaining), Some(quota))
+                    if quota > 0
+                        && b.reset_at
+                            .is_some_and(|expiry| expiry > std::time::Instant::now()) =>
+                {
+                    remaining.saturating_mul(10) < quota
+                }
+                _ => false,
+            })
+    }
+
+    /// Records headers and applies a shared block when the response is rate limited.
+    pub fn observe_response(
+        &self,
+        bucket: &str,
+        limited: bool,
+        headers: &reqwest::header::HeaderMap,
+        fallback: Duration,
+    ) {
+        self.rate_limits.observe(headers);
+        if !limited {
+            return;
+        }
+        let reset = response_reset(headers, bucket)
+            .map(|delay| delay.saturating_add(Duration::from_secs(1)));
+        let retry_after = headers
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(Duration::from_secs);
+        let delay = reset.or(retry_after).unwrap_or(fallback);
+        let jitter = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.subsec_millis() % 101)
+            .unwrap_or(0);
+        if let Some(deadline) = std::time::Instant::now()
+            .checked_add(delay.saturating_add(Duration::from_millis(u64::from(jitter))))
+        {
+            self.rate_limits.block_until(bucket, deadline);
+        }
+    }
+
     /// Validates a candidate without changing the currently active token.
     pub async fn validate_token(&self, candidate: &str) -> Result<(), HfError> {
+        let _permit = self.acquire_bucket("whoami-v2").await?;
         let response = self
             .http
             .get(format!("{}/api/whoami-v2", self.base_url))
@@ -285,6 +394,12 @@ impl HfClient {
             .bearer_auth(candidate)
             .send()
             .await?;
+        self.observe_response(
+            "whoami-v2",
+            response.status().as_u16() == 429,
+            response.headers(),
+            self.retry.delay(0, None),
+        );
         match response.status().as_u16() {
             200 => Ok(()),
             401 | 403 => Err(HfError::Unauthorized("token".into())),
@@ -328,12 +443,13 @@ impl HfClient {
 
     async fn get(&self, url: &str, query: &[(&str, String)]) -> Result<(u16, Fetched), HfError> {
         let mut attempt = 0;
+        let bucket = if url.contains("/resolve/") {
+            "resolvers"
+        } else {
+            "api"
+        };
         loop {
-            let _permit = self
-                .permits
-                .acquire()
-                .await
-                .map_err(|e| HfError::Offline(e.to_string()))?;
+            let _permit = self.acquire_bucket(bucket).await?;
             let full_url = if query.is_empty() {
                 url.to_string()
             } else {
@@ -351,6 +467,12 @@ impl HfClient {
             let resp = req.send().await?;
             let status = resp.status().as_u16();
             let reason = classify_response(status, resp.headers(), authenticated);
+            self.observe_response(
+                bucket,
+                matches!(reason, HfResponseError::RateLimited),
+                resp.headers(),
+                self.retry.delay(attempt, None),
+            );
             let retryable = matches!(
                 reason,
                 HfResponseError::RateLimited | HfResponseError::Status(500 | 502..=504)
@@ -364,7 +486,11 @@ impl HfClient {
                     .and_then(|v| v.parse::<u64>().ok())
                     .map(Duration::from_secs);
                 drop(_permit);
-                tokio::time::sleep(self.retry.delay(attempt, retry_after)).await;
+                if matches!(reason, HfResponseError::RateLimited) {
+                    self.wait_for_bucket(bucket).await;
+                } else {
+                    tokio::time::sleep(self.retry.delay(attempt, retry_after)).await;
+                }
                 attempt += 1;
                 continue;
             }
@@ -1031,6 +1157,72 @@ mod tests {
             classify_response(402, &headers, false),
             HfResponseError::Egress
         );
+    }
+
+    #[tokio::test]
+    async fn rate_limit_response_blocks_only_its_bucket() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/limited"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .insert_header("ratelimit", "\"api\";r=0;t=1")
+                    .insert_header("ratelimit-policy", "\"fixed window\";\"api\";q=500;w=300"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = HfClient::with_base_url(&server.uri(), None)
+            .unwrap()
+            .with_retry_policy(RetryPolicy {
+                max_retries: 0,
+                base_delay: Duration::from_millis(5),
+            });
+        let (status, _) = client
+            .get(&format!("{}/limited", server.uri()), &[])
+            .await
+            .unwrap();
+        assert_eq!(status, 429);
+        assert!(
+            client
+                .rate_limits()
+                .bucket("api")
+                .unwrap()
+                .blocked_until
+                .unwrap()
+                > std::time::Instant::now()
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), client.wait_for_bucket("api"))
+                .await
+                .is_err()
+        );
+        assert!(tokio::time::timeout(
+            Duration::from_millis(20),
+            client.wait_for_bucket("resolvers")
+        )
+        .await
+        .is_ok());
+        assert!(client.background_budget_low("api"));
+    }
+
+    #[test]
+    fn retry_after_used_when_current_reset_is_missing() {
+        let client = HfClient::new(None).unwrap();
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("ratelimit", "\"api\";r=0;t=invalid".parse().unwrap());
+        headers.insert(reqwest::header::RETRY_AFTER, "4".parse().unwrap());
+        client.observe_response("api", true, &headers, Duration::from_secs(30));
+        let delay = client
+            .rate_limits()
+            .bucket("api")
+            .unwrap()
+            .blocked_until
+            .unwrap()
+            .duration_since(std::time::Instant::now());
+        assert!(delay >= Duration::from_secs(3) && delay < Duration::from_secs(5));
     }
 
     #[test]

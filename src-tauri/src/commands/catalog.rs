@@ -137,3 +137,18 @@ mod tests {
         assert!(dropped.load(Ordering::SeqCst));
     }
 }
+
+/// Seconds until the catalog API bucket becomes available.
+#[tauri::command]
+pub fn hf_retry_after_seconds(state: State<'_, AppState>) -> u64 {
+    state
+        .catalog
+        .hf()
+        .rate_limits()
+        .bucket("api")
+        .and_then(|b| b.blocked_until)
+        .and_then(|d| d.checked_duration_since(std::time::Instant::now()))
+        .map_or(0, |d| {
+            d.as_secs().saturating_add(u64::from(d.subsec_nanos() > 0))
+        })
+}

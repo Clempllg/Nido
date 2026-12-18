@@ -5,6 +5,7 @@ mod approx;
 mod cache;
 pub mod hf_client;
 mod models;
+pub mod rate_limit;
 mod recommend;
 
 use std::collections::HashMap;

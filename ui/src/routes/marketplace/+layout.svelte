@@ -2,6 +2,7 @@
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import { fadeSlide } from '#lib/motion';
+  import { hfRetryAfterSeconds } from '#lib/api/catalog';
   import { t, type MessageKey } from '#lib/i18n/t';
   import { PageHeader } from '#lib/components/layout';
   import { ModelDetailPanel } from '#lib/components/marketplace';
@@ -10,6 +11,24 @@
 
   const tabs = ['recommended', 'explore', 'installed'] as const;
   const active = $derived(tabs.findIndex((tab) => page.url.pathname.endsWith(`/${tab}`)));
+
+  let retrySeconds = $state(0);
+  $effect(() => {
+    let active = true;
+    const refresh = () => {
+      void hfRetryAfterSeconds()
+        .then((seconds) => {
+          if (active) retrySeconds = seconds;
+        })
+        .catch(() => {});
+    };
+    refresh();
+    const timer = setInterval(refresh, 1000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  });
 
   let links = $state<HTMLAnchorElement[]>([]);
   let indicator = $state({ left: 0, width: 0 });
@@ -21,6 +40,11 @@
 </script>
 
 <PageHeader title={t('marketplace.title')} />
+{#if retrySeconds > 0}
+  <p role="status" class="px-4 py-2 text-sm text-fg-secondary">
+    {t('marketplace.retryIn', { count: retrySeconds })}
+  </p>
+{/if}
 
 <nav
   aria-label={t('marketplace.tabs.label')}

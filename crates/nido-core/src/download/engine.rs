@@ -332,6 +332,11 @@ impl Inner {
         ctl: &mut watch::Receiver<Control>,
         progress: &mut Progress,
     ) -> Result<Option<Flow>, DownloadError> {
+        let _permit = tokio::select! {
+            biased;
+            signal = next_signal(ctl) => return Ok(Some(Flow::from_signal(signal).unwrap_or(Flow::Cancelled))),
+            permit = self.hf.acquire_bucket("resolvers") => permit.map_err(|e| DownloadError::Protocol(e.to_string()))?,
+        };
         let mut req = self
             .http
             .get(url)
@@ -353,7 +358,16 @@ impl Inner {
             }
             r = req.send() => r?,
         };
+        drop(_permit);
         let status = resp.status().as_u16();
+        let reason =
+            crate::catalog::hf_client::classify_response(status, resp.headers(), authenticated);
+        let limited = matches!(
+            reason,
+            crate::catalog::hf_client::HfResponseError::RateLimited
+        );
+        self.hf
+            .observe_response("resolvers", limited, resp.headers(), self.cfg.retry_delay);
         match status {
             200 if *offset > 0 => {
                 // The server ignored `Range`: start the file over (SPEC §4.5).
