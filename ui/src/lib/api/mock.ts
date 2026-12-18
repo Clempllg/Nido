@@ -5,6 +5,8 @@
 import { defaultSettings } from './defaults';
 import {
   mockCreateChat,
+  mockExportChatMarkdown,
+  mockSearchChats,
   mockDeleteChat,
   mockGetChat,
   mockGetModelDefaults,
@@ -20,6 +22,7 @@ import {
   mockStopGeneration,
   mockUnloadModel
 } from './mockChat';
+import { mockEstimateInstalled } from './mockDownloads';
 import type { LoadOptions } from './types/LoadOptions';
 import type { ModelDefaults } from './types/ModelDefaults';
 import type { OptionsPatch } from './types/OptionsPatch';
@@ -195,6 +198,16 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
         args?.patch as OptionsPatch,
         (args?.load ?? null) as LoadOptions | null
       );
+      return undefined as T;
+    case 'export_chat_markdown':
+      return mockExportChatMarkdown(String(args?.id)) as T;
+    case 'save_chat_markdown':
+      return null as T;
+    case 'search_chats':
+      return mockSearchChats(String(args?.query ?? '')) as T;
+    case 'estimate_installed_models':
+      return mockEstimateInstalled(optionalNumber(args?.contextLength)) as T;
+    case 'open_logs_folder':
       return undefined as T;
     case 'stop_generation':
       mockStopGeneration(String(args?.chatId));

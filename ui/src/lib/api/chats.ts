@@ -1,5 +1,6 @@
 import { call, isTauri } from './client';
 import type { Chat } from './types/Chat';
+import type { ChatSearchHit } from './types/ChatSearchHit';
 import type { ChatSummary } from './types/ChatSummary';
 import type { ChatWithMessages } from './types/ChatWithMessages';
 import type { GenerationEvent } from './types/GenerationEvent';
@@ -78,6 +79,40 @@ export async function sendMessage(
   const channel = new Channel<GenerationEvent>();
   channel.onmessage = onEvent;
   return call<string>('send_message', { chatId, content, channel });
+}
+
+/**
+ * Regenerates an assistant answer (the answer and what follows it are replaced). With
+ * `modelId` the chat switches to that model first, which must already be loaded.
+ */
+export async function regenerate(
+  messageId: string,
+  modelId: string | null,
+  onEvent: (event: GenerationEvent) => void
+): Promise<string> {
+  if (!isTauri()) {
+    const { mockRegenerate } = await import('./mockChat');
+    return mockRegenerate(messageId, modelId, onEvent);
+  }
+  const { Channel } = await import('@tauri-apps/api/core');
+  const channel = new Channel<GenerationEvent>();
+  channel.onmessage = onEvent;
+  return call<string>('regenerate', { messageId, modelId, channel });
+}
+
+/** The chat as a Markdown document. */
+export function exportChatMarkdown(id: string): Promise<string> {
+  return call<string>('export_chat_markdown', { id });
+}
+
+/** Asks where to save the chat as Markdown; resolves to the path, or `null` if cancelled. */
+export function saveChatMarkdown(id: string, suggestedName: string): Promise<string | null> {
+  return call<string | null>('save_chat_markdown', { id, suggestedName });
+}
+
+/** Searches chat titles and messages. */
+export function searchChats(query: string): Promise<ChatSearchHit[]> {
+  return call<ChatSearchHit[]>('search_chats', { query });
 }
 
 export function stopGeneration(chatId: string): Promise<void> {

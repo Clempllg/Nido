@@ -14,6 +14,8 @@ class UiStore {
   settingsOpen = $state(false);
   settingsSection = $state('general');
   modelPickerOpen = $state(false);
+  /** Incremented by the delete-chat shortcut; the open chat asks for confirmation. */
+  deleteChatRequests = $state(0);
   toasts = $state<Toast[]>([]);
   /** Sidebar state lives in the persisted settings; this is the live mirror. */
   sidebarCollapsed = $derived(settings.value.ui.sidebarCollapsed);

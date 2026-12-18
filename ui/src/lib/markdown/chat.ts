@@ -33,9 +33,31 @@ function sanitize(html: string): string {
   });
 }
 
+/**
+ * Sanitized HTML by raw Markdown source. While an answer streams only its last run of tokens
+ * changes, so the earlier runs are served from here instead of being parsed and sanitized again
+ * on every frame (SPEC 6.5, performance). Bounded, oldest entries first.
+ */
+const RENDER_CACHE_MAX = 500;
+const renderCache = new Map<string, string>();
+
 function render(tokens: Token[]): string {
+  const key = tokens.map((t) => t.raw).join('');
+  const hit = renderCache.get(key);
+  if (hit !== undefined) return hit;
   const list = Object.assign([...tokens], { links: {} });
-  return sanitize(marked.parser(list as Token[] & { links: Record<string, never> }));
+  const html = sanitize(marked.parser(list as Token[] & { links: Record<string, never> }));
+  if (renderCache.size >= RENDER_CACHE_MAX) {
+    const oldest = renderCache.keys().next().value;
+    if (oldest !== undefined) renderCache.delete(oldest);
+  }
+  renderCache.set(key, html);
+  return html;
+}
+
+/** Test hook: size of the sanitized-HTML cache. */
+export function renderCacheSize(): number {
+  return renderCache.size;
 }
 
 /**
