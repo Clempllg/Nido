@@ -13,6 +13,19 @@ pnpm install
 pnpm tauri dev
 ```
 
+## Inference sidecar
+
+Chatting needs the `llama-server` sidecar (llama.cpp, pinned in `llama.cpp.version`). Build it
+once (requires Xcode command line tools, `cmake` and `git`):
+
+```bash
+scripts/build-llama-server.sh
+```
+
+The binary lands in `src-tauri/binaries/` (gitignored). Without it debug builds still compile,
+but loading a model reports that the sidecar is missing. The real end-to-end runtime test is
+ignored by default; see the docs at the top of `crates/nido-core/tests/real_runtime.rs`.
+
 ## Checks
 
 All of these must pass before a pull request is ready:

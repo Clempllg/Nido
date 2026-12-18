@@ -31,22 +31,21 @@
     "runtime": {
       "none": "No model loaded",
       "ready": "{model} · Ready",
-      "loading": "Loading {model}…"
+      "loading": "Loading {model}…",
+      "error": "{model} · Stopped",
+      "open": "Open the model picker"
     },
-    "placeholderChats": {
-      "one": "Trip planning ideas",
-      "two": "Explain borrow checking",
-      "three": "Weekly meal plan",
-      "four": "Draft a cover letter",
-      "five": "Regex for log parsing",
-      "six": "Summarize a long article"
+    "chat": {
+      "actions": "Chat actions",
+      "rename": "Rename",
+      "renameLabel": "Chat title",
+      "delete": "Delete",
+      "untitled": "New chat"
     }
   },
   "chat": {
     "untitled": "New chat",
     "greeting": "What can I help you with?",
-    "placeholderTitle": "Conversation preview",
-    "placeholderBody": "Conversations will appear here once chatting is available.",
     "noModels": {
       "title": "No models installed yet",
       "description": "Download a model from the Marketplace to start chatting on your Mac.",
@@ -54,7 +53,48 @@
     },
     "composer": {
       "disabledReason": "Load a model to start chatting",
-      "label": "Message"
+      "label": "Message",
+      "placeholder": "Message {model}",
+      "placeholderNoModel": "Message",
+      "send": "Send",
+      "stop": "Stop generating",
+      "loading": "Loading {model}…",
+      "load": "Load {model}",
+      "reload": "Reload {model}",
+      "crashed": "The model stopped unexpectedly.",
+      "noModel": "Choose a model to start chatting."
+    },
+    "greetingHint": "Choose a model below, then type your message.",
+    "loading": "Loading the chat…",
+    "notFound": "This chat no longer exists.",
+    "header": {
+      "actions": "Chat actions",
+      "rename": "Rename",
+      "delete": "Delete"
+    },
+    "delete": {
+      "title": "Delete this chat?",
+      "description": "\"{title}\" and all its messages will be removed from this Mac.",
+      "confirm": "Delete"
+    },
+    "messages": {
+      "label": "Conversation",
+      "you": "You",
+      "assistant": "Assistant"
+    },
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyCode": "Copy code",
+    "info": "{model} · {quant} · {preset} · {speed} tok/s",
+    "infoNoSpeed": "{model} · {quant} · {preset}",
+    "stopped": "Stopped",
+    "failed": "This answer could not be completed.",
+    "switched": "Switched to {model}",
+    "jump": "Jump to latest",
+    "reasoning": {
+      "live": "Thinking…",
+      "done": "Thought for {seconds}s",
+      "stored": "Thoughts"
     }
   },
   "marketplace": {
@@ -482,5 +522,76 @@
     "toast": {
       "installed": "{name} is installed."
     }
+  },
+  "picker": {
+    "trigger": "Choose a model",
+    "label": "Model picker",
+    "search": "Search models",
+    "recent": "Recent",
+    "installed": "Installed",
+    "empty": "No installed model matches your search.",
+    "wontFit": "Won't fit now",
+    "more": "Get more models",
+    "marketplace": "Marketplace",
+    "unload": "Unload model",
+    "loading": "Loading {model}",
+    "confirm": {
+      "title": "Load {name} anyway?",
+      "description": "This model is not expected to fit in your Mac's memory right now. Loading it may slow your Mac down or fail.",
+      "confirm": "Load anyway"
+    }
+  },
+  "options": {
+    "trigger": "Model options",
+    "title": "Model options",
+    "close": "Close options",
+    "preset": "Preset",
+    "presets": {
+      "precise": "Precise",
+      "balanced": "Balanced",
+      "creative": "Creative",
+      "custom": "Custom"
+    },
+    "scope": "Apply to",
+    "scopeChat": "This chat",
+    "scopeModel": "Default for this model",
+    "instructions": "Instructions",
+    "systemPrompt": "System prompt",
+    "systemPromptPlaceholder": "Optional instructions the model follows in every reply",
+    "sampling": "Sampling",
+    "temperature": "Temperature",
+    "topP": "Top P",
+    "topK": "Top K",
+    "minP": "Min P",
+    "repeatPenalty": "Repeat penalty",
+    "seed": "Seed",
+    "seedPlaceholder": "Random",
+    "output": "Output",
+    "maxTokens": "Max response length",
+    "maxTokensHint": "0 means no limit",
+    "memory": "Memory",
+    "contextLength": "Context length",
+    "modelMax": "{size} (model max)",
+    "estimate": "About {size} of memory",
+    "reloadNotice": "Applying will reload the model (~{seconds} s)",
+    "apply": "Apply",
+    "applying": "Reloading…",
+    "applyNeedsModel": "Load a model to change its memory settings.",
+    "advanced": "Advanced",
+    "gpuLayers": "GPU layers",
+    "gpuAll": "All",
+    "flashAttention": "Flash attention",
+    "flash": {
+      "auto": "Auto",
+      "on": "On",
+      "off": "Off"
+    },
+    "threads": "Threads",
+    "threadsAuto": "Auto",
+    "batchSize": "Batch size",
+    "batchAuto": "Default",
+    "reset": "Reset to defaults",
+    "needsReload": "Needs a reload",
+    "instant": "Applies instantly"
   }
 }

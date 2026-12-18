@@ -34,6 +34,11 @@ pub async fn list_installed_models(
 /// Deletes an installed model and its files.
 #[tauri::command]
 pub async fn delete_model(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+    // Delete guard: a loaded model is unloaded first so its files are never removed under a
+    // running server (the UI asks for confirmation before calling this).
+    if state.chats.runtime().current_model_id().as_deref() == Some(id.as_str()) {
+        state.chats.unload_model().await;
+    }
     let dir = state.settings.get().await?.models.directory;
     Ok(state.models.delete(&id, &PathBuf::from(dir)).await?)
 }

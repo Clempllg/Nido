@@ -1,0 +1,243 @@
+//! Streaming chat completions against llama-server (SPEC §4.6).
+
+use std::collections::VecDeque;
+use std::time::Instant;
+
+use serde_json::{json, Value};
+
+use super::server::Endpoint;
+use super::sse::{parse_payload, ChunkInfo, Payload, SseParser};
+use super::RuntimeError;
+use crate::options::GenerationOptions;
+
+/// A message sent to the model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatMessage {
+    /// `system`, `user` or `assistant`.
+    pub role: String,
+    /// Text.
+    pub content: String,
+}
+
+/// A chat completion request.
+#[derive(Debug, Clone)]
+pub struct ChatRequest {
+    /// Conversation so far (the system prompt is added from `options`).
+    pub messages: Vec<ChatMessage>,
+    /// Resolved generation options.
+    pub options: GenerationOptions,
+}
+
+impl ChatRequest {
+    /// JSON body for `POST /v1/chat/completions`.
+    pub fn body(&self) -> Value {
+        let o = &self.options;
+        let mut messages = Vec::new();
+        if let Some(sys) = o.system_prompt.as_deref().filter(|s| !s.trim().is_empty()) {
+            messages.push(json!({"role": "system", "content": sys}));
+        }
+        for m in &self.messages {
+            messages.push(json!({"role": m.role, "content": m.content}));
+        }
+        let mut body = json!({
+            "messages": messages,
+            "stream": true,
+            "temperature": o.temperature,
+            "top_p": o.top_p,
+            "top_k": o.top_k,
+            "min_p": o.min_p,
+            "repeat_penalty": o.repeat_penalty,
+        });
+        if let Some(seed) = o.seed {
+            body["seed"] = json!(seed);
+        }
+        if let Some(max) = o.max_tokens {
+            body["max_tokens"] = json!(max);
+        }
+        if let Some(thinking) = o.thinking {
+            body["chat_template_kwargs"] = json!({ "enable_thinking": thinking });
+        }
+        body
+    }
+}
+
+/// One step of a streaming answer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StreamItem {
+    /// Reasoning text.
+    Reasoning(String),
+    /// Answer text.
+    Content(String),
+    /// The stream ended normally.
+    Done {
+        /// Server-reported (or computed) speed.
+        tokens_per_second: Option<f32>,
+        /// Server-reported (or counted) tokens.
+        token_count: Option<u32>,
+    },
+}
+
+/// An open streaming response. Dropping it closes the connection, which cancels generation.
+pub struct ChatStream {
+    response: reqwest::Response,
+    parser: SseParser,
+    queue: VecDeque<StreamItem>,
+    finished: bool,
+    deltas: u32,
+    first_delta: Option<Instant>,
+    last_timings: Option<super::sse::Timings>,
+}
+
+impl ChatStream {
+    /// Sends the request and returns once response headers arrive.
+    pub async fn open(
+        client: &reqwest::Client,
+        endpoint: &Endpoint,
+        request: &ChatRequest,
+    ) -> Result<Self, RuntimeError> {
+        let response = client
+            .post(format!("{}/v1/chat/completions", endpoint.base_url))
+            .bearer_auth(&endpoint.api_key)
+            .json(&request.body())
+            .send()
+            .await
+            .map_err(|e| RuntimeError::Generation(e.to_string()))?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            let snippet: String = body.chars().take(300).collect();
+            return Err(RuntimeError::Generation(format!(
+                "HTTP {status}: {snippet}"
+            )));
+        }
+        Ok(Self {
+            response,
+            parser: SseParser::default(),
+            queue: VecDeque::new(),
+            finished: false,
+            deltas: 0,
+            first_delta: None,
+            last_timings: None,
+        })
+    }
+
+    /// Next item, or `None` after [`StreamItem::Done`]. Cancel-safe.
+    pub async fn next(&mut self) -> Result<Option<StreamItem>, RuntimeError> {
+        loop {
+            if let Some(item) = self.queue.pop_front() {
+                return Ok(Some(item));
+            }
+            if self.finished {
+                return Ok(None);
+            }
+            match self.response.chunk().await {
+                Ok(Some(bytes)) => {
+                    for data in self.parser.push(&bytes) {
+                        self.handle(&data)?;
+                    }
+                }
+                Ok(None) => {
+                    // Connection closed without `[DONE]`: treat what we have as complete only
+                    // if the server sent a finish reason; otherwise the server went away.
+                    if !self.finished {
+                        return Err(RuntimeError::Generation(
+                            "the server closed the stream unexpectedly".into(),
+                        ));
+                    }
+                }
+                Err(e) => return Err(RuntimeError::Generation(e.to_string())),
+            }
+        }
+    }
+
+    fn handle(&mut self, data: &str) -> Result<(), RuntimeError> {
+        match parse_payload(data).map_err(|e| RuntimeError::Generation(e.to_string()))? {
+            Payload::Done => {
+                self.finish();
+            }
+            Payload::Error(msg) => return Err(RuntimeError::Generation(msg)),
+            Payload::Chunk(ChunkInfo {
+                content,
+                reasoning,
+                timings,
+                ..
+            }) => {
+                if let Some(t) = timings {
+                    self.last_timings = Some(t);
+                }
+                for (text, is_reasoning) in [(reasoning, true), (content, false)] {
+                    if let Some(text) = text {
+                        self.first_delta.get_or_insert_with(Instant::now);
+                        self.deltas += 1;
+                        self.queue.push_back(if is_reasoning {
+                            StreamItem::Reasoning(text)
+                        } else {
+                            StreamItem::Content(text)
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) {
+        self.finished = true;
+        let timings = self.last_timings;
+        let token_count = timings.and_then(|t| t.predicted_n).or(Some(self.deltas));
+        let tps = timings
+            .and_then(|t| t.predicted_per_second)
+            .map(|v| v as f32)
+            .or_else(|| {
+                let secs = self.first_delta?.elapsed().as_secs_f32();
+                (secs > 0.0).then(|| self.deltas as f32 / secs)
+            });
+        self.queue.push_back(StreamItem::Done {
+            tokens_per_second: tps,
+            token_count,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_contains_sampling_and_optional_fields() {
+        let options = GenerationOptions {
+            system_prompt: Some("Be brief".into()),
+            seed: Some(3),
+            max_tokens: Some(64),
+            thinking: Some(false),
+            ..GenerationOptions::default()
+        };
+        let req = ChatRequest {
+            messages: vec![ChatMessage {
+                role: "user".into(),
+                content: "hi".into(),
+            }],
+            options,
+        };
+        let b = req.body();
+        assert_eq!(b["stream"], true);
+        assert_eq!(b["messages"][0]["role"], "system");
+        assert_eq!(b["messages"][1]["content"], "hi");
+        assert_eq!(b["top_k"], 40);
+        assert_eq!(b["seed"], 3);
+        assert_eq!(b["max_tokens"], 64);
+        assert_eq!(b["chat_template_kwargs"]["enable_thinking"], false);
+    }
+
+    #[test]
+    fn optional_fields_are_omitted_by_default() {
+        let req = ChatRequest {
+            messages: vec![],
+            options: GenerationOptions::default(),
+        };
+        let b = req.body();
+        assert!(b.get("seed").is_none());
+        assert!(b.get("max_tokens").is_none());
+        assert!(b.get("chat_template_kwargs").is_none());
+    }
+}

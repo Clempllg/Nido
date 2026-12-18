@@ -9,10 +9,14 @@
 
   interface Props {
     title?: string;
+    /** Replaces the plain title (e.g. an inline rename field). */
+    titleContent?: Snippet;
+    /** Called when the title is double-clicked. */
+    ontitledblclick?: () => void;
     children?: Snippet;
   }
 
-  let { title, children }: Props = $props();
+  let { title, titleContent, ontitledblclick, children }: Props = $props();
 </script>
 
 <!-- When the sidebar is collapsed, leave room for the traffic lights and offer a way back. -->
@@ -27,8 +31,14 @@
       <PanelLeftOpen class="size-4" aria-hidden="true" />
     </IconButton>
   {/if}
-  {#if title}
-    <h1 class="min-w-0 flex-1 truncate text-base font-semibold text-fg" data-tauri-drag-region>
+  {#if titleContent}
+    <div class="min-w-0 flex-1">{@render titleContent()}</div>
+  {:else if title}
+    <h1
+      class="min-w-0 flex-1 truncate text-base font-semibold text-fg"
+      data-tauri-drag-region
+      ondblclick={ontitledblclick}
+    >
       {title}
     </h1>
   {:else}

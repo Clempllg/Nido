@@ -30,6 +30,22 @@ export {
   setHfToken,
   hasHfToken
 } from './models';
+export { getRuntimeState, loadModel, unloadModel, subscribeRuntime } from './runtime';
+export {
+  listChats,
+  createChat,
+  getChat,
+  renameChat,
+  deleteChat,
+  setChatModel,
+  setChatOptions,
+  resetChatOptions,
+  getModelDefaults,
+  setModelDefaults,
+  patchModelDefaults,
+  sendMessage,
+  stopGeneration
+} from './chats';
 export { onMenuAction } from './events';
 export type { MenuAction } from './events';
 export { setNativeTheme, openExternal } from './system';
@@ -68,3 +84,19 @@ export type { SearchQuery } from './types/SearchQuery';
 export type { SearchSort } from './types/SearchSort';
 export type { SectionId } from './types/SectionId';
 export type { VariantEstimate } from './types/VariantEstimate';
+export type { Chat } from './types/Chat';
+export type { ChatSummary } from './types/ChatSummary';
+export type { ChatWithMessages } from './types/ChatWithMessages';
+export type { FlashAttention } from './types/FlashAttention';
+export type { GenerationEvent } from './types/GenerationEvent';
+export type { GenerationOptions } from './types/GenerationOptions';
+export type { GpuLayers } from './types/GpuLayers';
+export type { LoadOptions } from './types/LoadOptions';
+export type { Message } from './types/Message';
+export type { MessageRole } from './types/MessageRole';
+export type { MessageStatus } from './types/MessageStatus';
+export type { ModelDefaults } from './types/ModelDefaults';
+export type { OptionsPatch } from './types/OptionsPatch';
+export type { Preset } from './types/Preset';
+export type { ResolvedOptions } from './types/ResolvedOptions';
+export type { RuntimeState } from './types/RuntimeState';

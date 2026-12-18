@@ -4,6 +4,26 @@
  */
 import { defaultSettings } from './defaults';
 import {
+  mockCreateChat,
+  mockDeleteChat,
+  mockGetChat,
+  mockGetModelDefaults,
+  mockGetRuntimeState,
+  mockListChats,
+  mockLoadModel,
+  mockPatchModelDefaults,
+  mockRenameChat,
+  mockResetChatOptions,
+  mockSetChatModel,
+  mockSetChatOptions,
+  mockSetModelDefaults,
+  mockStopGeneration,
+  mockUnloadModel
+} from './mockChat';
+import type { LoadOptions } from './types/LoadOptions';
+import type { ModelDefaults } from './types/ModelDefaults';
+import type { OptionsPatch } from './types/OptionsPatch';
+import {
   configureMockDownloads,
   mockCancel,
   mockCleanup,
@@ -130,7 +150,54 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     case 'list_installed_models':
       return mockListInstalled() as T;
     case 'delete_model':
+      if (mockGetRuntimeState().kind !== 'idle') {
+        const state = mockGetRuntimeState();
+        if ('modelId' in state && state.modelId === args?.id) mockUnloadModel();
+      }
       mockDeleteModel(String(args?.id));
+      return undefined as T;
+    case 'get_runtime_state':
+      return mockGetRuntimeState() as T;
+    case 'subscribe_runtime':
+      return undefined as T;
+    case 'load_model':
+      await mockLoadModel(String(args?.modelId), (args?.loadOptions ?? null) as LoadOptions | null);
+      return undefined as T;
+    case 'unload_model':
+      mockUnloadModel();
+      return undefined as T;
+    case 'list_chats':
+      return mockListChats() as T;
+    case 'create_chat':
+      return mockCreateChat((args?.modelId ?? null) as string | null) as T;
+    case 'get_chat':
+      return mockGetChat(String(args?.id)) as T;
+    case 'rename_chat':
+      mockRenameChat(String(args?.id), String(args?.title));
+      return undefined as T;
+    case 'delete_chat':
+      mockDeleteChat(String(args?.id));
+      return undefined as T;
+    case 'set_chat_model':
+      return mockSetChatModel(String(args?.id), String(args?.modelId)) as T;
+    case 'set_chat_options':
+      return mockSetChatOptions(String(args?.id), args?.patch as OptionsPatch) as T;
+    case 'reset_chat_options':
+      return mockResetChatOptions(String(args?.id)) as T;
+    case 'get_model_defaults':
+      return mockGetModelDefaults(String(args?.id)) as T;
+    case 'set_model_defaults':
+      mockSetModelDefaults(String(args?.id), args?.defaults as ModelDefaults);
+      return undefined as T;
+    case 'patch_model_defaults':
+      mockPatchModelDefaults(
+        String(args?.id),
+        args?.patch as OptionsPatch,
+        (args?.load ?? null) as LoadOptions | null
+      );
+      return undefined as T;
+    case 'stop_generation':
+      mockStopGeneration(String(args?.chatId));
       return undefined as T;
     case 'reveal_model_in_finder':
     case 'reveal_models_directory':

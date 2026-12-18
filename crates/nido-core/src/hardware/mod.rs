@@ -46,6 +46,14 @@ pub enum HardwareError {
     Task(String),
 }
 
+/// Number of performance cores (`hw.perflevel0.physicalcpu`), used as the default thread count.
+pub fn performance_cores() -> Option<u32> {
+    sysctl::sysctl_u64("hw.perflevel0.physicalcpu")
+        .ok()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n > 0)
+}
+
 /// Static description of this Mac.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

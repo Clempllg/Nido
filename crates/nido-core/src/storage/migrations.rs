@@ -47,6 +47,37 @@ pub fn migrations() -> Migrations<'static> {
                 updated_at INTEGER NOT NULL
             );",
         ),
+        // v4 (M5): chats, messages and per-model defaults (SPEC §7).
+        M::up(
+            "CREATE TABLE chats (
+                id               TEXT PRIMARY KEY,
+                title            TEXT NOT NULL,
+                model_id         TEXT,
+                options_override TEXT,
+                created_at       INTEGER NOT NULL,
+                updated_at       INTEGER NOT NULL
+            );
+            CREATE INDEX idx_chats_updated ON chats(updated_at DESC);
+            CREATE TABLE messages (
+                id                TEXT PRIMARY KEY,
+                chat_id           TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                role              TEXT NOT NULL CHECK (role IN ('system','user','assistant','event')),
+                content           TEXT NOT NULL,
+                reasoning         TEXT,
+                model_id          TEXT,
+                options_snapshot  TEXT,
+                tokens_per_second REAL,
+                token_count       INTEGER,
+                status            TEXT NOT NULL DEFAULT 'complete'
+                                  CHECK (status IN ('complete','stopped','error')),
+                created_at        INTEGER NOT NULL
+            );
+            CREATE INDEX idx_messages_chat ON messages(chat_id, created_at);
+            CREATE TABLE model_defaults (
+                model_id TEXT PRIMARY KEY REFERENCES installed_models(id) ON DELETE CASCADE,
+                options  TEXT NOT NULL
+            );",
+        ),
     ])
 }
 

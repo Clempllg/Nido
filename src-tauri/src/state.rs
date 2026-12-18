@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use nido_core::catalog::CatalogService;
+use nido_core::chats::ChatService;
 use nido_core::download::DownloadManager;
 use nido_core::hardware::HardwareService;
 use nido_core::models::ModelsService;
@@ -21,6 +22,8 @@ pub struct AppState {
     pub downloads: DownloadManager,
     /// Installed models.
     pub models: ModelsService,
+    /// Chats, options and the inference runtime.
+    pub chats: ChatService,
     /// Where the Hugging Face token lives (macOS Keychain).
     pub secrets: Arc<dyn SecretStore>,
 }

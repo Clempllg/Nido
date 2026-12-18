@@ -1,0 +1,557 @@
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use super::*;
+use crate::options::{GenerationOptions, Preset};
+use crate::runtime::testing::FakeLauncher;
+use crate::runtime::RuntimeConfig;
+use crate::storage::installed_models_repo::{self, tests::record};
+
+struct Fixture {
+    service: ChatService,
+    fake: FakeLauncher,
+    db: Arc<Database>,
+}
+
+fn fixture() -> Fixture {
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    installed_models_repo::upsert(&db, &record("a/b:Q4_K_M", 1)).unwrap();
+    let mut other = record("c/d:Q4_K_M", 2);
+    other.display_name = "Model D".into();
+    installed_models_repo::upsert(&db, &other).unwrap();
+    let fake = FakeLauncher::default();
+    let runtime = Runtime::new(
+        Arc::new(fake.clone()),
+        RuntimeConfig {
+            health_interval: Duration::from_millis(10),
+            health_timeout: Duration::from_secs(5),
+            stop_grace: Duration::from_millis(200),
+            default_read_bytes_per_second: 1_000_000_000,
+        },
+    );
+    let settings = Arc::new(SettingsService::new(
+        Arc::clone(&db),
+        std::path::Path::new("/data"),
+    ));
+    let service = ChatService::new(
+        Arc::clone(&db),
+        runtime,
+        ModelsService::new(Arc::clone(&db)),
+        settings,
+    );
+    Fixture { service, fake, db }
+}
+
+#[derive(Clone, Default)]
+struct Events(Arc<Mutex<Vec<GenerationEvent>>>);
+
+impl Events {
+    fn sink(&self) -> GenerationSink {
+        let events = Arc::clone(&self.0);
+        Arc::new(move |e| events.lock().unwrap().push(e))
+    }
+
+    async fn wait_end(&self) -> Vec<GenerationEvent> {
+        for _ in 0..300 {
+            {
+                let events = self.0.lock().unwrap();
+                if events.iter().any(|e| {
+                    matches!(
+                        e,
+                        GenerationEvent::Finished { .. } | GenerationEvent::Error { .. }
+                    )
+                }) {
+                    return events.clone();
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("generation never ended");
+    }
+}
+
+#[tokio::test]
+async fn sends_a_message_streams_and_persists_everything() {
+    let f = fixture();
+    let chat = f
+        .service
+        .create_chat(Some("a/b:Q4_K_M".into()))
+        .await
+        .unwrap();
+    f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
+    *f.fake.script.reasoning.lock().unwrap() = vec!["hmm".into()];
+    let events = Events::default();
+    let id = f
+        .service
+        .send_message(&chat.id, "  Hello   there  ", events.sink())
+        .await
+        .unwrap();
+    let seen = events.wait_end().await;
+    assert_eq!(
+        seen[0],
+        GenerationEvent::Started {
+            message_id: id.clone()
+        }
+    );
+    assert!(seen.contains(&GenerationEvent::ReasoningDelta { text: "hmm".into() }));
+    assert!(seen.contains(&GenerationEvent::ContentDelta {
+        text: " world".into()
+    }));
+    assert!(matches!(
+        seen.last().unwrap(),
+        GenerationEvent::Finished {
+            stopped: false,
+            tokens_per_second: Some(_),
+            ..
+        }
+    ));
+
+    let loaded = f.service.get_chat(&chat.id).await.unwrap();
+    assert_eq!(loaded.chat.title, "Hello there");
+    assert_eq!(loaded.messages.len(), 2);
+    assert_eq!(loaded.messages[0].role, MessageRole::User);
+    let answer = &loaded.messages[1];
+    assert_eq!(answer.id, id);
+    assert_eq!(answer.content, "Hello world");
+    assert_eq!(answer.reasoning.as_deref(), Some("hmm"));
+    assert_eq!(answer.status, MessageStatus::Complete);
+    assert_eq!(answer.tokens_per_second, Some(42.5));
+    assert_eq!(answer.model_id.as_deref(), Some("a/b:Q4_K_M"));
+    assert_eq!(answer.options_snapshot.as_ref().unwrap().temperature, 0.7);
+    // The sampling options reached the server.
+    let body = f.fake.script.requests.lock().unwrap()[0].clone();
+    assert_eq!(body["messages"][0]["content"], "Hello   there");
+    assert_eq!(body["top_k"], 40);
+    assert!(!f.service.is_generating(&chat.id));
+}
+
+#[tokio::test]
+async fn history_is_sent_with_the_next_request() {
+    let f = fixture();
+    let chat = f
+        .service
+        .create_chat(Some("a/b:Q4_K_M".into()))
+        .await
+        .unwrap();
+    f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
+    for text in ["one", "two"] {
+        let events = Events::default();
+        f.service
+            .send_message(&chat.id, text, events.sink())
+            .await
+            .unwrap();
+        events.wait_end().await;
+    }
+    let body = f.fake.script.requests.lock().unwrap()[1].clone();
+    let roles: Vec<&str> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["user", "assistant", "user"]);
+    assert_eq!(body["messages"][1]["content"], "Hello world");
+}
+
+#[tokio::test]
+async fn stopping_keeps_the_partial_answer() {
+    let f = fixture();
+    let chat = f
+        .service
+        .create_chat(Some("a/b:Q4_K_M".into()))
+        .await
+        .unwrap();
+    f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
+    *f.fake.script.hang_after_tokens.lock().unwrap() = true;
+    let events = Events::default();
+    f.service
+        .send_message(&chat.id, "go", events.sink())
+        .await
+        .unwrap();
+    for _ in 0..200 {
+        if events
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, GenerationEvent::ContentDelta { .. }))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(f.service.is_generating(&chat.id));
+    f.service.stop_generation(&chat.id);
+    let seen = events.wait_end().await;
+    assert!(matches!(
+        seen.last().unwrap(),
+        GenerationEvent::Finished { stopped: true, .. }
+    ));
+    let loaded = f.service.get_chat(&chat.id).await.unwrap();
+    let answer = loaded.messages.last().unwrap();
+    assert_eq!(answer.status, MessageStatus::Stopped);
+    assert!(!answer.content.is_empty());
+    for _ in 0..100 {
+        if f.fake.script.disconnects.load(Ordering::SeqCst) == 1 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the request was not cancelled on the server");
+}
+
+#[tokio::test]
+async fn switching_model_inserts_a_divider_and_unloads_the_previous_model() {
+    let f = fixture();
+    let chat = f
+        .service
+        .create_chat(Some("a/b:Q4_K_M".into()))
+        .await
+        .unwrap();
+    // Switching in an empty chat does not add a divider.
+    assert!(f
+        .service
+        .set_chat_model(&chat.id, "c/d:Q4_K_M")
+        .await
+        .unwrap()
+        .is_none());
+    f.service
+        .set_chat_model(&chat.id, "a/b:Q4_K_M")
+        .await
+        .unwrap();
+    f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
+    let events = Events::default();
+    f.service
+        .send_message(&chat.id, "hi", events.sink())
+        .await
+        .unwrap();
+    events.wait_end().await;
+
+    let divider = f
+        .service
+        .set_chat_model(&chat.id, "c/d:Q4_K_M")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(divider.role, MessageRole::Event);
+    assert_eq!(divider.content, "Model D");
+    f.service.load_model("c/d:Q4_K_M", None).await.unwrap();
+    assert_eq!(
+        f.fake.script.alive.load(Ordering::SeqCst),
+        1,
+        "previous model unloaded"
+    );
+    assert_eq!(
+        f.service.runtime().current_model_id().as_deref(),
+        Some("c/d:Q4_K_M")
+    );
+
+    let loaded = f.service.get_chat(&chat.id).await.unwrap();
+    assert_eq!(loaded.chat.model_id.as_deref(), Some("c/d:Q4_K_M"));
+    assert_eq!(loaded.messages.last().unwrap().role, MessageRole::Event);
+
+    // Event messages are never sent to the model.
+    let events = Events::default();
+    f.service
+        .send_message(&chat.id, "again", events.sink())
+        .await
+        .unwrap();
+    events.wait_end().await;
+    let body = f
+        .fake
+        .script
+        .requests
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert!(body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["role"] != "event"));
+}
+
+#[tokio::test]
+async fn refuses_to_send_when_the_chat_model_is_not_loaded() {
+    let f = fixture();
+    let chat = f
+        .service
+        .create_chat(Some("a/b:Q4_K_M".into()))
+        .await
+        .unwrap();
+    let err = f
+        .service
+        .send_message(&chat.id, "hi", Events::default().sink())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::ModelLoadFailed);
+    assert!(!f.service.is_generating(&chat.id));
+    let empty = f
+        .service
+        .send_message(&chat.id, "   ", Events::default().sink())
+        .await
+        .unwrap_err();
+    assert_eq!(empty.code, ErrorCode::InvalidInput);
+}
+
+#[tokio::test]
+async fn a_crash_mid_stream_is_reported_and_the_partial_text_kept() {
+    let f = fixture();
+    let chat = f
+        .service
+        .create_chat(Some("a/b:Q4_K_M".into()))
+        .await
+        .unwrap();
+    f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
+    *f.fake.script.hang_after_tokens.lock().unwrap() = true;
+    let events = Events::default();
+    f.service
+        .send_message(&chat.id, "go", events.sink())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    f.fake.script.crash.notify_waiters();
+    let seen = events.wait_end().await;
+    let GenerationEvent::Error { error } = seen.last().unwrap() else {
+        panic!("expected an error, got {seen:?}");
+    };
+    assert_eq!(error.code, ErrorCode::RuntimeCrashed);
+    let loaded = f.service.get_chat(&chat.id).await.unwrap();
+    assert_eq!(loaded.messages.last().unwrap().status, MessageStatus::Error);
+    // Reloading recovers.
+    *f.fake.script.hang_after_tokens.lock().unwrap() = false;
+    f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
+    let events = Events::default();
+    f.service
+        .send_message(&chat.id, "retry", events.sink())
+        .await
+        .unwrap();
+    assert!(matches!(
+        events.wait_end().await.last().unwrap(),
+        GenerationEvent::Finished { stopped: false, .. }
+    ));
+}
+
+#[tokio::test]
+async fn option_resolution_chain_and_presets() {
+    let f = fixture();
+    let chat = f
+        .service
+        .create_chat(Some("a/b:Q4_K_M".into()))
+        .await
+        .unwrap();
+    let base = f.service.get_chat(&chat.id).await.unwrap().options;
+    assert_eq!(base.preset, Preset::Balanced);
+
+    // Per-model defaults sit between the global preset and the chat override.
+    f.service
+        .set_model_defaults(
+            "a/b:Q4_K_M",
+            ModelDefaults {
+                generation: OptionsPatch {
+                    preset: Some(Preset::Precise),
+                    system_prompt: Some("model prompt".into()),
+                    ..Default::default()
+                },
+                load: Some(LoadOptions {
+                    context_length: 2048,
+                    ..LoadOptions::default()
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let r = f.service.get_chat(&chat.id).await.unwrap().options;
+    assert_eq!((r.preset, r.options.temperature), (Preset::Precise, 0.2));
+    assert_eq!(r.options.system_prompt.as_deref(), Some("model prompt"));
+
+    // Patching merges into the saved defaults instead of replacing them.
+    let merged = f
+        .service
+        .patch_model_defaults(
+            "a/b:Q4_K_M",
+            OptionsPatch {
+                max_tokens: Some(99),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        merged.generation.system_prompt.as_deref(),
+        Some("model prompt")
+    );
+    assert_eq!(merged.generation.max_tokens, Some(99));
+    assert_eq!(merged.load.unwrap().context_length, 2048);
+
+    // Chat override wins; presets apply instantly; editing a value goes Custom.
+    let r = f
+        .service
+        .set_chat_options(
+            &chat.id,
+            OptionsPatch {
+                preset: Some(Preset::Creative),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!((r.preset, r.options.top_k), (Preset::Creative, 100));
+    assert_eq!(r.options.system_prompt.as_deref(), Some("model prompt"));
+    let r = f
+        .service
+        .set_chat_options(
+            &chat.id,
+            OptionsPatch {
+                temperature: Some(0.3),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.preset, Preset::Custom);
+    assert_eq!(r.options.top_k, 100);
+    let r = f.service.reset_chat_options(&chat.id).await.unwrap();
+    assert_eq!(r.preset, Preset::Precise);
+
+    // Saved load options are used when no explicit options are given.
+    f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
+    assert!(matches!(
+        f.service.runtime().state(),
+        RuntimeState::Ready { load_options, .. } if load_options.context_length == 2048
+    ));
+    // Changing the context reloads with the explicit options.
+    f.service
+        .load_model(
+            "a/b:Q4_K_M",
+            Some(LoadOptions {
+                context_length: 16384,
+                ..LoadOptions::default()
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.service.runtime().state(),
+        RuntimeState::Ready { load_options, .. } if load_options.context_length == 16384
+    ));
+    assert_eq!(f.fake.script.alive.load(Ordering::SeqCst), 1);
+    let _ = GenerationOptions::default();
+}
+
+#[tokio::test]
+async fn chats_survive_a_restart_and_empty_chats_are_pruned() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nido.db");
+    let chat_id;
+    {
+        let db = Arc::new(Database::open(&path).unwrap());
+        installed_models_repo::upsert(&db, &record("a/b:Q4_K_M", 1)).unwrap();
+        let fake = FakeLauncher::default();
+        let runtime = Runtime::new(
+            Arc::new(fake.clone()),
+            RuntimeConfig {
+                health_interval: Duration::from_millis(10),
+                ..RuntimeConfig::default()
+            },
+        );
+        let settings = Arc::new(SettingsService::new(Arc::clone(&db), dir.path()));
+        let service = ChatService::new(
+            Arc::clone(&db),
+            runtime,
+            ModelsService::new(Arc::clone(&db)),
+            settings,
+        );
+        let chat = service
+            .create_chat(Some("a/b:Q4_K_M".into()))
+            .await
+            .unwrap();
+        chat_id = chat.id.clone();
+        service.load_model("a/b:Q4_K_M", None).await.unwrap();
+        let events = Events::default();
+        service
+            .send_message(&chat.id, "remember me", events.sink())
+            .await
+            .unwrap();
+        events.wait_end().await;
+        service
+            .set_chat_options(
+                &chat.id,
+                OptionsPatch {
+                    system_prompt: Some("sys".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        // An empty chat that is never used.
+        let empty = service.create_chat(None).await.unwrap();
+        assert!(service
+            .list_chats()
+            .await
+            .unwrap()
+            .iter()
+            .all(|c| c.id != empty.id));
+        service.unload_model().await;
+    }
+    // "Restart": a new database handle on the same file.
+    let db = Arc::new(Database::open(&path).unwrap());
+    let runtime = Runtime::new(Arc::new(FakeLauncher::default()), RuntimeConfig::default());
+    let settings = Arc::new(SettingsService::new(Arc::clone(&db), dir.path()));
+    let service = ChatService::new(
+        Arc::clone(&db),
+        runtime,
+        ModelsService::new(Arc::clone(&db)),
+        settings,
+    );
+    assert_eq!(service.prune_empty().await.unwrap(), 1);
+    let list = service.list_chats().await.unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].title, "remember me");
+    let chat = service.get_chat(&chat_id).await.unwrap();
+    assert_eq!(chat.messages.len(), 2);
+    assert_eq!(chat.messages[1].content, "Hello world");
+    assert_eq!(chat.options.options.system_prompt.as_deref(), Some("sys"));
+
+    service.rename_chat(&chat_id, "  Renamed  ").await.unwrap();
+    assert_eq!(service.list_chats().await.unwrap()[0].title, "Renamed");
+    assert_eq!(
+        service.rename_chat(&chat_id, " ").await.unwrap_err().code,
+        ErrorCode::InvalidInput
+    );
+    service.delete_chat(&chat_id).await.unwrap();
+    assert!(service.list_chats().await.unwrap().is_empty());
+    assert_eq!(
+        service.get_chat(&chat_id).await.unwrap_err().code,
+        ErrorCode::NotFound
+    );
+}
+
+#[tokio::test]
+async fn new_chats_pick_the_loaded_then_most_recent_model() {
+    let f = fixture();
+    let first = f.service.create_chat(None).await.unwrap();
+    assert!(first.model_id.is_some());
+    f.service.load_model("c/d:Q4_K_M", None).await.unwrap();
+    let chat = f.service.create_chat(None).await.unwrap();
+    assert_eq!(chat.model_id.as_deref(), Some("c/d:Q4_K_M"));
+    assert_eq!(
+        f.service
+            .create_chat(Some("nope".into()))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+    let _ = &f.db;
+}
+
+#[test]
+fn titles_are_truncated_to_fifty_characters() {
+    assert_eq!(title_from("a\n\n b"), "a b");
+    assert_eq!(title_from(&"é".repeat(80)).chars().count(), 50);
+}

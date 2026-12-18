@@ -13,6 +13,8 @@
   import { AppShell } from '#lib/components/layout';
   import { Toaster } from '#lib/components/ui';
   import { applyAppearance } from '#lib/stores/appearance';
+  import { chats } from '#lib/stores/chats.svelte';
+  import { runtime } from '#lib/stores/runtime.svelte';
   import { downloads } from '#lib/stores/downloads.svelte';
   import { hardware } from '#lib/stores/hardware.svelte';
   import { models } from '#lib/stores/models.svelte';
@@ -55,10 +57,19 @@
     newChat: () => void goto(resolve('/')),
     marketplace: () => void goto(resolve('/marketplace/recommended')),
     settings: () => ui.openSettings(),
-    toggleSidebar: () => ui.toggleSidebar()
+    toggleSidebar: () => ui.toggleSidebar(),
+    modelPicker: () => {
+      if (page.url.pathname.startsWith('/chat/')) ui.modelPickerOpen = !ui.modelPickerOpen;
+    }
   };
 
   function run(id: ShortcutId): boolean {
+    // Stopping is only claimed while an answer is streaming, so Esc keeps closing overlays.
+    if (id === 'stopGeneration') {
+      if (!chats.generating) return false;
+      void chats.stop();
+      return true;
+    }
     const action = actions[id];
     if (!action) return false;
     action();
@@ -85,6 +96,8 @@
       void hardware.load();
       void models.refresh();
       void downloads.init();
+      void runtime.init();
+      void chats.refreshList();
     })();
     void onMenuAction((action) => run(menuActions[action])).then((fn) => (unlisten = fn));
     return () => unlisten?.();

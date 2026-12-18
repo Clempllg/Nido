@@ -495,3 +495,54 @@ html[data-native='true'] .sidebar-surface {
   border: 1px solid var(--border);
   text-align: left;
 }
+
+/* ---------- Chat ---------- */
+
+/* Shiki emits both theme colors as variables; the app theme picks one. */
+.nido-code .shiki,
+.nido-code .shiki span {
+  color: var(--shiki-light);
+  background: transparent;
+}
+:root[data-theme='dark'] .nido-code .shiki,
+:root[data-theme='dark'] .nido-code .shiki span {
+  color: var(--shiki-dark);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] .nido-code .shiki,
+  :root[data-theme='system'] .nido-code .shiki span {
+    color: var(--shiki-dark);
+  }
+}
+.nido-code .shiki {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+.nido-code pre {
+  margin: 0;
+}
+.nido-markdown .nido-code pre,
+.nido-markdown .nido-code code {
+  padding: 0;
+  background: transparent;
+}
+
+/* Blinking caret shown before the first token of an answer. */
+.nido-caret {
+  display: inline-block;
+  width: 0.5rem;
+  height: 1rem;
+  border-radius: var(--radius-sm);
+  background: var(--fg-secondary);
+  animation: nido-caret-blink 1s steps(2, start) infinite;
+}
+@keyframes nido-caret-blink {
+  to {
+    visibility: hidden;
+  }
+}
+:root[data-reduce-motion='true'] .nido-caret {
+  animation: none;
+}
