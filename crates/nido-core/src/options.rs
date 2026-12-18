@@ -10,6 +10,13 @@ use crate::settings::{
     DefaultPreset, EngineSettings, FlashAttentionSetting, GpuLayersSetting, ThreadsSetting,
 };
 
+/// Largest accepted top-k (the Options panel stops at 200).
+const MAX_TOP_K: u32 = 1000;
+
+/// Context length bounds (same as the Engine settings).
+const MIN_CONTEXT: u32 = 512;
+const MAX_CONTEXT: u32 = 1_048_576;
+
 /// Sampling presets. `Custom` means "values edited by hand".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -155,19 +162,23 @@ impl OptionsPatch {
             base.min_p = p.min_p;
             base.repeat_penalty = p.repeat_penalty;
         }
-        if let Some(v) = self.temperature {
+        // Values come from the UI and from stored JSON: keep them in the ranges llama.cpp
+        // accepts (the Options panel uses the same bounds). Non-finite numbers are ignored.
+        let finite =
+            |v: Option<f32>, lo: f32, hi: f32| v.filter(|v| v.is_finite()).map(|v| v.clamp(lo, hi));
+        if let Some(v) = finite(self.temperature, 0.0, 2.0) {
             base.temperature = v;
         }
-        if let Some(v) = self.top_p {
+        if let Some(v) = finite(self.top_p, 0.0, 1.0) {
             base.top_p = v;
         }
         if let Some(v) = self.top_k {
-            base.top_k = v;
+            base.top_k = v.min(MAX_TOP_K);
         }
-        if let Some(v) = self.min_p {
+        if let Some(v) = finite(self.min_p, 0.0, 1.0) {
             base.min_p = v;
         }
-        if let Some(v) = self.repeat_penalty {
+        if let Some(v) = finite(self.repeat_penalty, 0.5, 2.0) {
             base.repeat_penalty = v;
         }
         if let Some(v) = &self.system_prompt {
@@ -373,7 +384,9 @@ impl LoadOptions {
     pub fn to_args(&self, performance_cores: Option<u32>) -> Vec<String> {
         let mut args = vec![
             "-c".to_string(),
-            self.context_length.to_string(),
+            self.context_length
+                .clamp(MIN_CONTEXT, MAX_CONTEXT)
+                .to_string(),
             "-ngl".to_string(),
             match self.gpu_layers {
                 GpuLayers::All => "all".to_string(),
@@ -488,6 +501,27 @@ mod tests {
             custom.to_args(Some(6)).join(" "),
             "-c 4096 -ngl 12 -fa off -t 2 -b 512"
         );
+    }
+
+    #[test]
+    fn out_of_range_values_are_clamped_and_non_finite_ignored() {
+        let mut o = GenerationOptions::default();
+        OptionsPatch {
+            temperature: Some(50.0),
+            top_p: Some(-1.0),
+            top_k: Some(u32::MAX),
+            min_p: Some(f32::NAN),
+            repeat_penalty: Some(f32::INFINITY),
+            ..Default::default()
+        }
+        .apply(&mut o, Preset::Balanced);
+        assert_eq!((o.temperature, o.top_p, o.top_k), (2.0, 0.0, 1000));
+        assert_eq!((o.min_p, o.repeat_penalty), (0.05, 1.10));
+        let huge = LoadOptions {
+            context_length: 0,
+            ..LoadOptions::default()
+        };
+        assert_eq!(huge.to_args(None)[1], "512");
     }
 
     #[test]

@@ -11,10 +11,12 @@ pub fn render(
     messages: &[Message],
     model_name: &dyn Fn(&Option<String>) -> Option<String>,
 ) -> String {
-    let title = if chat.title.trim().is_empty() {
+    // One line only, so a title cannot inject Markdown headings or blocks.
+    let flat_title = chat.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = if flat_title.is_empty() {
         "Untitled chat"
     } else {
-        chat.title.trim()
+        flat_title.as_str()
     };
     let mut out = format!("# {title}\n");
     for m in messages {
@@ -145,6 +147,12 @@ mod tests {
         assert!(md.contains("thinking\n\n</details>\n\nHi!\n"));
         assert!(md.contains("*Switched to Model D*"));
         assert!(md.trim_end().ends_with("Again"));
+    }
+
+    #[test]
+    fn multi_line_titles_stay_on_one_line() {
+        let md = render(&chat("a\n## injected"), &[], &|_| None);
+        assert!(md.starts_with("# a ## injected\n"));
     }
 
     #[test]
