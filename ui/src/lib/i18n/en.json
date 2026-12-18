@@ -124,7 +124,22 @@
       "s1": "Reading your message…",
       "s2": "Working through it…",
       "s3": "Weighing the options…",
-      "s4": "Drafting a reply…"
+      "s4": "Drafting a reply…",
+      "s5": "Connecting the dots…",
+      "s6": "Turning it over…",
+      "s7": "Chasing a thought…",
+      "s8": "Piecing it together…",
+      "s9": "Mulling it over…",
+      "s10": "Following the thread…",
+      "s11": "Sketching an answer…",
+      "s12": "Checking my reasoning…",
+      "s13": "Gathering my thoughts…",
+      "s14": "Untangling the question…",
+      "s15": "Finding the right words…",
+      "s16": "Sleeping on it…",
+      "s17": "Doing the mental math…",
+      "s18": "Looking at it from every angle…",
+      "s19": "Warming up the neurons…"
     },
     "reasoning": {
       "live": "Thinking…",

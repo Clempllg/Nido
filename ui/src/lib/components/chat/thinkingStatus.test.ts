@@ -3,9 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { thinkingStates } from '#lib/motion';
 import ThinkingStatus from './ThinkingStatus.svelte';
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
-const visible = (container: HTMLElement) =>
+const current = (container: HTMLElement) =>
   [...container.querySelectorAll('.nido-think-text')].map((n) => n.getAttribute('data-text'));
 
 describe('ThinkingStatus', () => {
@@ -17,18 +20,37 @@ describe('ThinkingStatus', () => {
     }
   });
 
-  it('moves to the next state after each hold', async () => {
+  it('shows a different phrase after each hold, never the same twice in a row', async () => {
     vi.useFakeTimers();
     const { container } = render(ThinkingStatus);
-    expect(visible(container)).toContain('Thinking…');
-    await vi.advanceTimersByTimeAsync(thinkingStates.hold);
-    expect(visible(container)).toContain('Reading your message…');
-    await vi.advanceTimersByTimeAsync(thinkingStates.hold);
-    expect(visible(container)).toContain('Working through it…');
+    let previous: string | null | undefined = current(container)[0];
+    const seen = new Set<string | null | undefined>([previous]);
+    for (let i = 0; i < 30; i++) {
+      await vi.advanceTimersByTimeAsync(thinkingStates.hold);
+      const now = current(container).at(-1);
+      expect(now).not.toBe(previous);
+      seen.add(now);
+      previous = now;
+    }
+    expect(seen.size).toBeGreaterThan(10);
   });
 
-  it('keeps the box as wide as the longest state', () => {
+  it('shows every phrase once before repeating any', async () => {
+    vi.useFakeTimers();
     const { container } = render(ThinkingStatus);
-    expect(container.querySelector('.nido-think-sizer')?.textContent).toBe('Reading your message…');
+    const first = current(container)[0];
+    const round = new Set<string | null | undefined>([first]);
+    for (let i = 0; i < 19; i++) {
+      await vi.advanceTimersByTimeAsync(thinkingStates.hold);
+      round.add(current(container).at(-1));
+    }
+    expect(round.size).toBe(20);
+  });
+
+  it('keeps the box as wide as the longest phrase', () => {
+    const { container } = render(ThinkingStatus);
+    expect(container.querySelector('.nido-think-sizer')?.textContent).toBe(
+      'Looking at it from every angle…'
+    );
   });
 });
