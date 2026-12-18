@@ -459,6 +459,9 @@
       "openLogs": "Open logs folder",
       "notices": "Third-party notices",
       "viewNotices": "View notices",
+      "noticesDescription": "Licenses of the software bundled with Nido.",
+      "noticesLoading": "Loading notices…",
+      "noticesError": "The notices could not be loaded.",
       "logsOpenFailed": "The logs folder could not be opened."
     },
     "models": {

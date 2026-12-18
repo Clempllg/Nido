@@ -22,3 +22,8 @@ export async function openExternal(url: string): Promise<void> {
 export function openLogsFolder(): Promise<void> {
   return call<void>('open_logs_folder');
 }
+
+/** Returns the text of the bundled third-party notices. */
+export function readThirdPartyNotices(): Promise<string> {
+  return call<string>('read_third_party_notices');
+}

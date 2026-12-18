@@ -149,6 +149,7 @@ pub fn run() {
             commands::chats::save_chat_markdown,
             commands::chats::search_chats,
             commands::system::open_logs_folder,
+            commands::system::read_third_party_notices,
             commands::settings::get_settings,
             commands::settings::update_settings,
         ])

@@ -209,6 +209,8 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       return mockEstimateInstalled(optionalNumber(args?.contextLength)) as T;
     case 'open_logs_folder':
       return undefined as T;
+    case 'read_third_party_notices':
+      return '# Third-party notices\n\nPreview build: the full notices ship with the app.' as T;
     case 'stop_generation':
       mockStopGeneration(String(args?.chatId));
       return undefined as T;
