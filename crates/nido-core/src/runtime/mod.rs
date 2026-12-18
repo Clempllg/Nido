@@ -106,6 +106,11 @@ impl Runtime {
     pub fn new(launcher: Arc<dyn ServerLauncher>, config: RuntimeConfig) -> Self {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(5))
+            // Servers are on this Mac or the local network: never route them through a system
+            // proxy, and never follow a redirect (it would resend the conversation and the
+            // API key elsewhere).
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap_or_default();
         Self {

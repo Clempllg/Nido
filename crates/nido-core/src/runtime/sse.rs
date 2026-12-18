@@ -5,18 +5,30 @@
 
 use serde::Deserialize;
 
+/// Most bytes kept while waiting for the end of an event. A token delta is a few bytes, so a
+/// server that exceeds this without ever ending an event is broken or hostile.
+pub const MAX_PENDING_BYTES: usize = 8 * 1024 * 1024;
+
 /// Incremental SSE decoder: feed bytes, get complete `data:` payloads.
 #[derive(Debug, Default)]
 pub struct SseParser {
     buf: Vec<u8>,
+    /// Bytes of `buf` already searched for an event end (avoids rescanning on every push).
+    scanned: usize,
 }
 
 impl SseParser {
+    /// Bytes received but not yet part of a complete event.
+    pub fn pending_bytes(&self) -> usize {
+        self.buf.len()
+    }
+
     /// Appends bytes and returns the payloads of every completed event.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<String> {
         self.buf.extend_from_slice(bytes);
         let mut events = Vec::new();
-        while let Some((end, sep)) = find_event_end(&self.buf) {
+        while let Some((end, sep)) = find_event_end(&self.buf, self.scanned) {
+            self.scanned = 0;
             let raw: Vec<u8> = self.buf.drain(..end + sep).collect();
             let text = String::from_utf8_lossy(&raw[..end]);
             let data: Vec<&str> = text
@@ -28,13 +40,16 @@ impl SseParser {
                 events.push(data.join("\n"));
             }
         }
+        // A separator is at most 4 bytes long: it may straddle the next push.
+        self.scanned = self.buf.len().saturating_sub(3);
         events
     }
 }
 
-/// Position of the first blank line (`\n\n` or `\r\n\r\n`) and the separator length.
-fn find_event_end(buf: &[u8]) -> Option<(usize, usize)> {
-    (0..buf.len()).find_map(|i| {
+/// Position of the first blank line (`\n\n` or `\r\n\r\n`) at or after `from`, and the
+/// separator length.
+fn find_event_end(buf: &[u8], from: usize) -> Option<(usize, usize)> {
+    (from..buf.len()).find_map(|i| {
         if buf[i..].starts_with(b"\n\n") {
             Some((i, 2))
         } else if buf[i..].starts_with(b"\r\n\r\n") {
@@ -156,6 +171,18 @@ mod tests {
         let out = p.push(b"\ndata: [DO");
         assert_eq!(out, vec!["{\"a\":1}"]);
         assert_eq!(p.push(b"NE]\r\n\r\n"), vec!["[DONE]"]);
+    }
+
+    #[test]
+    fn reports_pending_bytes_and_finds_separators_split_across_pushes() {
+        let mut p = SseParser::default();
+        assert!(p.push(b"data: x\r\n\r").is_empty());
+        assert_eq!(p.pending_bytes(), 10);
+        assert_eq!(p.push(b"\n"), vec!["x"]);
+        assert_eq!(p.pending_bytes(), 0);
+        assert!(p.push(&vec![b'a'; 1000]).is_empty());
+        assert!(p.push(&vec![b'a'; 1000]).is_empty());
+        assert_eq!(p.pending_bytes(), 2000);
     }
 
     #[test]

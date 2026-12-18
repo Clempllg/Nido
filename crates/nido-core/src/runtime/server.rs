@@ -273,6 +273,23 @@ async fn terminate(child: &mut tokio::process::Child, pid: u32, grace: Duration)
     }
 }
 
+/// True when a process command line is a `llama-server` started by [`ProcessLauncher`]. A pid
+/// recorded in the pid file may have been reused, possibly by a `llama-server` the user runs
+/// themselves, which must be left alone: only Nido's flags identify ours.
+fn is_nido_server_command(command: &str) -> bool {
+    let mut words = command.split_whitespace();
+    let program = words.next().unwrap_or_default();
+    let is_llama = program
+        .rsplit('/')
+        .next()
+        .is_some_and(|n| n.starts_with("llama-server"));
+    let args: Vec<&str> = words.collect();
+    is_llama
+        && ["--api-key", "--no-webui", "--jinja"]
+            .iter()
+            .all(|flag| args.contains(flag))
+}
+
 /// Kills a `llama-server` left behind by a previous run (recorded in `pid_file`).
 /// Returns true when a process was killed.
 pub async fn kill_stale_server(pid_file: &Path) -> bool {
@@ -285,13 +302,13 @@ pub async fn kill_stale_server(pid_file: &Path) -> bool {
     };
     // Make sure the pid still belongs to a llama-server before killing it.
     let Ok(out) = Command::new("/bin/ps")
-        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .args(["-p", &pid.to_string(), "-o", "command="])
         .output()
         .await
     else {
         return false;
     };
-    if !String::from_utf8_lossy(&out.stdout).contains("llama-server") {
+    if !is_nido_server_command(&String::from_utf8_lossy(&out.stdout)) {
         return false;
     }
     let _ = Command::new("/bin/kill")
@@ -368,6 +385,27 @@ mod tests {
             launcher.launch(spec).await,
             Err(RuntimeError::Spawn(_))
         ));
+    }
+
+    #[test]
+    fn only_nido_started_servers_count_as_stale() {
+        let launcher = ProcessLauncher::new(PathBuf::from("/x/llama-server"), None);
+        let spec = LaunchSpec {
+            model_path: PathBuf::from("/m/a.gguf"),
+            load_options: LoadOptions::default(),
+        };
+        let ours = format!(
+            "/Applications/Nido.app/Contents/MacOS/llama-server {}",
+            launcher.args(&spec, 5555, "k").join(" ")
+        );
+        assert!(is_nido_server_command(&ours));
+        assert!(!is_nido_server_command(
+            "/opt/homebrew/bin/llama-server -m x.gguf --port 8080"
+        ));
+        assert!(!is_nido_server_command(
+            "/usr/bin/vim --api-key --no-webui --jinja"
+        ));
+        assert!(!is_nido_server_command(""));
     }
 
     #[test]

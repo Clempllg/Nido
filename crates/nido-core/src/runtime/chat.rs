@@ -6,7 +6,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 
 use super::server::Endpoint;
-use super::sse::{parse_payload, ChunkInfo, Payload, SseParser};
+use super::sse::{parse_payload, ChunkInfo, Payload, SseParser, MAX_PENDING_BYTES};
 use super::RuntimeError;
 use crate::options::GenerationOptions;
 
@@ -92,6 +92,21 @@ impl ChatRequest {
     }
 }
 
+/// At most this many bytes of an error response are read (only a short excerpt is shown).
+const ERROR_BODY_LIMIT: usize = 8 * 1024;
+
+/// Reads the start of an error body without trusting the server to keep it short.
+async fn read_error_body(mut response: reqwest::Response) -> String {
+    let mut body = Vec::new();
+    while body.len() < ERROR_BODY_LIMIT {
+        match response.chunk().await {
+            Ok(Some(bytes)) => body.extend_from_slice(&bytes),
+            _ => break,
+        }
+    }
+    String::from_utf8_lossy(&body).into_owned()
+}
+
 /// One step of a streaming answer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StreamItem {
@@ -167,7 +182,7 @@ impl ChatStream {
                     "HTTP {status}: image request rejected"
                 )));
             }
-            let body = response.text().await.unwrap_or_default();
+            let body = read_error_body(response).await;
             let snippet: String = body.chars().take(300).collect();
             return Err(RuntimeError::Generation(format!(
                 "HTTP {status}: {snippet}"
@@ -203,6 +218,11 @@ impl ChatStream {
                     for data in self.parser.push(&bytes) {
                         self.handle(&data)?;
                     }
+                    if self.parser.pending_bytes() > MAX_PENDING_BYTES {
+                        return Err(RuntimeError::Generation(
+                            "the server sent an oversized stream event".into(),
+                        ));
+                    }
                 }
                 Ok(None) => {
                     // Connection closed without `[DONE]`: treat what we have as complete only
@@ -219,6 +239,10 @@ impl ChatStream {
     }
 
     fn handle(&mut self, data: &str) -> Result<(), RuntimeError> {
+        if self.finished {
+            // Anything after `[DONE]` is ignored: `Done` must stay the last item.
+            return Ok(());
+        }
         match parse_payload(data).map_err(|e| RuntimeError::Generation(e.to_string()))? {
             Payload::Done => {
                 self.finish();
