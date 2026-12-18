@@ -2,11 +2,11 @@
 //!
 //! This crate must never depend on Tauri; `src-tauri` is a thin adapter on top of it.
 
+pub mod catalog;
 pub mod error;
 pub mod estimate;
 pub mod gguf;
 pub mod hardware;
-pub mod hf;
 pub mod settings;
 pub mod storage;
 

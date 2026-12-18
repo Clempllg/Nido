@@ -12,6 +12,8 @@ export { default as ProgressRing } from './ProgressRing.svelte';
 export { default as SegmentedControl } from './SegmentedControl.svelte';
 export { default as Select } from './Select.svelte';
 export { default as Skeleton } from './Skeleton.svelte';
+export { default as SlideOver } from './SlideOver.svelte';
+export { default as SlideOverTitle } from './SlideOverTitle.svelte';
 export { default as Slider } from './Slider.svelte';
 export { default as Switch } from './Switch.svelte';
 export { default as Toast } from './Toast.svelte';

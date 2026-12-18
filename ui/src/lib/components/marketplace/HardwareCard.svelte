@@ -1,0 +1,46 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { Cpu } from '@lucide/svelte';
+  import { t } from '#lib/i18n/t';
+  import { hardware } from '#lib/stores/hardware.svelte';
+  import { formatBytes, formatMemory } from '#lib/utils/format';
+  import { Card, Skeleton } from '../ui';
+
+  onMount(() => {
+    void hardware.load();
+  });
+
+  const summary = $derived.by(() => {
+    const p = hardware.profile;
+    if (!p) return '';
+    const params = {
+      machine: p.machineName,
+      chip: p.chipName,
+      memory: formatMemory(p.totalMemoryBytes),
+      usable: formatBytes(p.gpuWorkingSetBytes)
+    };
+    return p.memoryBandwidthGbps === null
+      ? t('marketplace.hardware.summaryNoBandwidth', params)
+      : t('marketplace.hardware.summary', {
+          ...params,
+          bandwidth: Math.round(p.memoryBandwidthGbps)
+        });
+  });
+</script>
+
+<Card class="flex items-center gap-3" aria-label={t('marketplace.hardware.title')}>
+  <div
+    class="flex size-10 shrink-0 items-center justify-center rounded-md bg-accent-subtle text-accent-text"
+  >
+    <Cpu class="size-5" aria-hidden="true" />
+  </div>
+  <div class="min-w-0 flex-1">
+    <h2 class="text-sm font-semibold text-fg">{t('marketplace.hardware.title')}</h2>
+    {#if hardware.profile}
+      <p class="text-sm text-fg-secondary" data-selectable>{summary}</p>
+    {:else}
+      <Skeleton class="mt-1 h-4 w-3/4" />
+      <span class="sr-only">{t('marketplace.hardware.loading')}</span>
+    {/if}
+  </div>
+</Card>

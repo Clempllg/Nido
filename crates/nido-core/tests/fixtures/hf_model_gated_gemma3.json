@@ -1,0 +1,104 @@
+{
+ "_id": "67d1f1f08dbf13ec3de1e1fd",
+ "id": "google/gemma-3-4b-it-qat-q4_0-gguf",
+ "private": false,
+ "pipeline_tag": "image-text-to-text",
+ "tags": [
+  "gguf",
+  "gemma3",
+  "gemma",
+  "google",
+  "image-text-to-text",
+  "arxiv:1905.07830",
+  "arxiv:1905.10044",
+  "arxiv:1911.11641",
+  "arxiv:1904.09728",
+  "arxiv:1705.03551",
+  "arxiv:1911.01547",
+  "arxiv:1907.10641",
+  "arxiv:1903.00161",
+  "arxiv:2009.03300",
+  "arxiv:2304.06364",
+  "arxiv:2103.03874",
+  "arxiv:2110.14168",
+  "arxiv:2311.12022",
+  "arxiv:2108.07732",
+  "arxiv:2107.03374",
+  "arxiv:2210.03057",
+  "arxiv:2106.03193",
+  "arxiv:1910.11856",
+  "arxiv:2502.12404",
+  "arxiv:2502.21228",
+  "arxiv:2404.16816",
+  "arxiv:2104.12756",
+  "arxiv:2311.16502",
+  "arxiv:2203.10244",
+  "arxiv:2404.12390",
+  "arxiv:1810.12440",
+  "arxiv:1908.02660",
+  "arxiv:2312.11805",
+  "base_model:google/gemma-3-4b-it",
+  "base_model:quantized:google/gemma-3-4b-it",
+  "license:gemma",
+  "endpoints_compatible",
+  "region:us",
+  "conversational"
+ ],
+ "downloads": 1306,
+ "likes": 353,
+ "modelId": "google/gemma-3-4b-it-qat-q4_0-gguf",
+ "author": "google",
+ "sha": "15f73f5eee9c28f53afefef5723e29680c2fc78a",
+ "lastModified": "2025-04-11T00:58:36.000Z",
+ "gated": "manual",
+ "disabled": false,
+ "model-index": null,
+ "config": {},
+ "cardData": {
+  "base_model": "google/gemma-3-4b-it",
+  "license": "gemma",
+  "tags": [
+   "gemma3",
+   "gemma",
+   "google"
+  ],
+  "pipeline_tag": "image-text-to-text"
+ },
+ "gguf": {
+  "total": 3880099328,
+  "architecture": "gemma3",
+  "context_length": 131072,
+  "chat_template": "<trimmed>",
+  "bos_token": "<bos>",
+  "eos_token": "<eos>",
+  "totalFileSize": 3155051328
+ },
+ "siblings": [
+  {
+   "rfilename": ".gitattributes"
+  },
+  {
+   "rfilename": "README.md"
+  },
+  {
+   "rfilename": "gemma-3-4b-it-q4_0.gguf"
+  },
+  {
+   "rfilename": "mmproj-model-f16-4B.gguf"
+  }
+ ],
+ "spaces": [
+  "NatLibFi/Caption-Annif-Demo",
+  "AlphaPhoenix/MATRIX",
+  "ujwal55/Synopsis-Scorer",
+  "DipakKuma/My-Gemma-Chatbot",
+  "notvenkatdasari/ideology-rag",
+  "al-fariqy/gemma-3-4b-it-qat",
+  "JiiKettunen/Caption-Annif-Demo-MV",
+  "Leon4gr45/fable5-inference"
+ ],
+ "createdAt": "2025-03-12T20:43:28.000Z",
+ "usedStorage": 10316405088,
+ "hashAlgorithm": "sha1",
+ "storageVersion": 1
+}

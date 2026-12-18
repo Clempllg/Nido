@@ -1,0 +1,847 @@
+//! Hugging Face HTTP client and response parsing (SPEC §4.4).
+//!
+//! Response shapes were verified against the real API; recorded responses live in
+//! `tests/fixtures/`. At most [`MAX_CONCURRENT_REQUESTS`] requests are in flight and `429`
+//! responses are retried with exponential backoff and jitter.
+
+use std::fmt;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::Deserialize;
+use serde_json::Value;
+use tokio::sync::Semaphore;
+
+use super::models::{GgufFile, ModelSummary, QuantVariant, SearchQuery};
+use crate::estimate::Quant;
+use crate::gguf::parse_split;
+
+/// Default Hugging Face base URL.
+pub const HF_BASE_URL: &str = "https://huggingface.co";
+/// Maximum number of concurrent Hugging Face requests (SPEC §4.4).
+pub const MAX_CONCURRENT_REQUESTS: usize = 4;
+/// Default page size of a search.
+pub const DEFAULT_PAGE_SIZE: u32 = 30;
+/// Maximum page size of a search.
+pub const MAX_PAGE_SIZE: u32 = 100;
+/// README bytes kept (larger files are truncated).
+pub const MAX_README_BYTES: usize = 256 * 1024;
+/// Maximum number of pages followed when listing a repository tree.
+const MAX_TREE_PAGES: usize = 5;
+
+/// Errors raised by the Hugging Face client.
+#[derive(Debug, thiserror::Error)]
+pub enum HfError {
+    /// The network is unreachable (connection refused, DNS failure, timeout).
+    #[error("network unavailable: {0}")]
+    Offline(String),
+    /// Other transport error.
+    #[error("network error: {0}")]
+    Network(reqwest::Error),
+    /// The repository does not exist.
+    #[error("repository `{0}` not found")]
+    NotFound(String),
+    /// The repository is gated or private (Hugging Face answers 401 for unknown repos too).
+    #[error("repository `{0}` requires authentication")]
+    Unauthorized(String),
+    /// Hugging Face kept answering 429 after all retries.
+    #[error("rate limited by Hugging Face")]
+    RateLimited,
+    /// Any other unexpected HTTP status.
+    #[error("unexpected HTTP status {0}")]
+    Status(u16),
+    /// The response could not be parsed.
+    #[error("invalid response: {0}")]
+    Parse(String),
+}
+
+impl From<reqwest::Error> for HfError {
+    fn from(e: reqwest::Error) -> Self {
+        if e.is_connect() || e.is_timeout() || e.is_request() {
+            HfError::Offline(e.to_string())
+        } else {
+            HfError::Network(e)
+        }
+    }
+}
+
+impl HfError {
+    /// Whether serving cached data is the right fallback for this error.
+    pub fn is_transient(&self) -> bool {
+        matches!(
+            self,
+            HfError::Offline(_) | HfError::Network(_) | HfError::RateLimited
+        ) || matches!(self, HfError::Status(s) if *s >= 500)
+    }
+}
+
+/// Backoff policy for `429` and `5xx` answers.
+#[derive(Debug, Clone, Copy)]
+pub struct RetryPolicy {
+    /// Retries after the first attempt.
+    pub max_retries: u32,
+    /// Delay before the first retry; doubled each time, plus up to 50 % jitter.
+    pub base_delay: Duration,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self {
+            max_retries: 4,
+            base_delay: Duration::from_millis(500),
+        }
+    }
+}
+
+impl RetryPolicy {
+    fn delay(&self, attempt: u32, retry_after: Option<Duration>) -> Duration {
+        let exp = self.base_delay.saturating_mul(1u32 << attempt.min(8));
+        let jitter_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| u64::from(d.subsec_nanos()))
+            .unwrap_or(0)
+            % (u64::try_from(exp.as_millis() / 2).unwrap_or(0) + 1);
+        let computed = exp + Duration::from_millis(jitter_ms);
+        retry_after
+            .map_or(computed, |r| r.max(computed))
+            .min(Duration::from_secs(30))
+    }
+}
+
+/// Hugging Face client. The optional token is only ever sent as an `Authorization`
+/// header; it is never logged and is redacted from `Debug`.
+#[derive(Clone)]
+pub struct HfClient {
+    http: reqwest::Client,
+    base_url: String,
+    token: Option<String>,
+    user_agent: String,
+    permits: Arc<Semaphore>,
+    retry: RetryPolicy,
+}
+
+impl fmt::Debug for HfClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HfClient")
+            .field("base_url", &self.base_url)
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Raw body plus the `next` cursor/URL from the `Link` header.
+struct Fetched {
+    body: String,
+    next_url: Option<String>,
+}
+
+impl HfClient {
+    /// Creates a client against `https://huggingface.co`.
+    pub fn new(token: Option<String>) -> Result<Self, HfError> {
+        Self::with_base_url(HF_BASE_URL, token)
+    }
+
+    /// Creates a client against a custom base URL (tests).
+    pub fn with_base_url(base_url: &str, token: Option<String>) -> Result<Self, HfError> {
+        Ok(Self {
+            http: reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(30))
+                .build()?,
+            base_url: base_url.trim_end_matches('/').to_string(),
+            token,
+            user_agent: user_agent(),
+            permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
+            retry: RetryPolicy::default(),
+        })
+    }
+
+    /// Replaces the retry policy (tests use tiny delays).
+    pub fn with_retry_policy(mut self, retry: RetryPolicy) -> Self {
+        self.retry = retry;
+        self
+    }
+
+    /// The `User-Agent` sent with every request.
+    pub fn user_agent(&self) -> &str {
+        &self.user_agent
+    }
+
+    /// The token, for callers that need to forward it to a ranged GGUF read.
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+
+    /// Shared limiter so that ranged GGUF reads count against the same 4-request budget.
+    pub fn permits(&self) -> Arc<Semaphore> {
+        Arc::clone(&self.permits)
+    }
+
+    /// `GET {base}/{repo_id}/resolve/main/{path}`.
+    pub fn resolve_url(&self, repo_id: &str, path: &str) -> String {
+        format!(
+            "{}/{repo_id}/resolve/main/{}",
+            self.base_url,
+            encode_path(path)
+        )
+    }
+
+    /// `GET {base}/{repo_id}` (the model page).
+    pub fn page_url(&self, repo_id: &str) -> String {
+        format!("{}/{repo_id}", self.base_url)
+    }
+
+    async fn get(&self, url: &str, query: &[(&str, String)]) -> Result<(u16, Fetched), HfError> {
+        let mut attempt = 0;
+        loop {
+            let _permit = self
+                .permits
+                .acquire()
+                .await
+                .map_err(|e| HfError::Offline(e.to_string()))?;
+            let full_url = if query.is_empty() {
+                url.to_string()
+            } else {
+                format!("{url}?{}", encode_query(query))
+            };
+            let mut req = self
+                .http
+                .get(full_url)
+                .header(reqwest::header::USER_AGENT, &self.user_agent);
+            if let Some(t) = &self.token {
+                req = req.bearer_auth(t);
+            }
+            let resp = req.send().await?;
+            let status = resp.status().as_u16();
+            let retryable = status == 429 || (500..=504).contains(&status) && status != 501;
+            if retryable && attempt < self.retry.max_retries {
+                let retry_after = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .map(Duration::from_secs);
+                drop(_permit);
+                tokio::time::sleep(self.retry.delay(attempt, retry_after)).await;
+                attempt += 1;
+                continue;
+            }
+            let next_url = resp
+                .headers()
+                .get(reqwest::header::LINK)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_link_next);
+            let body = if status == 200 {
+                resp.text().await?
+            } else {
+                String::new()
+            };
+            return Ok((status, Fetched { body, next_url }));
+        }
+    }
+
+    /// Searches GGUF repositories. Returns the page and the cursor of the next one.
+    pub async fn search(
+        &self,
+        q: &SearchQuery,
+    ) -> Result<(Vec<ModelSummary>, Option<String>), HfError> {
+        let limit = q.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
+        let mut query: Vec<(&str, String)> = vec![("filter", "gguf".into())];
+        if let Some(task) = q.task.as_deref().filter(|t| !t.is_empty()) {
+            query.push(("pipeline_tag", task.to_string()));
+        }
+        let text = q.query.trim();
+        if !text.is_empty() {
+            query.push(("search", text.to_string()));
+        }
+        query.push(("sort", q.sort.hf_param().to_string()));
+        query.push(("direction", "-1".into()));
+        query.push(("limit", limit.to_string()));
+        for field in SEARCH_EXPAND {
+            query.push(("expand[]", (*field).to_string()));
+        }
+        if let Some(c) = q.cursor.as_deref().filter(|c| !c.is_empty()) {
+            query.push(("cursor", c.to_string()));
+        }
+        let (status, fetched) = self
+            .get(&format!("{}/api/models", self.base_url), &query)
+            .await?;
+        match status {
+            200 => Ok((
+                parse_search(&fetched.body)?,
+                fetched.next_url.as_deref().and_then(extract_cursor),
+            )),
+            401 | 403 => Err(HfError::Unauthorized("search".into())),
+            429 => Err(HfError::RateLimited),
+            other => Err(HfError::Status(other)),
+        }
+    }
+
+    /// `GET /api/models/{repo_id}`.
+    pub async fn model_info(&self, repo_id: &str) -> Result<RepoInfo, HfError> {
+        let (status, fetched) = self
+            .get(&format!("{}/api/models/{repo_id}", self.base_url), &[])
+            .await?;
+        match status {
+            200 => parse_model_info(&fetched.body),
+            404 => Err(HfError::NotFound(repo_id.to_string())),
+            401 | 403 => Err(HfError::Unauthorized(repo_id.to_string())),
+            429 => Err(HfError::RateLimited),
+            other => Err(HfError::Status(other)),
+        }
+    }
+
+    /// Lists the GGUF quantizations of a repository (follows tree pagination).
+    pub async fn list_quants(&self, repo_id: &str) -> Result<Vec<QuantVariant>, HfError> {
+        let mut url = format!(
+            "{}/api/models/{repo_id}/tree/main?recursive=true",
+            self.base_url
+        );
+        let mut entries: Vec<Value> = Vec::new();
+        for _ in 0..MAX_TREE_PAGES {
+            let (status, fetched) = self.get(&url, &[]).await?;
+            match status {
+                200 => {}
+                404 => return Err(HfError::NotFound(repo_id.to_string())),
+                401 | 403 => return Err(HfError::Unauthorized(repo_id.to_string())),
+                429 => return Err(HfError::RateLimited),
+                other => return Err(HfError::Status(other)),
+            }
+            let page: Vec<Value> =
+                serde_json::from_str(&fetched.body).map_err(|e| HfError::Parse(e.to_string()))?;
+            entries.extend(page);
+            match fetched.next_url {
+                Some(next) => url = next,
+                None => break,
+            }
+        }
+        parse_tree_entries(entries)
+    }
+
+    /// `GET /{repo_id}/raw/main/README.md` without the YAML front matter; `None` if absent.
+    pub async fn readme(&self, repo_id: &str) -> Result<Option<String>, HfError> {
+        let (status, fetched) = self
+            .get(
+                &format!("{}/{repo_id}/raw/main/README.md", self.base_url),
+                &[],
+            )
+            .await?;
+        match status {
+            200 => Ok(Some(strip_front_matter(truncate_utf8(
+                &fetched.body,
+                MAX_README_BYTES,
+            )))),
+            404 | 401 | 403 => Ok(None),
+            429 => Err(HfError::RateLimited),
+            other => Err(HfError::Status(other)),
+        }
+    }
+}
+
+/// Fields requested in search results (the default response omits most of them).
+const SEARCH_EXPAND: &[&str] = &[
+    "author",
+    "downloads",
+    "likes",
+    "lastModified",
+    "gated",
+    "tags",
+    "pipeline_tag",
+];
+
+fn user_agent() -> String {
+    format!(
+        "Nido/{} (+{})",
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_REPOSITORY")
+    )
+}
+
+/// Percent-encodes everything except unreserved characters (and `/` when `keep_slash`).
+fn percent_encode(input: &str, keep_slash: bool) -> String {
+    let mut out = String::new();
+    for b in input.bytes() {
+        if b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'_' | b'.' | b'~')
+            || (keep_slash && b == b'/')
+        {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Percent-encodes a repository path (keeps `/`).
+fn encode_path(path: &str) -> String {
+    percent_encode(path, true)
+}
+
+fn encode_query(query: &[(&str, String)]) -> String {
+    query
+        .iter()
+        .map(|(k, v)| format!("{}={}", percent_encode(k, false), percent_encode(v, false)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+fn truncate_utf8(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// Removes a leading `---` YAML block (the model card header).
+pub fn strip_front_matter(readme: &str) -> String {
+    let trimmed = readme.trim_start_matches('\u{feff}');
+    if let Some(rest) = trimmed.strip_prefix("---") {
+        if let Some(end) = rest.find("\n---") {
+            let after = &rest[end + 4..];
+            return after.trim_start_matches(['\r', '\n']).to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if let Some(v) = s
+                .get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+            {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// URL of the `rel="next"` entry of a `Link` header.
+pub fn parse_link_next(header: &str) -> Option<String> {
+    header.split(',').find_map(|part| {
+        let part = part.trim();
+        if !part.contains("rel=\"next\"") {
+            return None;
+        }
+        let start = part.find('<')? + 1;
+        let end = part.find('>')?;
+        Some(part[start..end].to_string())
+    })
+}
+
+/// Value of the `cursor` query parameter of a URL, percent-decoded.
+pub fn extract_cursor(url: &str) -> Option<String> {
+    let query = url.split_once('?')?.1;
+    query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("cursor="))
+        .map(percent_decode)
+}
+
+/// Parses `5B`, `0.5B`, `135M` out of a repository name. Returns `(label, billions)`.
+pub fn parse_size_from_name(name: &str) -> Option<(String, f64)> {
+    let bytes = name.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let boundary_before =
+            i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'.';
+        if bytes[i].is_ascii_digit() && boundary_before {
+            let mut j = i;
+            while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b'.') {
+                j += 1;
+            }
+            if let Some(&unit) = bytes.get(j) {
+                let after = bytes.get(j + 1);
+                let boundary_after = after.map_or(true, |c| !c.is_ascii_alphanumeric());
+                if matches!(unit, b'B' | b'b' | b'M' | b'm') && boundary_after {
+                    if let Ok(n) = name[i..j].parse::<f64>() {
+                        let (label_unit, billions) = if matches!(unit, b'B' | b'b') {
+                            ('B', n)
+                        } else {
+                            ('M', n / 1000.0)
+                        };
+                        if n > 0.0 {
+                            return Some((format!("{}{label_unit}", &name[i..j]), billions));
+                        }
+                    }
+                }
+            }
+            i = j.max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+#[derive(Deserialize)]
+struct RawModel {
+    id: Option<String>,
+    #[serde(rename = "modelId")]
+    model_id: Option<String>,
+    author: Option<String>,
+    #[serde(default)]
+    downloads: u64,
+    #[serde(default)]
+    likes: u64,
+    #[serde(rename = "lastModified")]
+    last_modified: Option<String>,
+    #[serde(rename = "createdAt")]
+    created_at: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+    pipeline_tag: Option<String>,
+    #[serde(default)]
+    gated: Value,
+}
+
+impl RawModel {
+    fn into_summary(self) -> Option<ModelSummary> {
+        let repo_id = self.id.or(self.model_id)?;
+        let (author_part, name) = match repo_id.split_once('/') {
+            Some((a, n)) => (a.to_string(), n.to_string()),
+            None => (String::new(), repo_id.clone()),
+        };
+        let size = parse_size_from_name(&name);
+        Some(ModelSummary {
+            author: self.author.unwrap_or(author_part),
+            name,
+            repo_id,
+            downloads: self.downloads,
+            likes: self.likes,
+            last_modified: self.last_modified.or(self.created_at).unwrap_or_default(),
+            tags: self.tags,
+            pipeline_tag: self.pipeline_tag,
+            gated: is_gated(&self.gated),
+            size_label: size.as_ref().map(|s| s.0.clone()),
+            size_billions: size.map(|s| s.1),
+        })
+    }
+}
+
+fn is_gated(v: &Value) -> bool {
+    match v {
+        Value::Bool(b) => *b,
+        Value::String(s) => !s.is_empty() && s != "false",
+        _ => false,
+    }
+}
+
+/// Parses the JSON of `GET /api/models?...` (a list of repositories).
+pub fn parse_search(json: &str) -> Result<Vec<ModelSummary>, HfError> {
+    let raw: Vec<RawModel> =
+        serde_json::from_str(json).map_err(|e| HfError::Parse(e.to_string()))?;
+    Ok(raw.into_iter().filter_map(RawModel::into_summary).collect())
+}
+
+/// Repository information from `GET /api/models/{repo_id}`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RepoInfo {
+    /// List-level information.
+    pub summary: ModelSummary,
+    /// License from the model card (or the `license:` tag).
+    pub license: Option<String>,
+    /// First base model.
+    pub base_model: Option<String>,
+    /// `gguf.total`.
+    pub parameter_count: Option<u64>,
+    /// `gguf.architecture`.
+    pub architecture: Option<String>,
+    /// `gguf.context_length`.
+    pub context_length: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct RawInfo {
+    #[serde(flatten)]
+    model: RawModel,
+    #[serde(rename = "cardData")]
+    card_data: Option<Value>,
+    gguf: Option<RawGguf>,
+}
+
+#[derive(Deserialize)]
+struct RawGguf {
+    total: Option<u64>,
+    architecture: Option<String>,
+    context_length: Option<u32>,
+}
+
+/// Parses the JSON of `GET /api/models/{repo_id}`.
+pub fn parse_model_info(json: &str) -> Result<RepoInfo, HfError> {
+    let raw: RawInfo = serde_json::from_str(json).map_err(|e| HfError::Parse(e.to_string()))?;
+    let tags = raw.model.tags.clone();
+    let summary = raw
+        .model
+        .into_summary()
+        .ok_or_else(|| HfError::Parse("missing repository id".into()))?;
+    let card = raw.card_data.unwrap_or(Value::Null);
+    let license = card
+        .get("license")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| {
+            tags.iter()
+                .find_map(|t| t.strip_prefix("license:").map(str::to_string))
+        });
+    let base_model = match card.get("base_model") {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Array(a)) => a.iter().find_map(|v| v.as_str().map(str::to_string)),
+        _ => tags.iter().find_map(|t| {
+            t.strip_prefix("base_model:")
+                .filter(|v| !v.starts_with("quantized:") && !v.starts_with("finetune:"))
+                .map(str::to_string)
+        }),
+    };
+    let (parameter_count, architecture, context_length) = match raw.gguf {
+        Some(g) => (g.total, g.architecture, g.context_length),
+        None => (None, None, None),
+    };
+    Ok(RepoInfo {
+        summary,
+        license,
+        base_model,
+        parameter_count,
+        architecture,
+        context_length,
+    })
+}
+
+/// Whether a path is a GGUF file that is not a standalone model: multimodal projectors,
+/// LoRA adapters and draft / speculative-decoding helpers (MTP, DFlash, EAGLE, draft models).
+/// Matches on the alphanumeric tokens of the file name and of its directories.
+fn is_auxiliary(path: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "mmproj", "mtp", "dflash", "eagle", "draft", "lora", "imatrix",
+    ];
+    path.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| PREFIXES.iter().any(|p| token.starts_with(p)))
+}
+
+/// Parses the JSON of `GET /api/models/{repo}/tree/main?recursive=true` into grouped
+/// quantizations. Ignores auxiliary and non-GGUF files and files without a quant name.
+pub fn parse_tree(json: &str) -> Result<Vec<QuantVariant>, HfError> {
+    let entries: Vec<Value> =
+        serde_json::from_str(json).map_err(|e| HfError::Parse(e.to_string()))?;
+    parse_tree_entries(entries)
+}
+
+fn parse_tree_entries(entries: Vec<Value>) -> Result<Vec<QuantVariant>, HfError> {
+    #[derive(Deserialize)]
+    struct Entry {
+        #[serde(rename = "type")]
+        kind: String,
+        path: String,
+        #[serde(default)]
+        size: u64,
+        lfs: Option<Lfs>,
+    }
+    #[derive(Deserialize)]
+    struct Lfs {
+        oid: String,
+    }
+
+    let mut groups: Vec<QuantVariant> = Vec::new();
+    for value in entries {
+        let e: Entry = serde_json::from_value(value).map_err(|e| HfError::Parse(e.to_string()))?;
+        if e.kind != "file" || !e.path.to_ascii_lowercase().ends_with(".gguf") {
+            continue;
+        }
+        if is_auxiliary(&e.path) {
+            continue;
+        }
+        let file_name = e.path.rsplit('/').next().unwrap_or(&e.path);
+        let Some(quant) = Quant::parse(&e.path) else {
+            continue;
+        };
+        let file = GgufFile {
+            split: parse_split(file_name),
+            sha256: e.lfs.map(|l| l.oid),
+            size: e.size,
+            path: e.path,
+        };
+        match groups
+            .iter_mut()
+            .find(|g| g.quant == quant && same_split_set(g.files.first(), &file))
+        {
+            Some(g) => {
+                g.total_size += file.size;
+                g.files.push(file);
+            }
+            None => groups.push(QuantVariant {
+                quant,
+                total_size: file.size,
+                files: vec![file],
+            }),
+        }
+    }
+    for g in &mut groups {
+        g.files.sort_by(|a, b| a.path.cmp(&b.path));
+    }
+    let mut groups = dedupe_by_quant(groups);
+    // Best quality first; unranked quantizations (below Q3_K_S) last; larger first on ties.
+    groups.sort_by(|a, b| {
+        b.quant
+            .quality_rank()
+            .unwrap_or(0)
+            .cmp(&a.quant.quality_rank().unwrap_or(0))
+            .then(b.total_size.cmp(&a.total_size))
+    });
+    Ok(groups)
+}
+
+/// Some repositories ship the same quantization twice (e.g. `Q4_K_M/` and `UD-Q4_K_M/`).
+/// Keep one variant per quantization, preferring a standard (non `UD-`) build.
+fn dedupe_by_quant(mut groups: Vec<QuantVariant>) -> Vec<QuantVariant> {
+    groups.sort_by(|a, b| {
+        a.quant
+            .as_str()
+            .cmp(b.quant.as_str())
+            .then_with(|| is_dynamic(a).cmp(&is_dynamic(b)))
+            .then_with(|| a.files[0].path.cmp(&b.files[0].path))
+    });
+    groups.dedup_by(|later, earlier| later.quant == earlier.quant);
+    groups
+}
+
+fn is_dynamic(v: &QuantVariant) -> bool {
+    v.files
+        .first()
+        .is_some_and(|f| f.path.to_ascii_uppercase().contains("UD-"))
+}
+
+/// Two files belong to the same group when both are split parts of the same set (same
+/// directory and prefix); non-split files always form their own group.
+fn same_split_set(existing: Option<&GgufFile>, new: &GgufFile) -> bool {
+    let Some(existing) = existing else {
+        return false;
+    };
+    match (existing.split, new.split) {
+        (Some((_, t1)), Some((_, t2))) => {
+            t1 == t2 && split_prefix(&existing.path) == split_prefix(&new.path)
+        }
+        _ => false,
+    }
+}
+
+fn split_prefix(path: &str) -> &str {
+    path.rfind("-of-")
+        .and_then(|i| path[..i].rfind('-'))
+        .map_or(path, |i| &path[..i])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree(entries: &[(&str, u64)]) -> String {
+        let items: Vec<String> = entries
+            .iter()
+            .map(|(p, s)| format!(r#"{{"type":"file","path":"{p}","size":{s}}}"#))
+            .collect();
+        format!("[{}]", items.join(","))
+    }
+
+    #[test]
+    fn groups_split_parts_and_ignores_mmproj() {
+        let json = tree(&[
+            ("README.md", 10),
+            ("mmproj-F16.gguf", 999),
+            ("m-Q4_K_M-00001-of-00002.gguf", 100),
+            ("m-Q4_K_M-00002-of-00002.gguf", 50),
+            ("m-Q8_0.gguf", 200),
+            ("weird.gguf", 5),
+            ("MTP/mtp-m-Q8_0.gguf", 7),
+            ("m-Q8_0-mtp.gguf", 7),
+            ("DFlash2/m-Q4_K_M.gguf", 7),
+            ("eagle3-m-Q8_0.gguf", 7),
+            ("m-LoRA-r2-F16.gguf", 7),
+            ("m-LoRA-r2-F16.gguf", 7),
+        ]);
+        let g = parse_tree(&json).unwrap();
+        assert_eq!(g.len(), 2);
+        let q4 = g.iter().find(|g| g.quant.as_str() == "Q4_K_M").unwrap();
+        assert_eq!(q4.total_size, 150);
+        assert_eq!(q4.files.len(), 2);
+        assert_eq!(q4.metadata_file().unwrap().split, Some((1, 2)));
+        let q8 = g.iter().find(|g| g.quant.as_str() == "Q8_0").unwrap();
+        assert_eq!(q8.files.len(), 1);
+        assert_eq!(q8.total_size, 200);
+    }
+
+    #[test]
+    fn duplicate_quant_keeps_the_standard_build() {
+        let json = tree(&[
+            ("UD-Q4_K_M/m-UD-Q4_K_M.gguf", 10),
+            ("Q4_K_M/m-Q4_K_M.gguf", 20),
+        ]);
+        let g = parse_tree(&json).unwrap();
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].files[0].path, "Q4_K_M/m-Q4_K_M.gguf");
+    }
+
+    #[test]
+    fn resolve_url_encodes() {
+        let c = HfClient::with_base_url("https://example.test/", None).unwrap();
+        assert_eq!(
+            c.resolve_url("a/b", "dir/my file.gguf"),
+            "https://example.test/a/b/resolve/main/dir/my%20file.gguf"
+        );
+    }
+
+    #[test]
+    fn debug_redacts_token() {
+        let c = HfClient::new(Some("hf_secret".into())).unwrap();
+        assert!(!format!("{c:?}").contains("hf_secret"));
+    }
+
+    #[test]
+    fn size_labels() {
+        let s = |n: &str| parse_size_from_name(n).map(|(l, b)| (l, (b * 1000.0).round() / 1000.0));
+        assert_eq!(s("Qwen3.8-27B-GGUF"), Some(("27B".into(), 27.0)));
+        assert_eq!(s("Qwen2.5-0.5B-Instruct-GGUF"), Some(("0.5B".into(), 0.5)));
+        assert_eq!(s("Qwen4-35B-A3B-GGUF"), Some(("35B".into(), 35.0)));
+        assert_eq!(s("SmolLM2-135M-Instruct"), Some(("135M".into(), 0.135)));
+        assert_eq!(s("Qwen3.8-Flash-Next-GGUF"), None);
+        assert_eq!(s("model-Q4_K_M"), None);
+        assert_eq!(s("Llama-3.2-3B-Instruct"), Some(("3B".into(), 3.0)));
+    }
+
+    #[test]
+    fn link_header_cursor() {
+        let h = "<https://huggingface.co/api/models?limit=3&cursor=ab%2Bc%3D>; rel=\"next\"";
+        let next = parse_link_next(h).unwrap();
+        assert_eq!(extract_cursor(&next).as_deref(), Some("ab+c="));
+        assert_eq!(parse_link_next("<x>; rel=\"prev\""), None);
+    }
+
+    #[test]
+    fn front_matter_is_stripped() {
+        assert_eq!(strip_front_matter("---\na: b\n---\n# Title\n"), "# Title\n");
+        assert_eq!(strip_front_matter("# Title"), "# Title");
+        assert_eq!(strip_front_matter("---\nunterminated"), "---\nunterminated");
+    }
+
+    #[test]
+    fn gated_variants() {
+        assert!(is_gated(&Value::String("manual".into())));
+        assert!(is_gated(&Value::Bool(true)));
+        assert!(!is_gated(&Value::Bool(false)));
+        assert!(!is_gated(&Value::Null));
+    }
+}

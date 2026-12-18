@@ -4,23 +4,36 @@
 //! - `nido-cli hardware`
 //! - `nido-cli inspect <path | repo_id/file.gguf>`
 //! - `nido-cli estimate <repo_id> [--quant Q4_K_M] [--ctx 8192]`
+//! - `nido-cli search <query> [--sort downloads|trending|updated] [--limit 10] [catalog options]`
+//! - `nido-cli details <repo_id> [--ctx 8192] [catalog options]`
+//! - `nido-cli recommend [--ctx 8192] [catalog options]`
+//!
+//! Catalog options: `--db <path>` (cache database, default in the temp dir; never the app's
+//! database) and `--base-url <url>` (e.g. an unreachable URL to test offline behaviour).
 //!
 //! Only public repositories are supported: no Hugging Face token is read here.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
+use nido_core::catalog::{
+    CatalogService, HfClient, QuantVariant, SearchQuery, SearchSort, HF_BASE_URL,
+};
 use nido_core::estimate::{
     best_variant, estimate, EstimateEnv, EstimateInput, KvCacheType, Quant, DEFAULT_CONTEXT_LENGTH,
 };
 use nido_core::gguf::{self, GgufMetadata};
 use nido_core::hardware::{HardwareProfile, HardwareService, MemorySnapshot};
-use nido_core::hf::{HfClient, QuantFiles};
+use nido_core::storage::Database;
 
 const USAGE: &str = "usage:
   nido-cli hardware
   nido-cli inspect <path | repo_id/file.gguf>
-  nido-cli estimate <repo_id> [--quant Q4_K_M] [--ctx 8192]";
+  nido-cli estimate <repo_id> [--quant Q4_K_M] [--ctx 8192]
+  nido-cli search <query> [--sort downloads|trending|updated] [--limit 10] [--db P] [--base-url U]
+  nido-cli details <repo_id> [--ctx 8192] [--db P] [--base-url U]
+  nido-cli recommend [--ctx 8192] [--db P] [--base-url U]";
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -32,6 +45,9 @@ async fn main() -> Result<()> {
             cmd_inspect(target).await
         }
         Some("estimate") => cmd_estimate(&args[1..]).await,
+        Some("search") => cmd_search(&args[1..]).await,
+        Some("details") => cmd_details(&args[1..]).await,
+        Some("recommend") => cmd_recommend(&args[1..]).await,
         Some("--version" | "-V") => {
             println!("nido-cli {}", nido_core::version());
             Ok(())
@@ -184,7 +200,7 @@ async fn cmd_estimate(args: &[String]) -> Result<()> {
         bandwidth_gbps: hw.memory_bandwidth_gbps,
     };
 
-    let chosen: &QuantFiles = match &quant {
+    let chosen: &QuantVariant = match &quant {
         Some(q) => groups.iter().find(|g| &g.quant == q).ok_or_else(|| {
             let available: Vec<_> = groups.iter().map(|g| g.quant.to_string()).collect();
             anyhow!("quant {q} not found; available: {}", available.join(", "))
@@ -194,7 +210,7 @@ async fn cmd_estimate(args: &[String]) -> Result<()> {
                 .metadata_file()
                 .ok_or_else(|| anyhow!("empty group"))?;
             let meta = fetch_metadata(&hf, repo, &first.path).await?;
-            let inputs: Vec<_> = groups.iter().map(QuantFiles::as_variant_input).collect();
+            let inputs: Vec<_> = groups.iter().map(QuantVariant::as_variant_input).collect();
             let (i, _) = best_variant(&meta, &inputs, ctx, KvCacheType::F16, &env)?
                 .ok_or_else(|| anyhow!("no recommendable variant fits this Mac"))?;
             println!(
@@ -265,6 +281,147 @@ async fn fetch_metadata(hf: &HfClient, repo: &str, path: &str) -> Result<GgufMet
         hf.token().map(str::to_string),
     )
     .await?)
+}
+
+/// Value of `--name <value>` in `args`.
+fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
+}
+
+fn catalog_service(args: &[String]) -> Result<CatalogService> {
+    let db_path = flag(args, "--db").map_or_else(
+        || std::env::temp_dir().join("nido-cli-catalog.db"),
+        PathBuf::from,
+    );
+    let db = Arc::new(Database::open(&db_path).context("cannot open the cache database")?);
+    let hf = HfClient::with_base_url(flag(args, "--base-url").unwrap_or(HF_BASE_URL), None)?;
+    Ok(CatalogService::new(
+        db,
+        Arc::new(HardwareService::system()),
+        hf,
+    ))
+}
+
+fn ctx_flag(args: &[String]) -> Result<u32> {
+    flag(args, "--ctx").map_or(Ok(DEFAULT_CONTEXT_LENGTH), |v| {
+        v.parse().context("--ctx must be a number")
+    })
+}
+
+fn describe_estimate(e: &nido_core::estimate::Estimate) -> String {
+    let tilde = if e.is_approximate { "~" } else { "" };
+    let speed = e
+        .tokens_per_second
+        .map_or("   ?  t/s".to_string(), |t| format!("{t:>5.1} t/s"));
+    format!(
+        "{tilde}{:<8} {:>9}  {speed}",
+        format!("{:?}", e.rating),
+        gib(e.total_bytes)
+    )
+}
+
+async fn cmd_search(args: &[String]) -> Result<()> {
+    let query = args
+        .first()
+        .filter(|a| !a.starts_with("--"))
+        .ok_or_else(|| anyhow!("{USAGE}"))?;
+    let sort = match flag(args, "--sort") {
+        None | Some("downloads") => SearchSort::Downloads,
+        Some("trending") => SearchSort::Trending,
+        Some("updated") => SearchSort::Updated,
+        Some(other) => bail!("unknown sort `{other}`"),
+    };
+    let limit = flag(args, "--limit")
+        .map(str::parse::<u32>)
+        .transpose()?
+        .unwrap_or(10);
+    let ctx = ctx_flag(args)?;
+    let svc = catalog_service(args)?;
+    let page = svc
+        .search(&SearchQuery {
+            query: query.clone(),
+            sort,
+            limit: Some(limit),
+            ..SearchQuery::default()
+        })
+        .await?;
+    if page.stale {
+        println!("(offline: showing cached results)");
+    }
+    for m in &page.items {
+        let rating = match svc.quick_rating(&m.repo_id, ctx).await {
+            Ok(r) => match (r.quant, r.estimate) {
+                (Some(q), Some(e)) => format!("{:<8} {}", q.as_str(), describe_estimate(&e)),
+                _ => "no GGUF variants".to_string(),
+            },
+            Err(e) => format!("rating failed: {e}"),
+        };
+        println!("{:<60} {:>10} dl  {rating}", m.repo_id, m.downloads);
+    }
+    println!(
+        "next cursor: {}",
+        page.next_cursor.as_deref().unwrap_or("none")
+    );
+    Ok(())
+}
+
+async fn cmd_details(args: &[String]) -> Result<()> {
+    let repo = args
+        .first()
+        .filter(|a| !a.starts_with("--"))
+        .ok_or_else(|| anyhow!("{USAGE}"))?;
+    let ctx = ctx_flag(args)?;
+    let svc = catalog_service(args)?;
+    let d = svc.details(repo).await?;
+    println!(
+        "{}  by {}  {} downloads  {} likes  license {}{}{}",
+        d.summary.name,
+        d.summary.author,
+        d.summary.downloads,
+        d.summary.likes,
+        d.license.as_deref().unwrap_or("?"),
+        if d.summary.gated { "  GATED" } else { "" },
+        if d.stale { "  (stale cache)" } else { "" },
+    );
+    let estimates = svc.estimate_variants(repo, ctx).await?;
+    println!("context {ctx}; budget and speed are for this machine");
+    for v in &d.variants {
+        let Some(e) = estimates.iter().find(|e| e.quant == v.quant) else {
+            continue;
+        };
+        println!(
+            "{} {:<10} {:>9}  need {}",
+            if e.recommended { "*" } else { " " },
+            v.quant.as_str(),
+            gib(v.total_size),
+            describe_estimate(&e.estimate),
+        );
+    }
+    Ok(())
+}
+
+async fn cmd_recommend(args: &[String]) -> Result<()> {
+    let ctx = ctx_flag(args)?;
+    let svc = catalog_service(args)?;
+    for section in svc.recommendations(ctx).await? {
+        println!(
+            "== {:?}{}",
+            section.id,
+            if section.stale { " (stale cache)" } else { "" }
+        );
+        for m in section.items {
+            println!(
+                "  {:<55} {:<8} {}",
+                m.summary.repo_id,
+                m.quant.as_str(),
+                describe_estimate(&m.estimate)
+            );
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

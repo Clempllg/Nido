@@ -6,6 +6,7 @@ mod rating;
 mod speed;
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::gguf::GgufMetadata;
 
@@ -57,17 +58,24 @@ pub struct EstimateEnv {
 }
 
 /// Result of an estimate.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
 pub struct Estimate {
     /// Weights size.
+    #[ts(type = "number")]
     pub weights_bytes: u64,
     /// KV cache size.
+    #[ts(type = "number")]
     pub kv_cache_bytes: u64,
     /// Runtime overhead.
+    #[ts(type = "number")]
     pub overhead_bytes: u64,
     /// Sum of the three above.
+    #[ts(type = "number")]
     pub total_bytes: u64,
     /// Budget the estimate was rated against.
+    #[ts(type = "number")]
     pub budget_bytes: u64,
     /// `total / budget`.
     pub memory_ratio: f32,

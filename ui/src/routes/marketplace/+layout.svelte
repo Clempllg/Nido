@@ -6,6 +6,7 @@
   import { t, type MessageKey } from '#lib/i18n/t';
   import { PageHeader } from '#lib/components/layout';
   import { IconButton } from '#lib/components/ui';
+  import { ModelDetailPanel } from '#lib/components/marketplace';
 
   let { children } = $props();
 
@@ -62,3 +63,5 @@
     </div>
   {/key}
 </div>
+
+<ModelDetailPanel />

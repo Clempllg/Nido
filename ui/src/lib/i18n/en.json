@@ -79,7 +79,142 @@
         "description": "Models you download will show up here."
       }
     },
-    "downloads": "Downloads"
+    "downloads": "Downloads",
+    "offline": "Offline",
+    "offlineHint": "You are offline. Showing saved results.",
+    "hardware": {
+      "title": "Your Mac",
+      "summary": "{machine} · {chip} · {memory} · ~{bandwidth} GB/s · {usable} usable for models",
+      "summaryNoBandwidth": "{machine} · {chip} · {memory} · {usable} usable for models",
+      "loading": "Detecting your Mac…"
+    },
+    "recommended": {
+      "sections": {
+        "bestForThisMac": "Best for this Mac",
+        "fastAndLight": "Fast & light",
+        "coding": "Coding",
+        "mostCapable": "Most capable that fits"
+      },
+      "descriptions": {
+        "bestForThisMac": "Top picks that run well on your hardware.",
+        "fastAndLight": "Small models that answer quickly.",
+        "coding": "Models tuned for writing and reviewing code.",
+        "mostCapable": "The biggest models your Mac can still run."
+      },
+      "error": {
+        "title": "Recommendations could not be loaded"
+      },
+      "empty": {
+        "title": "No recommendations yet",
+        "description": "Nothing fits this Mac from the curated list. Try searching in Explore."
+      },
+      "explore": "Explore all models"
+    },
+    "explore": {
+      "searchLabel": "Search models",
+      "searchPlaceholder": "Search Hugging Face GGUF models",
+      "clearSearch": "Clear search",
+      "filtersLabel": "Filters",
+      "size": {
+        "label": "Size",
+        "any": "Any size",
+        "le3": "Up to 3B",
+        "3to8": "3–8B",
+        "8to15": "8–15B",
+        "15to35": "15–35B",
+        "gt35": "35B and up"
+      },
+      "task": {
+        "label": "Task",
+        "all": "All tasks",
+        "text-generation": "Text generation",
+        "image-text-to-text": "Image + text"
+      },
+      "compat": {
+        "label": "Compatibility",
+        "all": "All models",
+        "goodFair": "Good & Fair",
+        "good": "Good only"
+      },
+      "sort": {
+        "label": "Sort by",
+        "downloads": "Most downloaded",
+        "trending": "Trending",
+        "updated": "Recently updated",
+        "bestFit": "Best fit"
+      },
+      "ratingMore": {
+        "one": "Rating {count} more model…",
+        "other": "Rating {count} more models…"
+      },
+      "loadingMore": "Loading more models…",
+      "endOfResults": "End of results",
+      "loadMore": "Load more",
+      "error": {
+        "title": "Models could not be loaded"
+      },
+      "empty": {
+        "title": "No models found",
+        "description": "Try a different search or relax the filters."
+      },
+      "emptyFiltered": {
+        "title": "No model matches these filters",
+        "description": "Loosen the size or compatibility filter to see more."
+      },
+      "resultsLabel": "Models"
+    },
+    "card": {
+      "downloads": "{count} downloads",
+      "ratingPending": "Rating…",
+      "ratingUnavailable": "Rating unavailable",
+      "noVariants": "No GGUF files",
+      "approximateHint": "Estimated from the model size. Open the model for exact numbers.",
+      "bestVariant": "Best variant: {quant}",
+      "open": "Open {name}",
+      "gated": "Gated"
+    },
+    "detail": {
+      "label": "Model details",
+      "close": "Close details",
+      "by": "by {author}",
+      "downloads": "{count} downloads",
+      "likes": "{count} likes",
+      "license": "License: {license}",
+      "gated": "Gated",
+      "openOnHuggingFace": "Open on Hugging Face",
+      "context": "Context length for estimates",
+      "contextOption": "{value} tokens",
+      "memoryTitle": "Memory",
+      "gaugeCaption": "Will use {used} of {total} available",
+      "breakdown": "Weights {weights} · Context cache {kv} · Overhead {overhead}",
+      "approximate": "These numbers are approximate: the file header could not be read.",
+      "variants": "Variants",
+      "variantTable": "Quantization variants",
+      "columns": {
+        "quant": "Quantization",
+        "size": "Size",
+        "memory": "Memory needed",
+        "speed": "Est. speed",
+        "rating": "Rating",
+        "action": "Action"
+      },
+      "recommended": "Recommended",
+      "select": "Select {quant}",
+      "noVariants": "This repository has no GGUF files Nido can use.",
+      "download": "Download",
+      "downloadSoon": "Downloads arrive in the next release.",
+      "gatedAction": "Requires access on Hugging Face",
+      "gatedHint": "Accept the license on Hugging Face, then add a token in Settings → Downloads.",
+      "readme": "README",
+      "noReadme": "No README available.",
+      "loadError": "The model details could not be loaded.",
+      "estimateError": "Estimates could not be computed.",
+      "estimating": "Updating estimates…",
+      "speedUnknown": "Unknown",
+      "selected": "Selected",
+      "selectShort": "Select",
+      "downloadQuant": "Download {quant}"
+    }
   },
   "settings": {
     "title": "Settings",

@@ -1,6 +1,7 @@
 //! Rating thresholds and logic (SPEC §4.3).
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// `Good` requires memory use at most this percentage of the budget.
 pub const GOOD_MAX_MEMORY_PERCENT: u64 = 70;
@@ -12,7 +13,9 @@ pub const FAIR_MAX_MEMORY_PERCENT: u64 = 90;
 pub const FAIR_MIN_TPS: f32 = 8.0;
 
 /// How well a model runs on this Mac.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
 pub enum Rating {
     /// Fits comfortably and runs fast.
     Good,
