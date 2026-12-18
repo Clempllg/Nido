@@ -87,7 +87,6 @@
       "send": "Send",
       "stop": "Stop generating",
       "loading": "Loading {model}…",
-      "load": "Load {model}",
       "reload": "Reload {model}",
       "crashed": "The model stopped unexpectedly.",
       "noModel": "Choose a model to start chatting."

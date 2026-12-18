@@ -68,12 +68,7 @@
   }
 </script>
 
-<div
-  class={cn(
-    'rounded-xl border border-border bg-surface transition-colors duration-(--dur-fast) ease-standard',
-    'focus-within:border-accent-text focus-within:ring-1 focus-within:ring-accent-text'
-  )}
->
+<div class={cn('rounded-xl bg-surface')}>
   {#if disabledReason}
     <div class="flex items-center gap-3 px-4 pt-3 text-sm text-fg-secondary" data-testid="reason">
       <span class="min-w-0 flex-1">{disabledReason}</span>

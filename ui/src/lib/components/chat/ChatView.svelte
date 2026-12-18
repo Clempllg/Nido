@@ -66,9 +66,26 @@
     if (crashed) return t('chat.composer.crashed');
     return t('chat.composer.disabledReason');
   });
-  const canLoad = $derived(
-    !external && !!chat?.modelId && !!model?.available && !loadingThis && !ready
-  );
+  // Only a crashed model offers a manual "Reload"; models are otherwise loaded automatically.
+  const canReload = $derived(!external && crashed && !!model?.available && !loadingThis);
+
+  // A chat's model loads by itself: when the chat opens and when its model changes. Reading the
+  // runtime state is untracked, so a manual Unload is not undone until the selection changes.
+  let autoLoadKey = '';
+  $effect(() => {
+    const id = chat?.id;
+    const modelId = chat?.modelId;
+    const available = !external && models.loaded && !!model?.available;
+    if (!id || !modelId || !available) return;
+    const key = `${id}:${modelId}`;
+    if (key === autoLoadKey) return;
+    untrack(() => {
+      autoLoadKey = key;
+      const busy = runtime.isLoading && runtime.activeModel === modelId;
+      const done = runtime.isReady && runtime.activeModel === modelId;
+      if (!busy && !done && runtime.state.kind !== 'error') void runtime.load(modelId);
+    });
+  });
   const menu: MenuItem[] = [
     { label: t('chat.header.rename'), icon: Pencil, onselect: startRename },
     { label: t('chat.header.export'), icon: Download, onselect: exportMarkdown },
@@ -316,11 +333,9 @@
         onstop={() => chats.stop()}
       >
         {#snippet reasonAction()}
-          {#if canLoad}
+          {#if canReload}
             <Button size="sm" onclick={() => chat?.modelId && runtime.load(chat.modelId)}>
-              {crashed
-                ? t('chat.composer.reload', { model: modelName })
-                : t('chat.composer.load', { model: modelName })}
+              {t('chat.composer.reload', { model: modelName })}
             </Button>
           {/if}
         {/snippet}
