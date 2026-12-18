@@ -56,5 +56,13 @@ Run all checks above before reporting a task as done.
 
 ## Git
 
-Conventional Commits (`feat(core): add GGUF metadata parser`). One branch per milestone
-(`m1-core`, `m2-shell`, …). Small, focused commits.
+Conventional Commits (`feat(core): add GGUF metadata parser`). Small, focused commits, each
+one building on its own.
+
+- `main` holds released/stable work only. `develop` is the integration branch for all
+  future development.
+- Every feature or fix lives on its own `feat/*` (or `fix/*`) branch, created from
+  `develop`, and is merged back into `develop` with `--no-ff` once all checks pass.
+  `develop` is merged into `main` for releases.
+- Milestones M0–M3 were merged straight into `main` before `develop` existed
+  (`feat/bootstrap`, `feat/core`, `feat/app-shell`, `feat/marketplace`).
