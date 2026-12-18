@@ -162,7 +162,6 @@ describe('axe: navigation, settings and marketplace', () => {
       'Accessibility',
       'Models & Storage',
       'Engine',
-      'Downloads',
       'Hardware',
       'About'
     ]) {

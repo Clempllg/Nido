@@ -2,7 +2,6 @@
   import type { Component } from 'svelte';
   import {
     Cpu,
-    Download,
     Gauge,
     HardDrive,
     Info,
@@ -16,27 +15,25 @@
   import { t, type MessageKey } from '#lib/i18n/t';
   import { providers } from '#lib/stores/providers.svelte';
   import { settings } from '#lib/stores/settings.svelte';
-  import { ui } from '#lib/stores/ui.svelte';
+  import { ui, type SettingsSection } from '#lib/stores/ui.svelte';
   import { cn } from '#lib/utils/cn';
   import { Button, Dialog } from '../ui';
   import AboutSection from './sections/AboutSection.svelte';
   import AccessibilitySection from './sections/AccessibilitySection.svelte';
   import AppearanceSection from './sections/AppearanceSection.svelte';
-  import DownloadsSection from './sections/DownloadsSection.svelte';
   import EngineSection from './sections/EngineSection.svelte';
   import GeneralSection from './sections/GeneralSection.svelte';
   import HardwareSection from './sections/HardwareSection.svelte';
   import ModelsSection from './sections/ModelsSection.svelte';
   import ProvidersSection from './sections/ProvidersSection.svelte';
 
-  const sections: { id: string; icon: typeof Cpu; body: Component }[] = [
+  const sections: { id: SettingsSection; icon: typeof Cpu; body: Component }[] = [
     { id: 'general', icon: SlidersHorizontal, body: GeneralSection },
     { id: 'appearance', icon: Palette, body: AppearanceSection },
     { id: 'accessibility', icon: Accessibility, body: AccessibilitySection },
     { id: 'models', icon: HardDrive, body: ModelsSection },
     { id: 'providers', icon: Plug, body: ProvidersSection },
     { id: 'engine', icon: Gauge, body: EngineSection },
-    { id: 'downloads', icon: Download, body: DownloadsSection },
     { id: 'hardware', icon: Cpu, body: HardwareSection },
     { id: 'about', icon: Info, body: AboutSection }
   ];
@@ -48,6 +45,7 @@
     )
   );
   const Active = $derived(sections[activeIndex].body);
+  const activeLabel = $derived(t(`settings.sections.${sections[activeIndex].id}` as MessageKey));
 
   // The indicator follows the measured button, so labels that wrap (large text sizes) keep
   // it aligned.
@@ -63,7 +61,7 @@
 
 <Dialog
   bind:open={ui.settingsOpen}
-  title={t('settings.title')}
+  title={t('settings.titleWithSection', { section: activeLabel })}
   hideTitle
   hideClose
   class="h-[540px] w-[760px]"
@@ -114,7 +112,7 @@
           <!-- The section's primary action sits at the top right, level with its title. -->
           <div class="mb-3 flex min-h-(--control-h) items-center justify-between gap-3">
             <h2 class="text-lg font-semibold text-fg">
-              {t(`settings.sections.${sections[activeIndex].id}` as MessageKey)}
+              {activeLabel}
             </h2>
             {#if sections[activeIndex].id === 'providers'}
               <Button variant="primary" size="sm" onclick={() => providers.openAdd()}>

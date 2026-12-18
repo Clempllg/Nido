@@ -30,3 +30,6 @@ node_modules
 # Product spec: kept locally, not published
 docs/SPEC.md
 SPEC.md
+
+# Claude Code agent worktrees
+.claude/worktrees/

@@ -10,9 +10,29 @@ export interface Toast {
 
 export const TOAST_TIMEOUT_MS = 4000;
 
+export const SETTINGS_SECTIONS = [
+  'general',
+  'appearance',
+  'accessibility',
+  'models',
+  'providers',
+  'engine',
+  'hardware',
+  'about'
+] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
+/** Maps a stored or requested section id to a known one; ids of removed sections are remapped. */
+export function normalizeSettingsSection(id: string | undefined | null): SettingsSection {
+  if (id === 'downloads') return 'models';
+  return (SETTINGS_SECTIONS as readonly string[]).includes(id ?? '')
+    ? (id as SettingsSection)
+    : 'general';
+}
+
 class UiStore {
   settingsOpen = $state(false);
-  settingsSection = $state('general');
+  settingsSection = $state<SettingsSection>('general');
   modelPickerOpen = $state(false);
   /** Incremented by the delete-chat shortcut; the open chat asks for confirmation. */
   deleteChatRequests = $state(0);
@@ -28,7 +48,7 @@ class UiStore {
 
   /** Syncs from persisted settings once they are loaded. */
   restore() {
-    this.settingsSection = settings.value.ui.lastSettingsSection;
+    this.settingsSection = normalizeSettingsSection(settings.value.ui.lastSettingsSection);
   }
 
   requestChatDelete(chat: { id: string; title: string }) {
@@ -45,8 +65,9 @@ class UiStore {
   }
 
   setSettingsSection(section: string) {
-    this.settingsSection = section;
-    void settings.update({ ui: { lastSettingsSection: section } });
+    const next = normalizeSettingsSection(section);
+    this.settingsSection = next;
+    void settings.update({ ui: { lastSettingsSection: next } });
   }
 
   toggleSidebar() {
