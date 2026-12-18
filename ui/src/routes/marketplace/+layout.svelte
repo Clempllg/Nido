@@ -42,7 +42,8 @@
 <PageHeader title={t('marketplace.title')} />
 {#if retrySeconds > 0}
   <p role="status" class="px-4 py-2 text-sm text-fg-secondary">
-    {t('marketplace.retryIn', { count: retrySeconds })}
+    <span class="sr-only">{t('marketplace.rateLimited')}</span>
+    <span aria-hidden="true">{t('marketplace.retryIn', { count: retrySeconds })}</span>
   </p>
 {/if}
 
