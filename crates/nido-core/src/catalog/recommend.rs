@@ -190,11 +190,7 @@ impl CatalogService {
     /// Details from the local cache (any age), else the bundled snapshot. Never touches the
     /// network.
     async fn local_details(&self, repo_id: &str) -> Option<ModelDetails> {
-        if let Ok(Some(entry)) = self
-            .cache()
-            .get::<ModelDetails>(&format!("details:{repo_id}"))
-            .await
-        {
+        if let Ok(Some(entry)) = self.cached_details_entry(repo_id).await {
             let mut details = entry.value;
             details.stale = false;
             return Some(details);
@@ -253,9 +249,8 @@ impl CatalogService {
         // Age of each pool entry: `i64::MAX` when never cached (served from the snapshot).
         let mut due: Vec<(i64, String)> = Vec::new();
         for (repo, _) in self.recommendation_pool().await {
-            let key = format!("details:{repo}");
-            let ttl = jittered_ttl_ms(DETAILS_TTL_MS, &key);
-            match cache.get::<ModelDetails>(&key).await {
+            let ttl = Self::details_ttl_ms(&repo);
+            match self.cached_details_entry(&repo).await {
                 Ok(Some(e)) if e.is_fresh(ttl, now) => {}
                 Ok(Some(e)) => due.push((now.saturating_sub(e.fetched_at), repo)),
                 _ => due.push((i64::MAX, repo)),
