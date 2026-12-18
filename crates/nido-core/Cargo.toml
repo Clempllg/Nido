@@ -8,6 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+keyring = "4.2.0"
 objc2-metal = "0.3.2"
 regex = "1.13.2"
 reqwest = { version = "0.13.3", default-features = false, features = ["blocking", "rustls", "json"] }
@@ -15,9 +16,10 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 rusqlite_migration = "2.9.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11"
 sysinfo = "0.36.1"
 thiserror = "2.0.21"
-tokio = { version = "1.53.4", features = ["rt", "macros", "sync", "time"] }
+tokio = { version = "1.53.4", features = ["rt", "macros", "sync", "time", "fs", "io-util"] }
 ts-rs = "12.0.1"
 
 [dev-dependencies]

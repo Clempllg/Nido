@@ -40,3 +40,53 @@ export function formatSpeed(tokensPerSecond: number | null, approximate = false)
 export function formatApprox(text: string, approximate: boolean): string {
   return approximate ? `~${text}` : text;
 }
+
+/** Transfer speed as `12.3 MB/s` (or `850 KB/s`). */
+export function formatRate(bytesPerSecond: number): string {
+  if (bytesPerSecond >= MIB) return `${(bytesPerSecond / MIB).toFixed(1)} MB/s`;
+  return `${Math.round(bytesPerSecond / 1024)} KB/s`;
+}
+
+/** Remaining time as `45s`, `3m 20s` or `1h 5m`; `null` when it cannot be estimated. */
+export function formatDuration(seconds: number | null): string | null {
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return null;
+  const s = Math.max(1, Math.round(seconds));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+/** Seconds left for a transfer, or `null` while the speed is unknown. */
+export function remainingSeconds(
+  downloaded: number,
+  total: number,
+  bytesPerSecond: number
+): number | null {
+  if (bytesPerSecond <= 0) return null;
+  return Math.max(0, total - downloaded) / bytesPerSecond;
+}
+
+/** Percentage 0-100 of a transfer. */
+export function percent(downloaded: number, total: number): number {
+  return total > 0 ? Math.min(100, (downloaded / total) * 100) : 0;
+}
+
+const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+
+/** Relative time such as `3 days ago` or `yesterday`; `null` for a missing date. */
+export function formatRelativeTime(ms: number | null, now: number = Date.now()): string | null {
+  if (ms === null) return null;
+  const seconds = Math.round((ms - now) / 1000);
+  const units: [Intl.RelativeTimeFormatUnit, number][] = [
+    ['year', 31_536_000],
+    ['month', 2_592_000],
+    ['day', 86_400],
+    ['hour', 3_600],
+    ['minute', 60]
+  ];
+  for (const [unit, size] of units) {
+    if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit);
+  }
+  return null;
+}

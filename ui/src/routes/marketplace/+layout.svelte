@@ -1,11 +1,10 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import { Download } from '@lucide/svelte';
   import { fadeSlide } from '#lib/motion';
   import { t, type MessageKey } from '#lib/i18n/t';
   import { PageHeader } from '#lib/components/layout';
-  import { IconButton } from '#lib/components/ui';
+  import { DownloadsPopover } from '#lib/components/downloads';
   import { ModelDetailPanel } from '#lib/components/marketplace';
 
   let { children } = $props();
@@ -23,9 +22,7 @@
 </script>
 
 <PageHeader title={t('marketplace.title')}>
-  <IconButton label={t('marketplace.downloads')} disabled>
-    <Download class="size-4" aria-hidden="true" />
-  </IconButton>
+  <DownloadsPopover />
 </PageHeader>
 
 <nav

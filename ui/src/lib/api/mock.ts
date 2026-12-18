@@ -4,6 +4,20 @@
  */
 import { defaultSettings } from './defaults';
 import {
+  configureMockDownloads,
+  mockCancel,
+  mockCleanup,
+  mockDeleteModel,
+  mockDiskUsage,
+  mockHasToken,
+  mockListDownloads,
+  mockListInstalled,
+  mockPause,
+  mockResume,
+  mockSetToken,
+  mockStartDownload
+} from './mockDownloads';
+import {
   mockDetails,
   mockEstimateVariant,
   mockEstimateVariants,
@@ -58,6 +72,11 @@ const CATALOG_COMMANDS = new Set([
 ]);
 
 export async function mockInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const current = readSettings();
+  configureMockDownloads({
+    concurrent: current.downloads.concurrent,
+    directory: current.models.directory
+  });
   // Network-like latency outside tests so loading states are visible in the browser preview.
   if (CATALOG_COMMANDS.has(command) && import.meta.env.MODE !== 'test') {
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -91,6 +110,40 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       return mockQuickRating(String(args?.repoId)) as T;
     case 'get_recommendations':
       return mockRecommendations() as T;
+    case 'start_download':
+      return mockStartDownload(String(args?.repoId), String(args?.quant)) as T;
+    case 'pause_download':
+      mockPause(String(args?.id));
+      return undefined as T;
+    case 'resume_download':
+      mockResume(String(args?.id));
+      return undefined as T;
+    case 'cancel_download':
+      mockCancel(String(args?.id));
+      return undefined as T;
+    case 'list_downloads':
+      return mockListDownloads() as T;
+    case 'cleanup_incomplete_downloads':
+      return mockCleanup() as T;
+    case 'subscribe_downloads':
+      return undefined as T;
+    case 'list_installed_models':
+      return mockListInstalled() as T;
+    case 'delete_model':
+      mockDeleteModel(String(args?.id));
+      return undefined as T;
+    case 'reveal_model_in_finder':
+    case 'reveal_models_directory':
+      return undefined as T;
+    case 'get_disk_usage':
+      return mockDiskUsage() as T;
+    case 'pick_models_directory':
+      return '/Users/you/Documents/Nido models' as T;
+    case 'set_hf_token':
+      mockSetToken((args?.token ?? null) as string | null);
+      return undefined as T;
+    case 'has_hf_token':
+      return mockHasToken() as T;
     default:
       throw new Error(`Unknown command: ${command}`);
   }

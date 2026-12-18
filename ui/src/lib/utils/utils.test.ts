@@ -83,3 +83,20 @@ describe('keyboard shortcuts', () => {
     expect(formatShortcut(shortcuts.settings[0])).toBe('⌘,');
   });
 });
+
+describe('download formatters', () => {
+  it('formats rate, duration and percent', async () => {
+    const f = await import('./format');
+    expect(f.formatRate(12.34 * 1024 ** 2)).toBe('12.3 MB/s');
+    expect(f.formatRate(512 * 1024)).toBe('512 KB/s');
+    expect(f.formatDuration(45)).toBe('45s');
+    expect(f.formatDuration(200)).toBe('3m 20s');
+    expect(f.formatDuration(3900)).toBe('1h 5m');
+    expect(f.formatDuration(null)).toBeNull();
+    expect(f.remainingSeconds(50, 150, 10)).toBe(10);
+    expect(f.remainingSeconds(50, 150, 0)).toBeNull();
+    expect(f.percent(1, 4)).toBe(25);
+    expect(f.formatRelativeTime(null)).toBeNull();
+    expect(f.formatRelativeTime(0, 3 * 86_400_000)).toBe('3 days ago');
+  });
+});

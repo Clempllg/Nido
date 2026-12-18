@@ -7,6 +7,7 @@
 //! - `nido-cli search <query> [--sort downloads|trending|updated] [--limit 10] [catalog options]`
 //! - `nido-cli details <repo_id> [--ctx 8192] [catalog options]`
 //! - `nido-cli recommend [--ctx 8192] [catalog options]`
+//! - `nido-cli download <repo_id> <quant> --dir <path> [--pause-at-mb N [--corrupt]] [catalog options]`
 //!
 //! Catalog options: `--db <path>` (cache database, default in the temp dir; never the app's
 //! database) and `--base-url <url>` (e.g. an unreachable URL to test offline behaviour).
@@ -20,6 +21,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use nido_core::catalog::{
     CatalogService, HfClient, QuantVariant, SearchQuery, SearchSort, HF_BASE_URL,
 };
+use nido_core::download::{DownloadJob, DownloadManager, DownloadState};
 use nido_core::estimate::{
     best_variant, estimate, EstimateEnv, EstimateInput, KvCacheType, Quant, DEFAULT_CONTEXT_LENGTH,
 };
@@ -33,7 +35,8 @@ const USAGE: &str = "usage:
   nido-cli estimate <repo_id> [--quant Q4_K_M] [--ctx 8192]
   nido-cli search <query> [--sort downloads|trending|updated] [--limit 10] [--db P] [--base-url U]
   nido-cli details <repo_id> [--ctx 8192] [--db P] [--base-url U]
-  nido-cli recommend [--ctx 8192] [--db P] [--base-url U]";
+  nido-cli recommend [--ctx 8192] [--db P] [--base-url U]
+  nido-cli download <repo_id> <quant> --dir <path> [--pause-at-mb N [--corrupt]] [--db P] [--base-url U]";
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -48,6 +51,7 @@ async fn main() -> Result<()> {
         Some("search") => cmd_search(&args[1..]).await,
         Some("details") => cmd_details(&args[1..]).await,
         Some("recommend") => cmd_recommend(&args[1..]).await,
+        Some("download") => cmd_download(&args[1..]).await,
         Some("--version" | "-V") => {
             println!("nido-cli {}", nido_core::version());
             Ok(())
@@ -275,12 +279,7 @@ async fn cmd_estimate(args: &[String]) -> Result<()> {
 
 async fn fetch_metadata(hf: &HfClient, repo: &str, path: &str) -> Result<GgufMetadata> {
     let url = hf.resolve_url(repo, path);
-    Ok(gguf::inspect_url(
-        url,
-        hf.user_agent().to_string(),
-        hf.token().map(str::to_string),
-    )
-    .await?)
+    Ok(gguf::inspect_url(url, hf.user_agent().to_string(), hf.token()).await?)
 }
 
 /// Value of `--name <value>` in `args`.
@@ -321,6 +320,160 @@ fn describe_estimate(e: &nido_core::estimate::Estimate) -> String {
         format!("{:?}", e.rating),
         gib(e.total_bytes)
     )
+}
+
+/// Downloads one quantization into `--dir`, optionally pausing part-way and simulating an
+/// app restart (new database connection and manager on the same folder) before resuming.
+/// With `--corrupt`, one byte of the partial file is flipped before resuming, which must end
+/// in `ChecksumMismatch`. Never touches the app's own database or models folder.
+async fn cmd_download(args: &[String]) -> Result<()> {
+    let (repo, quant) = match (args.first(), args.get(1)) {
+        (Some(r), Some(q)) if !r.starts_with("--") && !q.starts_with("--") => (r.as_str(), q),
+        _ => bail!("{USAGE}"),
+    };
+    let quant = Quant::new(quant);
+    let dir = PathBuf::from(flag(args, "--dir").ok_or_else(|| anyhow!("--dir is required"))?);
+    let models_dir = dir.join("models");
+    let db_path = dir.join("nido-cli.db");
+    let pause_at: Option<u64> = flag(args, "--pause-at-mb")
+        .map(|v| v.parse::<u64>().context("--pause-at-mb must be a number"))
+        .transpose()?
+        .map(|mb| mb * 1024 * 1024);
+    let corrupt = args.iter().any(|a| a == "--corrupt");
+
+    let mut forwarded = args.to_vec();
+    if flag(args, "--db").is_none() {
+        forwarded.push("--db".into());
+        forwarded.push(db_path.to_string_lossy().into_owned());
+    }
+    let catalog = catalog_service(&forwarded)?;
+    let files = catalog.download_files(repo, &quant).await?;
+    let total: u64 = files.iter().map(|f| f.size).sum();
+    println!("{repo} {quant}: {} file(s), {}", files.len(), gib(total));
+    for f in &files {
+        println!(
+            "  {} {} sha256={}",
+            f.path,
+            f.size,
+            f.sha256.as_deref().unwrap_or("-")
+        );
+    }
+    let db = Arc::new(Database::open(&db_path)?);
+    let mut manager = DownloadManager::new(db, catalog.hf().clone(), models_dir.clone(), 1)?;
+    let id = manager.start(repo, &quant, files).await?;
+    let mut restarted = pause_at.is_none();
+    let started = std::time::Instant::now();
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        let Some(job) = manager.list().into_iter().find(|j| j.id == id) else {
+            bail!("job disappeared");
+        };
+        print_job(&job, started.elapsed().as_secs_f64());
+        match &job.state {
+            DownloadState::Downloading { downloaded, .. } if !restarted => {
+                if pause_at.is_some_and(|p| *downloaded >= p) {
+                    manager.pause(&id).await?;
+                    wait_paused(&manager, &id).await?;
+                    println!("-- paused; simulating an app restart --");
+                    drop(manager);
+                    let db = Arc::new(Database::open(&db_path)?);
+                    manager =
+                        DownloadManager::new(db, catalog.hf().clone(), models_dir.clone(), 1)?;
+                    manager.restore().await?;
+                    let restored = manager.list();
+                    println!(
+                        "-- restored after restart: {:?}",
+                        restored.first().map(|j| &j.state)
+                    );
+                    if corrupt {
+                        corrupt_part(&models_dir, &id)?;
+                    }
+                    manager.resume(&id).await?;
+                    restarted = true;
+                }
+            }
+            DownloadState::Completed => {
+                println!("completed in {:.1}s", started.elapsed().as_secs_f64());
+                break;
+            }
+            DownloadState::Failed { error } => {
+                println!("FAILED: code={:?} message={}", error.code, error.message);
+                if let Some(d) = &error.details {
+                    println!("  details: {d}");
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    let svc = nido_core::models::ModelsService::new(Arc::new(Database::open(&db_path)?));
+    for m in svc.list(None, DEFAULT_CONTEXT_LENGTH).await? {
+        println!(
+            "installed: {} ({} bytes, arch {})",
+            m.id, m.total_bytes, m.architecture
+        );
+        for f in m.files {
+            println!(
+                "  {} sha256(HF)={}",
+                f.path,
+                f.sha256.as_deref().unwrap_or("-")
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn wait_paused(m: &DownloadManager, id: &nido_core::download::JobId) -> Result<()> {
+    for _ in 0..200 {
+        if m.list()
+            .iter()
+            .any(|j| &j.id == id && matches!(j.state, DownloadState::Paused { .. }))
+        {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    bail!("the download did not pause")
+}
+
+/// Flips one byte in the middle of the first partial file of the job.
+fn corrupt_part(models_dir: &Path, id: &nido_core::download::JobId) -> Result<()> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let dir = models_dir.join(".downloads").join(&id.0);
+    let part = std::fs::read_dir(&dir)?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "part"))
+        .ok_or_else(|| anyhow!("no .part file to corrupt"))?;
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&part)?;
+    let at = f.metadata()?.len() / 2;
+    f.seek(SeekFrom::Start(at))?;
+    let mut b = [0u8; 1];
+    f.read_exact(&mut b)?;
+    f.seek(SeekFrom::Start(at))?;
+    f.write_all(&[b[0] ^ 0xFF])?;
+    println!("-- corrupted one byte at offset {at} of {}", part.display());
+    Ok(())
+}
+
+fn print_job(job: &DownloadJob, secs: f64) {
+    let mb = |b: u64| b as f64 / 1_048_576.0;
+    match &job.state {
+        DownloadState::Downloading {
+            downloaded,
+            total,
+            bytes_per_second,
+        } => println!(
+            "[{secs:6.1}s] downloading {:7.1} / {:.1} MiB  {:.1} MiB/s",
+            mb(*downloaded),
+            mb(*total),
+            bytes_per_second / 1_048_576.0
+        ),
+        other => println!("[{secs:6.1}s] {other:?}"),
+    }
 }
 
 async fn cmd_search(args: &[String]) -> Result<()> {

@@ -184,8 +184,8 @@ describe('ModelDetailPanel', () => {
     expect(within(dialog).getByText(/^Will use .* of 13\.5 GB available$/)).toBeInTheDocument();
     expect(within(dialog).getByText('License: apache-2.0')).toBeInTheDocument();
 
-    // Download is not available in this release (M4), and says so.
-    expect(within(dialog).getByRole('button', { name: /^Download / })).toBeDisabled();
+    // The recommended variant can be downloaded.
+    expect(within(dialog).getByRole('button', { name: /^Download / })).toBeEnabled();
 
     // Changing the context length re-estimates.
     const gaugeBefore = within(dialog).getByText(/^Will use/).textContent;

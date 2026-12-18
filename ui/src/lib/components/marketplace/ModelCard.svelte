@@ -3,6 +3,7 @@
   import type { ModelSummary } from '#lib/api';
   import { t } from '#lib/i18n/t';
   import { appear } from '#lib/motion';
+  import { models } from '#lib/stores/models.svelte';
   import { ratings } from '#lib/stores/ratings.svelte';
   import { cn } from '#lib/utils/cn';
   import { formatCount, formatSpeed } from '#lib/utils/format';
@@ -78,6 +79,9 @@
   <div class="mt-auto flex items-center gap-2 text-xs text-fg-secondary">
     {#if summary.sizeLabel}<Badge>{summary.sizeLabel}</Badge>{/if}
     {#if summary.gated}<Badge tone="fair">{t('marketplace.card.gated')}</Badge>{/if}
+    {#if models.hasRepo(summary.repoId)}
+      <Badge tone="good">{t('marketplace.card.installed')}</Badge>
+    {/if}
     <span class="ml-auto inline-flex items-center gap-1">
       <Download class="size-3" aria-hidden="true" />
       {t('marketplace.card.downloads', { count: formatCount(summary.downloads) })}
