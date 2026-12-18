@@ -45,6 +45,7 @@ impl ChatRequest {
         let mut body = json!({
             "messages": messages,
             "stream": true,
+            "stream_options": { "include_usage": true },
             "temperature": o.temperature,
             "top_p": o.top_p,
             "top_k": o.top_k,
@@ -64,10 +65,9 @@ impl ChatRequest {
                 }
             }
             Some(model) => {
-                // External servers: name the model and ask for token usage in the last chunk.
+                // External servers require the model name.
                 // Load-time options and the thinking switch belong to Nido's runtime only.
                 body["model"] = json!(model);
-                body["stream_options"] = json!({ "include_usage": true });
             }
         }
         body
@@ -87,6 +87,10 @@ pub enum StreamItem {
         tokens_per_second: Option<f32>,
         /// Server-reported (or counted) tokens.
         token_count: Option<u32>,
+        /// Full prompt tokens reported by the server.
+        prompt_token_count: Option<u32>,
+        /// Generated tokens reported by the server.
+        generated_token_count: Option<u32>,
     },
 }
 
@@ -100,6 +104,7 @@ pub struct ChatStream {
     first_delta: Option<Instant>,
     last_timings: Option<super::sse::Timings>,
     completion_tokens: Option<u32>,
+    prompt_tokens: Option<u32>,
     last_delta: Option<Instant>,
 }
 
@@ -146,6 +151,7 @@ impl ChatStream {
             first_delta: None,
             last_timings: None,
             completion_tokens: None,
+            prompt_tokens: None,
             last_delta: None,
         })
     }
@@ -190,6 +196,7 @@ impl ChatStream {
                 reasoning,
                 timings,
                 completion_tokens,
+                prompt_tokens,
                 ..
             }) => {
                 if let Some(t) = timings {
@@ -198,6 +205,7 @@ impl ChatStream {
                 if completion_tokens.is_some() {
                     self.completion_tokens = completion_tokens;
                 }
+                self.prompt_tokens = prompt_tokens.or(self.prompt_tokens);
                 for (text, is_reasoning) in [(reasoning, true), (content, false)] {
                     if let Some(text) = text {
                         let now = Instant::now();
@@ -223,6 +231,9 @@ impl ChatStream {
             .and_then(|t| t.predicted_n)
             .or(self.completion_tokens)
             .or(Some(self.deltas));
+        let generated_token_count = self
+            .completion_tokens
+            .or_else(|| timings.and_then(|t| t.predicted_n));
         let tps = timings
             .and_then(|t| t.predicted_per_second)
             .map(|v| v as f32)
@@ -238,6 +249,8 @@ impl ChatStream {
         self.queue.push_back(StreamItem::Done {
             tokens_per_second: tps,
             token_count,
+            prompt_token_count: self.prompt_tokens,
+            generated_token_count,
         });
     }
 }
@@ -265,6 +278,7 @@ mod tests {
         };
         let b = req.body();
         assert_eq!(b["stream"], true);
+        assert_eq!(b["stream_options"]["include_usage"], true);
         assert_eq!(b["messages"][0]["role"], "system");
         assert_eq!(b["messages"][1]["content"], "hi");
         assert_eq!(b["top_k"], 40);

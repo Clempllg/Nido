@@ -143,6 +143,8 @@ class ChatsStore {
       optionsSnapshot: null,
       tokensPerSecond: null,
       tokenCount: null,
+      promptTokenCount: null,
+      generatedTokenCount: null,
       status: 'complete',
       createdAt: now,
       reasoningMs: null
@@ -220,6 +222,8 @@ class ChatsStore {
           optionsSnapshot: null,
           tokensPerSecond: null,
           tokenCount: null,
+          promptTokenCount: null,
+          generatedTokenCount: null,
           status: 'complete',
           createdAt: Date.now(),
           reasoningMs: null,

@@ -267,6 +267,8 @@ impl ChatService {
             options_snapshot: None,
             tokens_per_second: None,
             token_count: None,
+            prompt_token_count: None,
+            generated_token_count: None,
             status: MessageStatus::Complete,
             created_at: now_ms(),
             reasoning_ms: None,
@@ -641,6 +643,8 @@ impl ChatService {
             options_snapshot: None,
             tokens_per_second: None,
             token_count: None,
+            prompt_token_count: None,
+            generated_token_count: None,
             status: MessageStatus::Complete,
             created_at: now_ms(),
             reasoning_ms: None,
@@ -767,6 +771,8 @@ enum Outcome {
     Complete {
         tokens_per_second: Option<f32>,
         token_count: Option<u32>,
+        prompt_token_count: Option<u32>,
+        generated_token_count: Option<u32>,
     },
     Stopped,
     Failed(AppError),
@@ -816,10 +822,10 @@ impl Generation {
                             reasoning.push_str(&text);
                             (self.sink)(GenerationEvent::ReasoningDelta { text });
                         }
-                        Ok(Some(StreamItem::Done { tokens_per_second, token_count })) => {
-                            break Outcome::Complete { tokens_per_second, token_count };
+                        Ok(Some(StreamItem::Done { tokens_per_second, token_count, prompt_token_count, generated_token_count })) => {
+                            break Outcome::Complete { tokens_per_second, token_count, prompt_token_count, generated_token_count };
                         }
-                        Ok(None) => break Outcome::Complete { tokens_per_second: None, token_count: None },
+                        Ok(None) => break Outcome::Complete { tokens_per_second: None, token_count: None, prompt_token_count: None, generated_token_count: None },
                         Err(e) => break self.failure(e),
                     }
                 }
@@ -857,13 +863,21 @@ impl Generation {
         reasoning: String,
         reasoning_ms: Option<u32>,
     ) {
-        let (status, tps, count) = match &outcome {
+        let (status, tps, count, prompt_token_count, generated_token_count) = match &outcome {
             Outcome::Complete {
                 tokens_per_second,
                 token_count,
-            } => (MessageStatus::Complete, *tokens_per_second, *token_count),
-            Outcome::Stopped => (MessageStatus::Stopped, None, None),
-            Outcome::Failed(_) => (MessageStatus::Error, None, None),
+                prompt_token_count,
+                generated_token_count,
+            } => (
+                MessageStatus::Complete,
+                *tokens_per_second,
+                *token_count,
+                *prompt_token_count,
+                *generated_token_count,
+            ),
+            Outcome::Stopped => (MessageStatus::Stopped, None, None, None, None),
+            Outcome::Failed(_) => (MessageStatus::Error, None, None, None, None),
         };
         let message = Message {
             id: self.message_id.clone(),
@@ -876,6 +890,8 @@ impl Generation {
             options_snapshot: Some(self.snapshot.clone()),
             tokens_per_second: tps,
             token_count: count,
+            prompt_token_count,
+            generated_token_count,
             status,
             created_at: now_ms(),
         };
@@ -903,11 +919,15 @@ impl Generation {
             (Outcome::Stopped, _) => (self.sink)(GenerationEvent::Finished {
                 tokens_per_second: None,
                 token_count: None,
+                prompt_token_count: None,
+                generated_token_count: None,
                 stopped: true,
             }),
             (Outcome::Complete { .. }, _) => (self.sink)(GenerationEvent::Finished {
                 tokens_per_second: tps,
                 token_count: count,
+                prompt_token_count,
+                generated_token_count,
                 stopped: false,
             }),
         }

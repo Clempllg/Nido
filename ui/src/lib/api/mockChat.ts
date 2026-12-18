@@ -331,6 +331,8 @@ export function mockSetChatModel(
       optionsSnapshot: null,
       tokensPerSecond: null,
       tokenCount: null,
+      promptTokenCount: null,
+      generatedTokenCount: null,
       status: 'complete',
       createdAt: Date.now(),
       reasoningMs: null
@@ -427,6 +429,8 @@ export async function mockSendMessage(
     optionsSnapshot: null,
     tokensPerSecond: null,
     tokenCount: null,
+    promptTokenCount: null,
+    generatedTokenCount: null,
     status: 'complete',
     createdAt: now,
     reasoningMs: null
@@ -515,6 +519,8 @@ function stream(chat: Chat, prompt: string, onEvent: (event: GenerationEvent) =>
       optionsSnapshot: resolved.options,
       tokensPerSecond: stopped ? null : tps,
       tokenCount: stopped ? null : words.length,
+      promptTokenCount: null,
+      generatedTokenCount: null,
       status: stopped ? 'stopped' : 'complete',
       createdAt: Date.now(),
       reasoningMs
@@ -525,6 +531,8 @@ function stream(chat: Chat, prompt: string, onEvent: (event: GenerationEvent) =>
       kind: 'finished',
       tokensPerSecond: stopped ? null : tps,
       tokenCount: stopped ? null : words.length,
+      promptTokenCount: null,
+      generatedTokenCount: null,
       stopped
     });
   })();

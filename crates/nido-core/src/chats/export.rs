@@ -96,6 +96,8 @@ mod tests {
             options_snapshot: None,
             tokens_per_second: None,
             token_count: None,
+            prompt_token_count: None,
+            generated_token_count: None,
             status: MessageStatus::Complete,
             created_at: 0,
             reasoning_ms: None,

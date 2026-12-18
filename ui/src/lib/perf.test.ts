@@ -39,6 +39,8 @@ const message = (i: number, over: Partial<UiMessage> = {}): UiMessage => ({
   optionsSnapshot: null,
   tokensPerSecond: null,
   tokenCount: null,
+  promptTokenCount: null,
+  generatedTokenCount: null,
   status: 'complete',
   createdAt: i,
   reasoningMs: null,

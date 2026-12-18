@@ -190,7 +190,9 @@ async fn real_llama_server_end_to_end() {
         GenerationEvent::Finished {
             stopped: false,
             tokens_per_second: Some(_),
-            token_count: Some(_)
+            token_count: Some(_),
+            prompt_token_count: Some(_),
+            generated_token_count: Some(_)
         }
     ));
 
