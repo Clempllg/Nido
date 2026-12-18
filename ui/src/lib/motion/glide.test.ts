@@ -74,6 +74,30 @@ describe('glideToBottom', () => {
     expect(el.scrollTop).toBe(at);
   });
 
+  it('stops when the user presses the scrollbar', () => {
+    const el = scroller(5000, 500, 0);
+    glideToBottom(el);
+    advance(100);
+    const at = el.scrollTop;
+    el.dispatchEvent(new Event('pointerdown'));
+    advance(300);
+    expect(el.scrollTop).toBe(at);
+  });
+
+  it('stops on a scroll event away from the animated position, not on its own', () => {
+    const el = scroller(5000, 500, 0);
+    glideToBottom(el);
+    advance(100);
+    el.dispatchEvent(new Event('scroll'));
+    advance(100);
+    const at = el.scrollTop;
+    expect(at).toBeGreaterThan(0);
+    el.scrollTop = at - 300; // the user drags back up
+    el.dispatchEvent(new Event('scroll'));
+    advance(300);
+    expect(el.scrollTop).toBe(at - 300);
+  });
+
   it('can be cancelled', () => {
     const el = scroller(5000, 500, 0);
     const cancel = glideToBottom(el);
