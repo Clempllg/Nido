@@ -195,6 +195,7 @@
   },
   "marketplace": {
     "title": "Marketplace",
+    "rateLimited": "Hugging Face is limiting requests. Searches resume automatically.",
     "retryIn": "Hugging Face rate limit reached. Retrying in {count} seconds.",
     "tabs": {
       "label": "Marketplace sections",
