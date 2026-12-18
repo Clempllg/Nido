@@ -1,0 +1,10 @@
+HTTP/2 403 
+content-type: text/plain; charset=utf-8
+vary: origin, access-control-request-method, access-control-request-headers
+access-control-allow-origin: *
+access-control-expose-headers: *
+x-request-id: 01MA55H4XNCZ0N1F0DK0CWFX3N
+x-hf-cdn-pop: aws-eu-west-3
+content-length: 40
+date: Fri, 18 Dec 2026 18:09:50 GMT
+
