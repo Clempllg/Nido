@@ -1,0 +1,91 @@
+{
+ "_id": "66e98ad5d89bf05ecbbdfe9e",
+ "id": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+ "private": false,
+ "pipeline_tag": "text-generation",
+ "tags": [
+  "gguf",
+  "chat",
+  "text-generation",
+  "en",
+  "arxiv:2407.10671",
+  "base_model:Qwen/Qwen2.5-0.5B-Instruct",
+  "base_model:quantized:Qwen/Qwen2.5-0.5B-Instruct",
+  "license:apache-2.0",
+  "endpoints_compatible",
+  "region:us",
+  "conversational"
+ ],
+ "downloads": 841958,
+ "likes": 174,
+ "modelId": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+ "author": "Qwen",
+ "sha": "9217f5db79a29953eb74d5343926648285ec7e67",
+ "lastModified": "2024-09-20T06:20:24.000Z",
+ "gated": false,
+ "disabled": false,
+ "config": {},
+ "cardData": {
+  "license": "apache-2.0",
+  "license_link": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/main/LICENSE",
+  "language": [
+   "en"
+  ],
+  "pipeline_tag": "text-generation",
+  "base_model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "tags": [
+   "chat"
+  ]
+ },
+ "gguf": {
+  "total": 630167424,
+  "architecture": "qwen2",
+  "context_length": 8192,
+  "chat_template": "<trimmed>",
+  "bos_token": "<|endoftext|>",
+  "eos_token": "<|im_end|>",
+  "totalFileSize": 1266425696
+ },
+ "siblings": [
+  {
+   "rfilename": ".gitattributes"
+  },
+  {
+   "rfilename": "LICENSE"
+  },
+  {
+   "rfilename": "README.md"
+  },
+  {
+   "rfilename": "qwen2.5-0.5b-instruct-fp16.gguf"
+  },
+  {
+   "rfilename": "qwen2.5-0.5b-instruct-q2_k.gguf"
+  },
+  {
+   "rfilename": "qwen2.5-0.5b-instruct-q3_k_m.gguf"
+  },
+  {
+   "rfilename": "qwen2.5-0.5b-instruct-q4_0.gguf"
+  },
+  {
+   "rfilename": "qwen2.5-0.5b-instruct-q4_k_m.gguf"
+  },
+  {
+   "rfilename": "qwen2.5-0.5b-instruct-q5_0.gguf"
+  },
+  {
+   "rfilename": "qwen2.5-0.5b-instruct-q5_k_m.gguf"
+  },
+  {
+   "rfilename": "qwen2.5-0.5b-instruct-q6_k.gguf"
+  },
+  {
+   "rfilename": "qwen2.5-0.5b-instruct-q8_0.gguf"
+  }
+ ],
+ "createdAt": "2024-09-17T13:57:41.000Z",
+ "usedStorage": 6948038548,
+ "hashAlgorithm": "sha1",
+ "storageVersion": 1
+}

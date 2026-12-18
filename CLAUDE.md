@@ -24,6 +24,12 @@ Items listed under "Open questions" (SPEC §15) must be confirmed with the maint
   - User-facing strings only in `ui/src/lib/i18n/en.json` via `t()`.
   - Colors, radii, spacing, durations only through design tokens.
 - Prefer the dependencies listed in SPEC §2. Justify any new dependency in the summary.
+- **No `unsafe`.** Never add `unsafe` code (blocks, fns, impls, traits) unless an audit has
+  been done and a valid justification exists (no safe alternative, invariants documented in
+  a `// SAFETY:` comment). Any PR that adds `unsafe` MUST contain a dedicated **Unsafe**
+  section describing each occurrence: where, why it is needed, why safe alternatives don't
+  work, the invariants relied upon, and the audit performed. Prefer safe crates over
+  hand-written `unsafe`.
 - Never store or log the Hugging Face token outside the macOS Keychain.
 - Verify external API shapes (Hugging Face, llama-server flags) against real responses or
   `--help` output; record HF responses as test fixtures.
