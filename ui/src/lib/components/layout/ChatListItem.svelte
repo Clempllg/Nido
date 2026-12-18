@@ -5,7 +5,7 @@
   import type { CrossfadePair } from '#lib/motion';
   import { chats } from '#lib/stores/chats.svelte';
   import { ui } from '#lib/stores/ui.svelte';
-  import { IconButton } from '../ui';
+  import { IconButton, StatusDot } from '../ui';
   import SidebarItem from './SidebarItem.svelte';
 
   interface Props {
@@ -23,6 +23,10 @@
   let engaged = $state(false);
 
   const title = $derived(chat.title || t('sidebar.chat.untitled'));
+  // A spinning ring while a reply is being generated, then a filled dot in the accent colour.
+  const activity = $derived(
+    chat.id in chats.streams ? 'loading' : chat.id in chats.unseen ? 'ready' : 'none'
+  );
   function startRename() {
     draft = chat.title;
     renaming = true;
@@ -74,6 +78,17 @@
   >
     <SidebarItem href="/chat/{chat.id}" {active} {pill}>
       {title}
+      {#snippet trailing()}
+        {#if !engaged}
+          <StatusDot
+            status={activity}
+            tone="accent"
+            label={t('sidebar.chat.generating')}
+            class="size-3"
+          />
+        {/if}
+        {#if activity === 'ready'}<span class="sr-only">{t('sidebar.chat.finished')}</span>{/if}
+      {/snippet}
     </SidebarItem>
     {#if engaged}
       <div class="absolute inset-y-0 right-1 flex items-center gap-0.5">

@@ -36,6 +36,9 @@ export interface UiMessage extends Message {
 /** Where option edits go: this chat only, or the model's saved defaults. */
 export type OptionsScope = 'chat' | 'model';
 
+/** How long the finished dot stays on the chat that is already open. */
+const FINISHED_DOT_MS = 4000;
+
 class ChatsStore {
   items = $state<ChatSummary[]>([]);
   loaded = $state(false);
@@ -47,6 +50,11 @@ class ChatsStore {
   loadError = $state<AppError | null>(null);
   /** In-flight assistant messages by chat id. */
   streams = $state<Record<string, UiMessage>>({});
+  /**
+   * Chats whose answer just finished: the sidebar shows a filled dot until the chat is opened (or,
+   * for the chat already open, for a few seconds).
+   */
+  unseen = $state<Record<string, true>>({});
 
   currentId = $derived(this.current?.chat.id ?? null);
   /** Stored messages of the open chat (does not change while an answer streams). */
@@ -80,6 +88,7 @@ class ChatsStore {
 
   /** Opens a chat. Resolves to false when it does not exist. */
   async open(id: string): Promise<boolean> {
+    delete this.unseen[id];
     if (this.current?.chat.id === id) return true;
     this.current = null;
     this.loadError = null;
@@ -230,9 +239,18 @@ class ChatsStore {
         if (event.kind === 'error') ui.toast(errorMessage(event.error), 'error');
         void this.#reload(chatId).then(() => {
           delete this.streams[chatId];
+          this.#markFinished(chatId);
           void this.refreshList();
         });
         break;
+    }
+  }
+
+  #markFinished(chatId: string) {
+    this.unseen[chatId] = true;
+    // The chat being watched needs no lasting badge: the dot confirms it, then fades away.
+    if (this.current?.chat.id === chatId) {
+      setTimeout(() => delete this.unseen[chatId], FINISHED_DOT_MS);
     }
   }
 
