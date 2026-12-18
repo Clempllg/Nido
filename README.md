@@ -1,24 +1,86 @@
 # Nido
 
 Discover, download, and chat with local LLMs on your Mac. Nido tells you how well every
-model will run on your machine (Good / Fair / Poor / Won't fit) before you download it.
+model will run on your machine (**Good / Fair / Poor / Won't fit**) before you download it.
 
-> Status: early development (bootstrap). Not usable yet. See [docs/SPEC.md](docs/SPEC.md).
+Nido is an open-source macOS app for Apple Silicon. Models come from Hugging Face (GGUF), and
+chats run entirely on your Mac through a bundled [llama.cpp](https://github.com/ggml-org/llama.cpp)
+`llama-server`. Network access is limited to Hugging Face.
+
+![Marketplace](docs/screenshots/marketplace-light.png)
+
+| Explore | Chat | Settings |
+|---|---|---|
+| ![Explore](docs/screenshots/explore-dark.png) | ![Chat](docs/screenshots/chat-dark.png) | ![Settings](docs/screenshots/settings-light.png) |
+
+> The screenshots are of the app UI running with sample data (browser preview), not of a
+> recording on real hardware. There are no demo GIFs yet.
+
+## Features
+
+- **Hardware-aware ratings**: every model and quantization is rated Good / Fair / Poor / Won't
+  fit for your chip, memory and bandwidth, with an estimated speed.
+- **Marketplace**: curated recommendations, search and filters over Hugging Face GGUF models.
+- **Downloads**: resumable and pausable, with checksum verification.
+- **Local chat**: streaming answers, Markdown and code blocks, reasoning blocks, per-model
+  options, chat history and search.
+- **Private by design**: no telemetry; your Hugging Face token (optional, for gated models)
+  is stored in the macOS Keychain only.
+- **Accessible**: light and dark themes, accent colors, density, text size, high contrast and
+  reduced motion.
 
 ## Requirements
 
-- Apple Silicon Mac, macOS 13 or later
+- Apple Silicon Mac (M1 or later)
+- macOS 13 (Ventura) or later
+
+Intel Macs are not supported.
+
+## Install
+
+1. Download `Nido_<version>_aarch64.dmg` and `SHA256SUMS.txt` from the
+   [Releases](https://github.com/Clempllg/Nido/releases) page.
+2. Optionally verify the download: `shasum -a 256 -c SHA256SUMS.txt` in the download folder.
+3. Open the `.dmg` and drag Nido to `Applications`.
+
+### Opening an unsigned app (Gatekeeper)
+
+Nido is not signed with an Apple Developer ID and is not notarized yet, so macOS blocks the
+first launch. Use either method:
+
+**System Settings (macOS 15 Sequoia and later)**
+
+1. Open Nido from `Applications`. macOS shows a message that it could not verify Nido is free
+   of malware. Click **Done**.
+2. Open **System Settings > Privacy & Security** and scroll to **Security**.
+3. Click **Open Anyway** next to the message about Nido, then confirm with your password or
+   Touch ID.
+
+**macOS 13 and 14**: Control-click (right-click) Nido in `Applications`, choose **Open**, then
+click **Open** in the dialog. (The Control-click shortcut no longer works on macOS 15 and later.)
+
+**Terminal (any version)**: remove the quarantine flag, then open the app normally:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Nido.app
+```
+
+The exact dialog wording varies between macOS releases. Only do this for a download you got
+from this repository's Releases page.
 
 ## Build from source
 
-Prerequisites: Rust (stable, see `rust-toolchain.toml`), Node.js 22+, pnpm.
+Prerequisites: Xcode command line tools, Rust (stable, see `rust-toolchain.toml`), Node.js 22+,
+pnpm, and `cmake` (to build the inference sidecar).
 
 ```bash
 pnpm install
-pnpm tauri dev
+scripts/build-llama-server.sh   # builds llama-server from the tag in llama.cpp.version
+pnpm tauri dev                  # development
+pnpm tauri build                # release .app and .dmg in target/release/bundle/
 ```
 
-## Checks
+Run the checks before opening a pull request:
 
 ```bash
 cargo fmt --all -- --check
@@ -29,7 +91,25 @@ pnpm -C ui check
 pnpm -C ui test
 ```
 
+## Roadmap
+
+Nido 1.0 covers discovering, rating, downloading and chatting. Ideas for later releases:
+
+- Apple notarization and a Homebrew cask (a template is in `packaging/homebrew/`)
+- Demo GIFs and more chat features
+- More chips and refined speed estimates (see `docs/chip-table.md`)
+
+See [docs/SPEC.md](docs/SPEC.md) for the full design and [CHANGELOG.md](CHANGELOG.md) for
+what changed.
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first; a good first issue
+is adding a chip to the [chip table](docs/chip-table.md). Please follow the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
-[MIT license](LICENSE-MIT) at your option.
+[MIT license](LICENSE-MIT) at your option. Third-party software is listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (including llama.cpp, MIT).
