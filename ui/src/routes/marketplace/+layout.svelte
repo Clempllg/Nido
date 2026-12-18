@@ -4,7 +4,6 @@
   import { fadeSlide } from '#lib/motion';
   import { t, type MessageKey } from '#lib/i18n/t';
   import { PageHeader } from '#lib/components/layout';
-  import { DownloadsPopover } from '#lib/components/downloads';
   import { ModelDetailPanel } from '#lib/components/marketplace';
 
   let { children } = $props();
@@ -21,9 +20,7 @@
   });
 </script>
 
-<PageHeader title={t('marketplace.title')}>
-  <DownloadsPopover />
-</PageHeader>
+<PageHeader title={t('marketplace.title')} />
 
 <nav
   aria-label={t('marketplace.tabs.label')}
