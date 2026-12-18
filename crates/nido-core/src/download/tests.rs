@@ -980,6 +980,35 @@ async fn http_errors_map_to_actionable_codes() {
 }
 
 #[tokio::test]
+async fn large_file_400_has_specific_error_but_small_file_400_does_not() {
+    let data = gguf_bytes(10_000, 20);
+    let (files, mut entries) = single(&data);
+    let server = Server::start(files).await;
+    server.set(|b| b.status = Some(400));
+    let fx = fixture(&server, 1);
+    for (size, expected) in [
+        (65_400_000_000, "large_file_rejected"),
+        (10_000, "unexpected HTTP status 400"),
+    ] {
+        entries[0].size = size;
+        let id = fx
+            .manager
+            .start("acme/tiny-GGUF", &quant(), entries.clone())
+            .await
+            .unwrap();
+        let job = wait_state(&fx.manager, &id, is_failed).await;
+        match &job.state {
+            DownloadState::Failed { error } => {
+                assert_eq!(error.code, ErrorCode::DownloadFailed);
+                assert_eq!(error.details.as_deref(), Some(expected));
+            }
+            other => panic!("expected Failed, got {other:?}"),
+        }
+        fx.manager.cancel(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn failed_jobs_can_be_retried() {
     let data = gguf_bytes(50_000, 21);
     let (files, entries) = single(&data);

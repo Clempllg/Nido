@@ -165,6 +165,20 @@ describe('VariantTable', () => {
     expect(onselect).toHaveBeenCalledTimes(2);
   });
 
+  it('warns for a large single file without disabling selection', async () => {
+    const onselect = vi.fn();
+    const file = { path: 'large.gguf', size: 65_400_000_000, sha256: null, split: null };
+    render(VariantTable, {
+      variants: [{ quant: 'Q8_0', totalSize: file.size, files: [file] }],
+      estimates: [],
+      selected: null,
+      onselect
+    });
+    expect(screen.getByText(/Large single file/)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Select Q8_0' }));
+    expect(onselect).toHaveBeenCalledWith('Q8_0');
+  });
+
   it('shows skeletons until the estimates arrive', () => {
     render(VariantTable, { variants, estimates: [], selected: null, onselect: vi.fn() });
     expect(screen.queryByText('Good')).not.toBeInTheDocument();

@@ -324,6 +324,7 @@
       "approximate": "These numbers are approximate: the file header could not be read.",
       "variants": "Variants",
       "variantTable": "Quantization variants",
+      "largeFileWarning": "Large single file; consider a split variant if available.",
       "columns": {
         "quant": "Quantization",
         "size": "Size",
@@ -718,6 +719,7 @@
     "InsufficientDiskSpace": "Not enough free disk space for this download. Free some space or choose another models folder in Settings.",
     "ChecksumMismatch": "The downloaded file is corrupted and was discarded. Download it again.",
     "DownloadFailed": "The download failed. Check your connection and retry.",
+    "LargeFileRejected": "The server rejected this large file. Try a split variant if available, or retry later.",
     "ModelLoadFailed": "The model could not be loaded. Try again, or pick another model.",
     "OutOfMemory": "Not enough memory for this model. Try a smaller quantization like Q4_K_M or a shorter context.",
     "RuntimeCrashed": "The model stopped unexpectedly. Reload it to continue the conversation.",

@@ -466,7 +466,33 @@ fn variant_estimates(
         .iter()
         .map(QuantVariant::as_variant_input)
         .collect();
-    let best = best_variant(meta, &inputs, context_length, KvCacheType::F16, env)?.map(|b| b.0);
+    let original = best_variant(meta, &inputs, context_length, KvCacheType::F16, env)?;
+    let mut best = original.as_ref().map(|(index, _)| *index);
+    if let Some((index, original_estimate)) = original {
+        let chosen = &variants[index];
+        if chosen.files.len() == 1 && chosen.files[0].size >= 50_000_000_000 {
+            let split_indices: Vec<_> = variants
+                .iter()
+                .enumerate()
+                .filter(|(_, variant)| {
+                    variant.files.len() > 1 && variant.files.iter().all(|file| file.split.is_some())
+                })
+                .map(|(index, _)| index)
+                .collect();
+            let split_inputs: Vec<_> = split_indices
+                .iter()
+                .map(|&index| inputs[index].clone())
+                .collect();
+            if let Some((split_index, split_estimate)) =
+                best_variant(meta, &split_inputs, context_length, KvCacheType::F16, env)?
+            {
+                if original_estimate.rating != Rating::Good || split_estimate.rating == Rating::Good
+                {
+                    best = Some(split_indices[split_index]);
+                }
+            }
+        }
+    }
     variants
         .iter()
         .enumerate()
@@ -548,6 +574,53 @@ pub(crate) fn rate_repo(
 #[cfg(test)]
 mod key_tests {
     use super::*;
+
+    #[test]
+    fn large_single_prefers_best_split_with_same_fit() {
+        let metadata = approximate_metadata(70.0);
+        let file = |size, split| GgufFile {
+            path: "m.gguf".into(),
+            size,
+            sha256: None,
+            split,
+        };
+        let variant = |quant, size, split| QuantVariant {
+            quant: Quant::new(quant),
+            total_size: size,
+            files: if split {
+                vec![file(size / 2, Some((1, 2))), file(size / 2, Some((2, 2)))]
+            } else {
+                vec![file(size, None)]
+            },
+        };
+        let variants = vec![
+            variant("Q8_0", 65_400_000_000, false),
+            variant("Q4_K_M", 40_000_000_000, true),
+            variant("Q6_K", 48_000_000_000, true),
+        ];
+        let env = EstimateEnv {
+            budget_bytes: 150_000_000_000,
+            bandwidth_gbps: None,
+        };
+        let estimates = variant_estimates(&metadata, true, &variants, 4096, &env).unwrap();
+        assert_eq!(
+            estimates.iter().find(|e| e.recommended).unwrap().quant,
+            Quant::new("Q6_K")
+        );
+        let constrained = EstimateEnv {
+            budget_bytes: 100_000_000_000,
+            bandwidth_gbps: None,
+        };
+        let variants = vec![
+            variant("Q8_0", 60_000_000_000, false),
+            variant("Q6_K", 75_000_000_000, true),
+        ];
+        let estimates = variant_estimates(&metadata, true, &variants, 4096, &constrained).unwrap();
+        assert_eq!(
+            estimates.iter().find(|e| e.recommended).unwrap().quant,
+            Quant::new("Q8_0")
+        );
+    }
 
     #[test]
     fn gguf_cache_key_changes_with_size_and_digest() {

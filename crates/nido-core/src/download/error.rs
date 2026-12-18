@@ -24,6 +24,9 @@ pub enum DownloadError {
     /// Unexpected HTTP status.
     #[error("unexpected HTTP status {0}")]
     Http(u16),
+    /// A large file request was rejected by the server.
+    #[error("large_file_rejected")]
+    LargeFileRejected,
     /// Transport failure (connection, DNS, timeout).
     #[error("network error: {0}")]
     Network(String),
@@ -106,7 +109,8 @@ impl From<DownloadError> for AppError {
             DownloadError::Network(_) => {
                 (ErrorCode::NetworkUnavailable, "Hugging Face is unreachable")
             }
-            DownloadError::Http(_)
+            DownloadError::LargeFileRejected
+            | DownloadError::Http(_)
             | DownloadError::Truncated { .. }
             | DownloadError::Protocol(_)
             | DownloadError::RestartFile => (ErrorCode::DownloadFailed, "The download failed"),

@@ -363,6 +363,7 @@ impl Inner {
                 tokio::fs::remove_file(part).await.ok();
                 return Err(DownloadError::RestartFile);
             }
+            400 if size >= 50_000_000_000 => return Err(DownloadError::LargeFileRejected),
             s => return Err(DownloadError::Http(s)),
         }
         if status == 206 {
