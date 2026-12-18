@@ -1,0 +1,24 @@
+HTTP/2 401 
+content-type: text/plain; charset=utf-8
+content-length: 29
+date: Fri, 18 Dec 2026 18:24:40 GMT
+etag: W/"1d-DMkJvg8tpLoaQbsiq9Mz7l2CJyI"
+x-powered-by: huggingface-moon
+x-request-id: Root=1-6b257a68-24faa02f6e0e325e75952c2f
+ratelimit: "resolvers";r=2996;t=130
+ratelimit-policy: "fixed window";"resolvers";q=3000;w=300
+cross-origin-opener-policy: same-origin
+referrer-policy: strict-origin-when-cross-origin
+access-control-max-age: 86400
+access-control-allow-origin: https://huggingface.co
+vary: Origin
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+x-error-message: Invalid username or password.
+www-authenticate: Bearer realm="Authentication required", charset="UTF-8"
+x-cache: Error from cloudfront
+via: 1.1 5392c9fe38187e1fd5fc54183671ae90.cloudfront.net (CloudFront)
+x-amz-cf-pop: CDG52-P7
+alt-svc: h3=":443"; ma=86400
+x-amz-cf-id: 5QIbeBmgUzEzOZFeOkjO3oMmNxQHYO4hKBL8uQtyozBv6psmayaZOA==
+strict-transport-security: max-age=31536000
+

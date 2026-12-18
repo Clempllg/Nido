@@ -1,0 +1,25 @@
+HTTP/2 401 
+content-type: text/plain; charset=utf-8
+content-length: 131
+date: Fri, 18 Dec 2026 18:24:47 GMT
+etag: W/"83-oOPMYveNcgor7vFI0D/DqaLT/8Q"
+x-powered-by: huggingface-moon
+x-request-id: Root=1-6b257a6f-4b07af4343d1ec2b6d1e3c82
+ratelimit: "resolvers";r=2994;t=123
+ratelimit-policy: "fixed window";"resolvers";q=3000;w=300
+cross-origin-opener-policy: same-origin
+referrer-policy: strict-origin-when-cross-origin
+access-control-max-age: 86400
+access-control-allow-origin: https://huggingface.co
+vary: Origin
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+x-error-code: GatedRepo
+x-error-message: Access to model meta-llama/Llama-3.2-1B is restricted. You must have access to it and be authenticated to access it. Please log in.
+www-authenticate: Bearer realm="Authentication required", charset="UTF-8"
+x-cache: Error from cloudfront
+via: 1.1 549a238270dd3ff3193423c6e0f65308.cloudfront.net (CloudFront)
+x-amz-cf-pop: CDG52-P7
+alt-svc: h3=":443"; ma=86400
+x-amz-cf-id: 0Cxx9rU1hSEf6-gJAs7WIBXR_yCn_zFQVTW9Rorh2IwDnn1XIsgv8A==
+strict-transport-security: max-age=31536000
+

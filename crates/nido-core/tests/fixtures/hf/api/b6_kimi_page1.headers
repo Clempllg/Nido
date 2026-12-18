@@ -1,0 +1,23 @@
+HTTP/2 200 
+content-type: application/json; charset=utf-8
+content-length: 43534
+date: Fri, 18 Dec 2026 18:16:36 GMT
+etag: W/"aa0e-zTtXm0Ib1SkCem1zfaAQV5cPvgQ"
+x-powered-by: huggingface-moon
+x-request-id: Root=1-6b257884-17a697946545bce73f01bdc3
+ratelimit: "api";r=447;t=14
+ratelimit-policy: "fixed window";"api";q=500;w=300
+cross-origin-opener-policy: same-origin
+referrer-policy: strict-origin-when-cross-origin
+access-control-max-age: 86400
+access-control-allow-origin: https://huggingface.co
+vary: Origin
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+link: <https://huggingface.co/api/models/unsloth/Kimi-K2-Instruct-GGUF/tree/main?expand=false&recursive=true&limit=150&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSlJORjh4TDB0cGJXa3RTekl0U1c1emRISjFZM1F0VVRSZk1TMHdNREF3TWkxdlppMHdNREF4TXk1blozVm1JaXdpZEhKbFpWOXZhV1FpT2lKaVpqUTRaRE0yT0RrNU5EbGtOMlV4TnpkbE1UZGpaREpoTURRMk1USXhZelkzWWpnMU0ySTBJbjA9OjE1MA%3D%3D>; rel="next"
+x-cache: Miss from cloudfront
+via: 1.1 d7a8bd846c3e686ff79f82a3da68840c.cloudfront.net (CloudFront)
+x-amz-cf-pop: MRS53-P3
+alt-svc: h3=":443"; ma=86400
+x-amz-cf-id: jsvEKFWjwUhjGV_jIPOume3xJYJx7Ehf5CPpot1XSw6EvoVDOXdAsA==
+strict-transport-security: max-age=31536000
+

@@ -1,0 +1,30 @@
+HTTP/2 307 
+content-type: text/plain; charset=utf-8
+content-length: 268
+date: Fri, 18 Dec 2026 18:09:31 GMT
+location: /api/resolve-cache/models/bartowski/Qwen2.5-7B-Instruct-GGUF/8911e8a47f92bac19d6f5c64a2e2095bd2f7d031/README.md?MASKED
+x-powered-by: huggingface-moon
+x-request-id: Root=1-6b2576db-20046fcf02dc624b6083659c
+ratelimit: "resolvers";r=2995;t=139
+ratelimit-policy: "fixed window";"resolvers";q=3000;w=300
+cross-origin-opener-policy: same-origin
+referrer-policy: strict-origin-when-cross-origin
+access-control-max-age: 86400
+access-control-allow-origin: https://huggingface.co
+vary: Origin, Accept
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+x-repo-commit: 8911e8a47f92bac19d6f5c64a2e2095bd2f7d031
+accept-ranges: bytes
+x-hf-warning: unauthenticated; Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+x-hub-cache: MISS
+content-disposition: inline; filename*=UTF-8''README.md; filename="README.md";
+content-security-policy: default-src 'none'; sandbox
+x-linked-size: 10166
+x-linked-etag: "8dda58698c5f4313ef0ed93cdf4e48c87eab8b05"
+x-cache: Miss from cloudfront
+via: 1.1 549a238270dd3ff3193423c6e0f65308.cloudfront.net (CloudFront)
+x-amz-cf-pop: CDG52-P7
+alt-svc: h3=":443"; ma=86400
+x-amz-cf-id: IBWpCbdm8rkI_kXWOL-0qEa4REZIYNVL6pb_Psf4ZdNhl1dJw1qFQg==
+strict-transport-security: max-age=31536000
+
