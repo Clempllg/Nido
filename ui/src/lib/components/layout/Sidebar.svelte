@@ -3,7 +3,6 @@
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import {
-    Download,
     MessageSquare,
     PanelLeftClose,
     Pencil,
@@ -32,6 +31,7 @@
     Skeleton,
     type MenuItem
   } from '../ui';
+  import { SidebarDownloads } from '#lib/components/downloads';
   import ChatListItem from './ChatListItem.svelte';
   import SearchResults from './SearchResults.svelte';
   import SidebarSearch from './SidebarSearch.svelte';
@@ -174,10 +174,7 @@
       {#snippet trailing()}<Kbd>{formatShortcut(shortcuts.marketplace[0])}</Kbd>{/snippet}
     </SidebarItem>
     {#if downloads.activeCount > 0}
-      <SidebarItem href="/marketplace/installed" active={false} {pill}>
-        {#snippet icon()}<Download class="size-4" aria-hidden="true" />{/snippet}
-        {t('sidebar.downloads', { count: downloads.activeCount })}
-      </SidebarItem>
+      <SidebarDownloads />
     {/if}
   </div>
 
