@@ -101,7 +101,7 @@ components:
 
 # Design System: Nido
 
-Derived from the shipped code (`ui/src/app.css`, `ui/src/lib/components`). Frontmatter values are the light theme unless named `dark-*`; dark and increased-contrast values live in `app.css`. Spec source: `docs/SPEC.md` section 6.
+Derived from the shipped code (`ui/src/app.css`, `ui/src/lib/components`). Frontmatter values are the light theme unless named `dark-*`; dark and increased-contrast values live in `app.css`.
 
 ## Overview
 
