@@ -97,16 +97,78 @@
         {/if}
         {#if summary.gated}<Badge tone="fair">{t('marketplace.detail.gated')}</Badge>{/if}
         {#if network.offline || modelDetail.stale}<OfflinePill />{/if}
-        <Button
-          size="sm"
-          variant="ghost"
-          class="ml-auto"
-          onclick={() => openExternal(huggingFaceUrl)}
-        >
-          <ExternalLink class="size-3.5" aria-hidden="true" />
-          {t('marketplace.detail.openOnHuggingFace')}
-        </Button>
       </div>
+      {#if details && details.variants.length > 0}
+        <section class="flex flex-col items-start gap-2 pt-1" data-testid="download-action">
+          {#if installed}
+            <div class="flex items-center gap-2">
+              <Button variant="primary" onclick={openInChat}>
+                {t('marketplace.detail.openInChat')}
+              </Button>
+              <Badge tone="good">{t('marketplace.detail.installed')}</Badge>
+            </div>
+          {:else if jobState && (jobState.kind === 'queued' || jobState.kind === 'downloading' || jobState.kind === 'verifying' || jobState.kind === 'paused')}
+            {@const done =
+              jobState.kind === 'downloading' || jobState.kind === 'paused'
+                ? percent(jobState.downloaded, jobState.total)
+                : null}
+            <div class="flex w-full flex-col gap-2">
+              <ProgressBar
+                value={jobState.kind === 'verifying' ? null : (done ?? 0)}
+                label={t('marketplace.detail.downloading', { quant: quant ?? '' })}
+              />
+              <div class="flex items-center gap-2 text-sm text-fg-secondary">
+                <span>
+                  {#if jobState.kind === 'verifying'}
+                    {t('marketplace.detail.verifying')}
+                  {:else if jobState.kind === 'queued'}
+                    {t('marketplace.detail.queued')}
+                  {:else if jobState.kind === 'paused'}
+                    {t('marketplace.detail.paused', { percent: Math.round(done ?? 0) })}
+                  {:else}
+                    {t('marketplace.detail.downloadingProgress', {
+                      percent: Math.round(done ?? 0),
+                      quant: quant ?? ''
+                    })}
+                  {/if}
+                </span>
+                {#if job && jobState.kind === 'paused'}
+                  <Button size="sm" onclick={() => downloads.resume(job.id)}>
+                    {t('downloads.resume')}
+                  </Button>
+                {:else if job && jobState.kind !== 'verifying'}
+                  <Button size="sm" onclick={() => downloads.pause(job.id)}>
+                    {t('downloads.pause')}
+                  </Button>
+                {/if}
+              </div>
+            </div>
+          {:else if needsAccess}
+            <Button variant="primary" onclick={() => openExternal(huggingFaceUrl)}>
+              <ExternalLink class="size-4" aria-hidden="true" />
+              {t('marketplace.detail.gatedAction')}
+            </Button>
+            <p class="text-xs text-fg-secondary">{t('marketplace.detail.gatedHint')}</p>
+          {:else}
+            {#if jobState?.kind === 'failed' && job}
+              <p role="alert" class="text-sm text-poor-text">{errorMessage(jobState.error)}</p>
+              <Button variant="primary" onclick={() => downloads.resume(job.id)}>
+                {t('downloads.retry')}
+              </Button>
+            {:else}
+              <Button variant="primary" disabled={!selected || starting} onclick={startDownload}>
+                <DownloadIcon class="size-4" aria-hidden="true" />
+                {selected
+                  ? t('marketplace.detail.downloadQuant', { quant: selected.quant })
+                  : t('marketplace.detail.download')}
+              </Button>
+            {/if}
+            {#if summary.gated}
+              <p class="text-xs text-fg-secondary">{t('marketplace.detail.gatedWithToken')}</p>
+            {/if}
+          {/if}
+        </section>
+      {/if}
     </header>
 
     <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4" data-selectable>
@@ -169,77 +231,12 @@
           {/if}
         </section>
 
-        {#if details && details.variants.length > 0}
-          <section class="flex flex-col items-start gap-2" data-testid="download-action">
-            {#if installed}
-              <div class="flex items-center gap-2">
-                <Button variant="primary" onclick={openInChat}>
-                  {t('marketplace.detail.openInChat')}
-                </Button>
-                <Badge tone="good">{t('marketplace.detail.installed')}</Badge>
-              </div>
-            {:else if jobState && (jobState.kind === 'queued' || jobState.kind === 'downloading' || jobState.kind === 'verifying' || jobState.kind === 'paused')}
-              {@const done =
-                jobState.kind === 'downloading' || jobState.kind === 'paused'
-                  ? percent(jobState.downloaded, jobState.total)
-                  : null}
-              <div class="flex w-full flex-col gap-2">
-                <ProgressBar
-                  value={jobState.kind === 'verifying' ? null : (done ?? 0)}
-                  label={t('marketplace.detail.downloading', { quant: quant ?? '' })}
-                />
-                <div class="flex items-center gap-2 text-sm text-fg-secondary">
-                  <span>
-                    {#if jobState.kind === 'verifying'}
-                      {t('marketplace.detail.verifying')}
-                    {:else if jobState.kind === 'queued'}
-                      {t('marketplace.detail.queued')}
-                    {:else if jobState.kind === 'paused'}
-                      {t('marketplace.detail.paused', { percent: Math.round(done ?? 0) })}
-                    {:else}
-                      {t('marketplace.detail.downloadingProgress', {
-                        percent: Math.round(done ?? 0),
-                        quant: quant ?? ''
-                      })}
-                    {/if}
-                  </span>
-                  {#if job && jobState.kind === 'paused'}
-                    <Button size="sm" onclick={() => downloads.resume(job.id)}>
-                      {t('downloads.resume')}
-                    </Button>
-                  {:else if job && jobState.kind !== 'verifying'}
-                    <Button size="sm" onclick={() => downloads.pause(job.id)}>
-                      {t('downloads.pause')}
-                    </Button>
-                  {/if}
-                </div>
-              </div>
-            {:else if needsAccess}
-              <Button variant="primary" onclick={() => openExternal(huggingFaceUrl)}>
-                <ExternalLink class="size-4" aria-hidden="true" />
-                {t('marketplace.detail.gatedAction')}
-              </Button>
-              <p class="text-xs text-fg-secondary">{t('marketplace.detail.gatedHint')}</p>
-            {:else}
-              {#if jobState?.kind === 'failed' && job}
-                <p role="alert" class="text-sm text-poor-text">{errorMessage(jobState.error)}</p>
-                <Button variant="primary" onclick={() => downloads.resume(job.id)}>
-                  {t('downloads.retry')}
-                </Button>
-              {:else}
-                <Button variant="primary" disabled={!selected || starting} onclick={startDownload}>
-                  <DownloadIcon class="size-4" aria-hidden="true" />
-                  {selected
-                    ? t('marketplace.detail.downloadQuant', { quant: selected.quant })
-                    : t('marketplace.detail.download')}
-                </Button>
-              {/if}
-              {#if summary.gated}
-                <p class="text-xs text-fg-secondary">{t('marketplace.detail.gatedWithToken')}</p>
-              {/if}
-            {/if}
-          </section>
-        {/if}
+        <section class="flex flex-col items-start gap-2">
+          <Button variant="secondary" onclick={() => openExternal(huggingFaceUrl)}>
+            <ExternalLink class="size-4" aria-hidden="true" />
+            {t('marketplace.detail.openOnHuggingFace')}
+          </Button>
+        </section>
 
         <section class="flex flex-col gap-2">
           <h3 class="text-sm font-semibold text-fg">{t('marketplace.detail.readme')}</h3>
