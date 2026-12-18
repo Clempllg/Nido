@@ -1,5 +1,6 @@
+import { cubicInOut } from 'svelte/easing';
 import { crossfade, type TransitionConfig } from 'svelte/transition';
-import { duration, easingFn, stagger } from './tokens';
+import { duration, easingFn, stagger, thinkingStates } from './tokens';
 import { reduced } from './reduced.svelte';
 
 /**
@@ -126,3 +127,25 @@ export function crossfadePair() {
 
 /** The `[send, receive]` pair returned by {@link crossfadePair}. */
 export type CrossfadePair = ReturnType<typeof crossfadePair>;
+
+/**
+ * Swaps a status line: the outgoing copy exits upward through a small blur while the incoming one
+ * rises in from below (held back by `thinkingStates.gap`). Reduce motion: plain fade.
+ */
+export function thinkSwap(
+  _node: Element,
+  { delay = 0 }: MotionParams = {},
+  ctx?: TransitionContext
+): TransitionConfig {
+  if (reduced.current) return plainFade(delay);
+  const { swap, gap, distance, blur } = thinkingStates;
+  const out = ctx?.direction === 'out';
+  const sign = out ? -1 : 1;
+  return {
+    delay: out ? delay : delay + gap,
+    duration: swap,
+    easing: cubicInOut,
+    css: (t, u) =>
+      `opacity: ${t}; transform: translateY(${sign * u * distance}px); filter: blur(${u * blur}px)`
+  };
+}

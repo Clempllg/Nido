@@ -117,6 +117,13 @@
     "failed": "This answer could not be completed.",
     "switched": "Switched to {model}",
     "jump": "Jump to latest",
+    "thinkingStates": {
+      "s0": "Thinking…",
+      "s1": "Reading your message…",
+      "s2": "Working through it…",
+      "s3": "Weighing the options…",
+      "s4": "Drafting a reply…"
+    },
     "reasoning": {
       "live": "Thinking…",
       "done": "Thought for {seconds}s",

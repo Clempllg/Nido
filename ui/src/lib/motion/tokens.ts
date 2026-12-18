@@ -33,3 +33,15 @@ export const streamText = {
   maxLag: 500,
   ease: 'cubic-bezier(0.22, 1, 0.36, 1)'
 } as const;
+
+/**
+ * "Thinking states" (transitions.dev): a status line that shimmers while a state holds, then swaps
+ * to the next state (old line exits up through a small blur, new one rises in from below).
+ */
+export const thinkingStates = {
+  hold: 2000,
+  swap: 150,
+  gap: 50,
+  distance: 8,
+  blur: 2
+} as const;
