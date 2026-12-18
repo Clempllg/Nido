@@ -10,22 +10,36 @@
 
   let { class: className }: Props = $props();
 
-  const keys = ['s0', 's1', 's2', 's3', 's4'] as const;
+  const keys = Array.from({ length: 20 }, (_, i) => `s${i}`);
   const states = keys.map((k) => t(`chat.thinkingStates.${k}` as MessageKey));
   // The longest state sets the box width, so the line never resizes mid-swap.
   const longest = states.reduce((a, b) => (b.length > a.length ? b : a), '');
 
-  let index = $state(0);
+  // Phrases come in a random order, none twice until every one has been shown, and never the same
+  // one back to back.
+  let bag: number[] = [];
+  function nextIndex(previous: number): number {
+    if (bag.length === 0) {
+      bag = states.map((_, i) => i).filter((i) => i !== previous);
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [bag[i], bag[j]] = [bag[j]!, bag[i]!];
+      }
+    }
+    return bag.pop() ?? 0;
+  }
+
+  let index = $state(nextIndex(-1));
 
   onMount(() => {
-    const timer = setInterval(() => (index = (index + 1) % states.length), thinkingStates.hold);
+    const timer = setInterval(() => (index = nextIndex(index)), thinkingStates.hold);
     return () => clearInterval(timer);
   });
 </script>
 
 <!-- The animated line is decorative: assistive technology gets one static label, not a rolling one. -->
 <span class={cn('nido-think', className)}>
-  <span class="sr-only">{states[0]}</span>
+  <span class="sr-only">{t('chat.reasoning.live')}</span>
   <span class="nido-think-sizer" aria-hidden="true">{longest}</span>
   {#each [index] as current (current)}
     <span
