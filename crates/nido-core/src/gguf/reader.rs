@@ -11,6 +11,9 @@ pub const MAGIC: &[u8; 4] = b"GGUF";
 const MAX_KEY_LEN: u64 = 64 * 1024;
 /// Largest KV count accepted (sanity bound against corrupt files).
 const MAX_KV_COUNT: u64 = 1 << 20;
+/// Most memory kept for the values of one header: guards against files made of thousands of
+/// large strings/arrays that each pass the per-value limits.
+const MAX_KEPT_BYTES: u64 = 64 * 1024 * 1024;
 /// Nesting depth limit for arrays.
 const MAX_ARRAY_DEPTH: u32 = 8;
 
@@ -201,6 +204,7 @@ pub fn read_header<R: Read>(r: &mut R, opts: &ReadOptions) -> Result<RawHeader, 
     }
 
     let mut entries = BTreeMap::new();
+    let mut budget = MAX_KEPT_BYTES;
     let mut stopped_early = false;
     for _ in 0..kv_count {
         let key_len = read_u64(r)?;
@@ -215,7 +219,7 @@ pub fn read_header<R: Read>(r: &mut R, opts: &ReadOptions) -> Result<RawHeader, 
             break;
         }
         let ty = GgufValueType::from_u32(read_u32(r)?)?;
-        let value = read_value(r, ty, opts, 0)?;
+        let value = read_value(r, ty, opts, 0, &mut budget)?;
         entries.insert(key, value);
     }
     Ok(RawHeader {
@@ -244,7 +248,10 @@ fn read_value<R: Read>(
     ty: GgufValueType,
     opts: &ReadOptions,
     depth: u32,
+    budget: &mut u64,
 ) -> Result<GgufValue, GgufError> {
+    // Every kept value costs at least its in-memory size.
+    spend(budget, 32)?;
     Ok(match ty {
         GgufValueType::U8 => GgufValue::U8(read_array::<R, 1>(r)?[0]),
         GgufValueType::I8 => GgufValue::I8(i8::from_le_bytes(read_array::<R, 1>(r)?)),
@@ -272,6 +279,7 @@ fn read_value<R: Read>(
                     len,
                 }
             } else {
+                spend(budget, len)?;
                 GgufValue::String(read_string_bytes(r, len)?)
             }
         }
@@ -290,12 +298,19 @@ fn read_value<R: Read>(
             } else {
                 let mut items = Vec::new();
                 for _ in 0..len {
-                    items.push(read_value(r, elem, opts, depth + 1)?);
+                    items.push(read_value(r, elem, opts, depth + 1, budget)?);
                 }
                 GgufValue::Array(items)
             }
         }
     })
+}
+
+fn spend(budget: &mut u64, n: u64) -> Result<(), GgufError> {
+    *budget = budget
+        .checked_sub(n)
+        .ok_or_else(|| GgufError::Invalid("header metadata is too large".into()))?;
+    Ok(())
 }
 
 fn skip_array<R: Read>(

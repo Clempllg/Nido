@@ -295,6 +295,22 @@ mod tests {
     }
 
     #[test]
+    fn many_large_kept_strings_hit_the_memory_budget() {
+        // 4096 strings of 1 MiB each: every one is under the per-value limit.
+        let big = "x".repeat(1024 * 1024);
+        let arr = V::Array(8, (0..4096).map(|_| V::Str(big.clone())).collect());
+        let bytes = GgufBuilder::new(3).kv("t.big", arr).build();
+        let opts = ReadOptions {
+            early_stop: false,
+            ..ReadOptions::default()
+        };
+        assert!(matches!(
+            read_header(&mut Cursor::new(bytes), &opts),
+            Err(GgufError::Invalid(_))
+        ));
+    }
+
+    #[test]
     fn large_arrays_and_strings_are_skipped() {
         // 10_000 strings, 10_000 u32 and nested arrays of arrays, all above the keep limit.
         let big_strs = V::Array(8, (0..10_000).map(|i| V::Str(format!("tok{i}"))).collect());
