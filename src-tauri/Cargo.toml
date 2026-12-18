@@ -1,0 +1,19 @@
+[package]
+name = "nido-app"
+description = "Nido desktop app (thin Tauri adapter over nido-core)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "nido_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+nido-core = { path = "../crates/nido-core" }
+tauri = { version = "2", features = ["macos-private-api"] }

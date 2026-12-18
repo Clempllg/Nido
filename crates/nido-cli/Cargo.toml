@@ -1,0 +1,15 @@
+[package]
+name = "nido-cli"
+description = "Developer CLI to exercise nido-core."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "nido-cli"
+path = "src/main.rs"
+
+[dependencies]
+nido-core = { path = "../nido-core" }
