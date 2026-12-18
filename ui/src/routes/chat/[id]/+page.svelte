@@ -1,10 +1,41 @@
 <script lang="ts">
   import { page } from '$app/state';
   import ChatEmpty from '#lib/components/chat/ChatEmpty.svelte';
+  import ChatView from '#lib/components/chat/ChatView.svelte';
+  import { PageHeader } from '#lib/components/layout';
+  import { Button, Skeleton } from '#lib/components/ui';
+  import { goto } from '$app/navigation';
+  import { resolve } from '$app/paths';
   import { t } from '#lib/i18n/t';
   import { chats } from '#lib/stores/chats.svelte';
+  import { models } from '#lib/stores/models.svelte';
 
-  const chat = $derived(chats.find(page.params.id ?? ''));
+  const id = $derived(page.params.id ?? '');
+
+  $effect(() => {
+    if (id) void chats.open(id);
+  });
+
+  const noModels = $derived(models.loaded && !models.items.some((m) => m.available));
 </script>
 
-<ChatEmpty title={chat?.title ?? t('chat.untitled')} greeting={t('chat.placeholderTitle')} />
+{#if chats.current && chats.current.chat.id === id}
+  {#if noModels && chats.messages.length === 0}
+    <ChatEmpty />
+  {:else}
+    <ChatView />
+  {/if}
+{:else if chats.loadError}
+  <PageHeader />
+  <div role="alert" class="m-6 flex flex-col items-start gap-3 rounded-lg bg-surface p-4">
+    <p class="text-sm text-fg">{t('chat.notFound')}</p>
+    <Button onclick={() => goto(resolve('/'))}>{t('sidebar.newChat')}</Button>
+  </div>
+{:else}
+  <PageHeader />
+  <div class="mx-auto flex w-full max-w-[760px] flex-col gap-3 p-6" aria-busy="true">
+    <Skeleton class="h-6 w-1/2" />
+    <Skeleton class="h-24 w-full" />
+    <span class="sr-only">{t('chat.loading')}</span>
+  </div>
+{/if}

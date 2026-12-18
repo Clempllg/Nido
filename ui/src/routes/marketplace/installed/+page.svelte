@@ -8,6 +8,7 @@
   import { t } from '#lib/i18n/t';
   import { Button, EmptyState, ProgressBar, Skeleton } from '#lib/components/ui';
   import { DeleteModelDialog, InstalledRow } from '#lib/components/marketplace';
+  import { chats } from '#lib/stores/chats.svelte';
   import { models } from '#lib/stores/models.svelte';
   import { runtime } from '#lib/stores/runtime.svelte';
   import { ui } from '#lib/stores/ui.svelte';
@@ -38,6 +39,14 @@
       deleting = false;
       pending = null;
     }
+  }
+
+  /** Starts a chat with the model and loads it (unloading whatever else is loaded). */
+  async function chatWith(model: InstalledModel) {
+    const id = await chats.create(model.id);
+    if (!id) return;
+    await goto(resolve(`/chat/${id}` as '/'));
+    if (runtime.activeModel !== model.id) void runtime.load(model.id);
   }
 
   async function reveal(model: InstalledModel) {
@@ -91,7 +100,7 @@
           {model}
           index={i}
           loaded={runtime.activeModel === model.id}
-          onchat={() => goto(resolve('/'))}
+          onchat={chatWith}
           onreveal={reveal}
           ondelete={(m) => (pending = m)}
         />

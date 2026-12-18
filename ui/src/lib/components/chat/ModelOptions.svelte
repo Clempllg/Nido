@@ -1,0 +1,351 @@
+<script lang="ts">
+  import { ChevronRight, RotateCcw, X } from '@lucide/svelte';
+  import {
+    estimateVariant,
+    type Estimate,
+    type FlashAttention,
+    type LoadOptions,
+    type Preset
+  } from '#lib/api';
+  import { t } from '#lib/i18n/t';
+  import { slidePanel } from '#lib/motion';
+  import { chats, type OptionsScope } from '#lib/stores/chats.svelte';
+  import { models } from '#lib/stores/models.svelte';
+  import { runtime } from '#lib/stores/runtime.svelte';
+  import { cn } from '#lib/utils/cn';
+  import { formatBytes, formatContext } from '#lib/utils/format';
+  import RatingBadge from '../marketplace/RatingBadge.svelte';
+  import { Button, IconButton, SegmentedControl, Select, Switch } from '../ui';
+  import NumberField from './NumberField.svelte';
+
+  interface Props {
+    onclose: () => void;
+  }
+
+  let { onclose }: Props = $props();
+
+  const DEFAULT_LOAD: LoadOptions = {
+    contextLength: 8192,
+    gpuLayers: 'all',
+    flashAttention: 'auto',
+    threads: null,
+    batchSize: null
+  };
+  const CONTEXT_STEPS = [4096, 8192, 16384, 32768];
+
+  let scope = $state<OptionsScope>('chat');
+  let advanced = $state(false);
+  let estimate = $state<Estimate | null>(null);
+  let applying = $state(false);
+
+  const options = $derived(chats.options);
+  const model = $derived(models.items.find((m) => m.id === chats.modelId));
+  const loaded = $derived(
+    runtime.isReady && runtime.activeModel === chats.modelId ? runtime.loadOptions : null
+  );
+  const baseline = $derived(loaded ?? DEFAULT_LOAD);
+  // Starts from what is loaded and follows it when a reload finishes.
+  let draft = $derived<LoadOptions>({ ...baseline });
+  const contextChoices = $derived.by(() => {
+    const max = model?.contextLength ?? null;
+    const steps = CONTEXT_STEPS.filter((c) => max === null || c <= max);
+    if (max !== null && !steps.includes(max)) steps.push(max);
+    if (!steps.includes(draft.contextLength)) steps.push(draft.contextLength);
+    return steps.sort((a, b) => a - b);
+  });
+  const reloadSeconds = $derived(Math.max(2, Math.round((model?.totalBytes ?? 0) / 1.5e9) + 1));
+  const dirty = $derived(
+    draft.contextLength !== baseline.contextLength ||
+      draft.gpuLayers !== baseline.gpuLayers ||
+      draft.flashAttention !== baseline.flashAttention ||
+      draft.threads !== baseline.threads ||
+      draft.batchSize !== baseline.batchSize
+  );
+
+  // Live memory estimate for the context length being edited.
+  $effect(() => {
+    const target = model;
+    const ctx = draft.contextLength;
+    estimate = null;
+    if (!target) return;
+    let current = true;
+    estimateVariant(target.repoId, target.quant, ctx)
+      .then((e) => current && (estimate = e))
+      .catch(() => {});
+    return () => (current = false);
+  });
+
+  const presetOptions = (['precise', 'balanced', 'creative', 'custom'] as const).map((value) => ({
+    value,
+    label: t(`options.presets.${value}`)
+  }));
+  const scopeOptions = [
+    { value: 'chat', label: t('options.scopeChat') },
+    { value: 'model', label: t('options.scopeModel') }
+  ];
+  const flashOptions = (['auto', 'on', 'off'] as const).map((value) => ({
+    value,
+    label: t(`options.flash.${value}`)
+  }));
+
+  async function apply() {
+    const id = chats.modelId;
+    if (!id) return;
+    applying = true;
+    const next = { ...draft };
+    if (scope === 'model') await chats.saveLoadDefaults(id, next);
+    await runtime.load(id, next);
+    applying = false;
+  }
+
+  function optionalNumber(raw: string): number | null {
+    const n = Number(raw);
+    return raw.trim() === '' || !Number.isFinite(n) || n <= 0 ? null : Math.round(n);
+  }
+</script>
+
+<section
+  aria-label={t('options.title')}
+  transition:slidePanel|global={{ side: 'bottom' }}
+  class="absolute inset-x-0 bottom-full mb-2 flex max-h-[60vh] flex-col gap-4 overflow-y-auto rounded-xl border border-border bg-elevated p-4 shadow-lg"
+>
+  <header class="flex items-center gap-2">
+    <h2 class="flex-1 text-base font-semibold text-fg">{t('options.title')}</h2>
+    <IconButton label={t('options.reset')} size="sm" onclick={() => chats.resetOptions()}>
+      <RotateCcw class="size-3.5" aria-hidden="true" />
+    </IconButton>
+    <IconButton label={t('options.close')} size="sm" onclick={onclose}>
+      <X class="size-4" aria-hidden="true" />
+    </IconButton>
+  </header>
+
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <SegmentedControl
+      label={t('options.preset')}
+      options={presetOptions}
+      value={options?.preset ?? 'balanced'}
+      onValueChange={(v) => chats.setOptions({ preset: v as Preset }, scope)}
+    />
+    <SegmentedControl
+      label={t('options.scope')}
+      options={scopeOptions}
+      value={scope}
+      onValueChange={(v) => (scope = v as OptionsScope)}
+    />
+  </div>
+
+  {#if options}
+    <fieldset class="flex flex-col gap-2">
+      <legend class="mb-1 text-xs font-medium text-fg-secondary uppercase">
+        {t('options.instructions')} · {t('options.instant')}
+      </legend>
+      <textarea
+        aria-label={t('options.systemPrompt')}
+        placeholder={t('options.systemPromptPlaceholder')}
+        rows="2"
+        value={options.options.systemPrompt ?? ''}
+        onchange={(e) => chats.setOptions({ systemPrompt: e.currentTarget.value }, scope)}
+        class="w-full resize-none rounded-md border border-border bg-bg px-3 py-2 text-sm text-fg placeholder:text-fg-secondary"
+      ></textarea>
+    </fieldset>
+
+    <fieldset class="flex flex-col gap-2">
+      <legend class="mb-1 text-xs font-medium text-fg-secondary uppercase">
+        {t('options.sampling')} · {t('options.instant')}
+      </legend>
+      <NumberField
+        label={t('options.temperature')}
+        value={options.options.temperature}
+        min={0}
+        max={2}
+        step={0.05}
+        onchange={(v) => chats.setOptions({ temperature: v }, scope)}
+      />
+      <NumberField
+        label={t('options.topP')}
+        value={options.options.topP}
+        min={0}
+        max={1}
+        step={0.01}
+        onchange={(v) => chats.setOptions({ topP: v }, scope)}
+      />
+      <NumberField
+        label={t('options.topK')}
+        value={options.options.topK}
+        min={0}
+        max={200}
+        step={1}
+        onchange={(v) => chats.setOptions({ topK: v }, scope)}
+      />
+      <NumberField
+        label={t('options.minP')}
+        value={options.options.minP}
+        min={0}
+        max={1}
+        step={0.01}
+        onchange={(v) => chats.setOptions({ minP: v }, scope)}
+      />
+      <NumberField
+        label={t('options.repeatPenalty')}
+        value={options.options.repeatPenalty}
+        min={1}
+        max={2}
+        step={0.01}
+        onchange={(v) => chats.setOptions({ repeatPenalty: v }, scope)}
+      />
+      <label class="flex items-center gap-3 text-sm text-fg">
+        <span class="w-28 shrink-0">{t('options.seed')}</span>
+        <input
+          type="number"
+          step="1"
+          value={options.options.seed ?? ''}
+          placeholder={t('options.seedPlaceholder')}
+          onchange={(e) => {
+            const raw = e.currentTarget.valueAsNumber;
+            if (Number.isFinite(raw)) void chats.setOptions({ seed: Math.round(raw) }, scope);
+          }}
+          class="h-(--control-h-sm) w-32 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums placeholder:text-fg-secondary"
+        />
+      </label>
+    </fieldset>
+
+    <fieldset class="flex flex-col gap-2">
+      <legend class="mb-1 text-xs font-medium text-fg-secondary uppercase">
+        {t('options.output')} · {t('options.instant')}
+      </legend>
+      <label class="flex items-center gap-3 text-sm text-fg">
+        <span class="w-28 shrink-0">{t('options.maxTokens')}</span>
+        <input
+          type="number"
+          min="0"
+          step="1"
+          value={options.options.maxTokens ?? 0}
+          onchange={(e) => {
+            const n = Math.max(0, Math.round(e.currentTarget.valueAsNumber || 0));
+            void chats.setOptions({ maxTokens: n }, scope);
+          }}
+          class="h-(--control-h-sm) w-32 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums"
+        />
+        <span class="text-xs text-fg-secondary">{t('options.maxTokensHint')}</span>
+      </label>
+    </fieldset>
+  {/if}
+
+  <fieldset class="flex flex-col gap-3">
+    <legend class="mb-1 text-xs font-medium text-fg-secondary uppercase">
+      {t('options.memory')} · {t('options.needsReload')}
+    </legend>
+    <div class="flex flex-col gap-2">
+      <span class="text-sm text-fg">{t('options.contextLength')}</span>
+      <SegmentedControl
+        label={t('options.contextLength')}
+        options={contextChoices.map((c) => ({
+          value: String(c),
+          label:
+            c === model?.contextLength && !CONTEXT_STEPS.includes(c)
+              ? t('options.modelMax', { size: formatContext(c) })
+              : formatContext(c)
+        }))}
+        value={String(draft.contextLength)}
+        onValueChange={(v) => (draft = { ...draft, contextLength: Number(v) })}
+        class="self-start"
+      />
+      {#if estimate}
+        <p class="flex items-center gap-2 text-xs text-fg-secondary" data-testid="memory-estimate">
+          {t('options.estimate', { size: formatBytes(estimate.totalBytes) })}
+          <RatingBadge rating={estimate.rating} approximate={estimate.isApproximate} />
+        </p>
+      {/if}
+    </div>
+
+    <button
+      type="button"
+      aria-expanded={advanced}
+      onclick={() => (advanced = !advanced)}
+      class="inline-flex w-fit items-center gap-1 text-sm text-fg-secondary hover:text-fg"
+    >
+      <ChevronRight
+        class={cn(
+          'size-3.5 transition-transform duration-(--dur-fast) ease-standard',
+          advanced && 'rotate-90'
+        )}
+        aria-hidden="true"
+      />
+      {t('options.advanced')}
+    </button>
+    {#if advanced}
+      <div class="flex flex-col gap-2">
+        <div class="flex items-center gap-3 text-sm text-fg">
+          <span class="w-28 shrink-0">{t('options.gpuLayers')}</span>
+          <Switch
+            label={t('options.gpuAll')}
+            checked={draft.gpuLayers === 'all'}
+            onCheckedChange={(on) => (draft = { ...draft, gpuLayers: on ? 'all' : 99 })}
+          />
+          <span class="text-xs text-fg-secondary">{t('options.gpuAll')}</span>
+          {#if draft.gpuLayers !== 'all'}
+            <input
+              type="number"
+              min="0"
+              step="1"
+              aria-label={t('options.gpuLayers')}
+              value={draft.gpuLayers}
+              onchange={(e) =>
+                (draft = {
+                  ...draft,
+                  gpuLayers: Math.max(0, Math.round(e.currentTarget.valueAsNumber || 0))
+                })}
+              class="h-(--control-h-sm) w-24 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums"
+            />
+          {/if}
+        </div>
+        <div class="flex items-center gap-3 text-sm text-fg">
+          <span class="w-28 shrink-0">{t('options.flashAttention')}</span>
+          <Select
+            label={t('options.flashAttention')}
+            options={flashOptions}
+            value={draft.flashAttention}
+            onValueChange={(v) => (draft = { ...draft, flashAttention: v as FlashAttention })}
+            class="min-w-32"
+          />
+        </div>
+        <label class="flex items-center gap-3 text-sm text-fg">
+          <span class="w-28 shrink-0">{t('options.threads')}</span>
+          <input
+            type="number"
+            min="0"
+            step="1"
+            placeholder={t('options.threadsAuto')}
+            value={draft.threads ?? ''}
+            onchange={(e) => (draft = { ...draft, threads: optionalNumber(e.currentTarget.value) })}
+            class="h-(--control-h-sm) w-32 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums placeholder:text-fg-secondary"
+          />
+        </label>
+        <label class="flex items-center gap-3 text-sm text-fg">
+          <span class="w-28 shrink-0">{t('options.batchSize')}</span>
+          <input
+            type="number"
+            min="0"
+            step="1"
+            placeholder={t('options.batchAuto')}
+            value={draft.batchSize ?? ''}
+            onchange={(e) =>
+              (draft = { ...draft, batchSize: optionalNumber(e.currentTarget.value) })}
+            class="h-(--control-h-sm) w-32 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums placeholder:text-fg-secondary"
+          />
+        </label>
+      </div>
+    {/if}
+
+    {#if dirty}
+      <div class="flex items-center gap-3 rounded-md bg-accent-subtle px-3 py-2" role="status">
+        <p class="flex-1 text-sm text-fg">
+          {t('options.reloadNotice', { seconds: reloadSeconds })}
+        </p>
+        <Button variant="primary" size="sm" disabled={applying || !chats.modelId} onclick={apply}>
+          {applying ? t('options.applying') : t('options.apply')}
+        </Button>
+      </div>
+    {/if}
+  </fieldset>
+</section>
