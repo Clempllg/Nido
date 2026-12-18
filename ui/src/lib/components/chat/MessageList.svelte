@@ -22,7 +22,7 @@
   role="log"
   aria-label={t('chat.messages.label')}
   aria-live="off"
-  class="mx-auto w-full max-w-[760px] px-6 py-4"
+  class="mx-auto w-full max-w-[808px] px-6 py-4"
 >
   {#each messages as message (message.id)}
     <MessageItem {message} canRegenerate={message.id === lastAnswerId} />

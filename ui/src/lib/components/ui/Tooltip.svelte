@@ -13,7 +13,7 @@
   let { content, side = 'top', trigger }: Props = $props();
 </script>
 
-<Tooltip.Root>
+<Tooltip.Root ignoreNonKeyboardFocus>
   <Tooltip.Trigger>
     {#snippet child({ props })}
       {@render trigger({ props })}

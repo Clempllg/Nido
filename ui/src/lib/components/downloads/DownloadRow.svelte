@@ -87,7 +87,7 @@
     <ProgressBar value={progress} label={t('downloads.progressLabel', { name })} />
   {/if}
 
-  <p class="flex flex-wrap items-center gap-x-2 text-xs text-fg-secondary">
+  <p class="flex flex-wrap items-center gap-x-2 text-xs text-fg-secondary tabular-nums">
     {#if state.kind === 'downloading'}
       <span>{sizes}</span>
       {#if state.bytesPerSecond > 0}<span>{formatRate(state.bytesPerSecond)}</span>{/if}

@@ -38,6 +38,13 @@
   --color-fair-text: var(--fair-text);
   --color-poor-text: var(--poor-text);
   --color-wont-text: var(--wont-text);
+  --color-good-tint: var(--good-tint);
+  --color-fair-tint: var(--fair-tint);
+  --color-poor-tint: var(--poor-tint);
+  --color-good-edge: var(--good-edge);
+  --color-fair-edge: var(--fair-edge);
+  --color-poor-edge: var(--poor-edge);
+  --color-wont-edge: var(--wont-edge);
 
   --radius-*: initial;
   --radius-sm: 6px;
@@ -81,6 +88,17 @@
   --control-h-sm: 1.5rem;
   --row-py: 0.375rem;
   --section-gap: 1.25rem;
+
+  /* Rating tints: a faint wash of the status color (7%, so the status text on top keeps AA on
+     --surface and --bg) plus a hairline edge. Derived from --good/--fair/--poor/--wont, so one
+     definition follows every theme and contrast level. */
+  --good-tint: color-mix(in srgb, var(--good) 7%, transparent);
+  --fair-tint: color-mix(in srgb, var(--fair) 7%, transparent);
+  --poor-tint: color-mix(in srgb, var(--poor) 7%, transparent);
+  --good-edge: color-mix(in srgb, var(--good) 30%, transparent);
+  --fair-edge: color-mix(in srgb, var(--fair) 30%, transparent);
+  --poor-edge: color-mix(in srgb, var(--poor) 30%, transparent);
+  --wont-edge: color-mix(in srgb, var(--wont) 30%, transparent);
 }
 
 html[data-density='compact'] {
@@ -331,6 +349,13 @@ html[data-focus-ring='always'] :focus {
   outline-offset: 2px;
 }
 
+/* A field inside a rounded container that draws its own focus ring (via :focus-within) opts out of
+   the square default ring. Unlayered, so it beats Tailwind's layered outline utilities. */
+.nido-bare-focus:focus-visible,
+html[data-focus-ring='always'] .nido-bare-focus:focus {
+  outline: none;
+}
+
 /* ---------- Animations ---------- */
 @keyframes nido-shimmer {
   from {
@@ -525,6 +550,15 @@ html[data-native='true'] .sidebar-surface {
 }
 
 /* ---------- Chat ---------- */
+
+/* Answers read at a prose measure; code blocks and tables keep the full column. */
+.nido-answer .nido-markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4) {
+  max-width: 72ch;
+}
+.nido-answer .nido-markdown {
+  font-size: var(--text-base);
+  line-height: 1.65;
+}
 
 /* Shiki emits both theme colors as variables; the app theme picks one. */
 .nido-code .shiki,

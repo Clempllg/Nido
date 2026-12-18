@@ -64,7 +64,9 @@
           {shown.quant}
         </span>
       {/if}
-      {#if speed}<span class="text-xs text-fg-secondary">{speed}</span>{/if}
+      {#if speed}
+        <span class="ml-auto text-xs font-medium text-fg tabular-nums">{speed}</span>
+      {/if}
     {:else if shown?.noVariants}
       <span class="text-xs text-fg-secondary">{t('marketplace.card.noVariants')}</span>
     {:else if failed}
@@ -81,7 +83,7 @@
     {#if models.hasRepo(summary.repoId)}
       <Badge tone="good">{t('marketplace.card.installed')}</Badge>
     {/if}
-    <span class="ml-auto inline-flex items-center gap-1">
+    <span class="ml-auto inline-flex items-center gap-1 tabular-nums">
       <Download class="size-3" aria-hidden="true" />
       {t('marketplace.card.downloads', { count: formatCount(summary.downloads) })}
     </span>
