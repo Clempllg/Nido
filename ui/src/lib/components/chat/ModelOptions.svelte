@@ -21,9 +21,30 @@
 
   interface Props {
     onclose: () => void;
+    /** Called when a pointer press lands outside the panel (focus stays where the user clicked). */
+    ondismiss?: () => void;
+    /** The control that toggles the panel: pressing it must not count as an outside press. */
+    trigger?: HTMLElement | null;
   }
 
-  let { onclose }: Props = $props();
+  let { onclose, ondismiss, trigger = null }: Props = $props();
+
+  let panel = $state<HTMLElement | null>(null);
+
+  // Non-modal dialog: a press anywhere outside closes it. Dropdown lists opened from inside the
+  // panel are portaled out of it, so they are treated as inside.
+  $effect(() => {
+    if (!ondismiss) return;
+    const onPress = (e: PointerEvent) => {
+      const target = e.target;
+      if (!(target instanceof Node)) return;
+      if (panel?.contains(target) || trigger?.contains(target)) return;
+      if (target instanceof Element && target.closest('[role="listbox"], [role="menu"]')) return;
+      ondismiss();
+    };
+    document.addEventListener('pointerdown', onPress, true);
+    return () => document.removeEventListener('pointerdown', onPress, true);
+  });
 
   const DEFAULT_LOAD: LoadOptions = {
     contextLength: 8192,
@@ -119,6 +140,7 @@
 
 <!-- A non-modal dialog: focus moves in on open, Esc closes it, the opener gets focus back. -->
 <div
+  bind:this={panel}
   role="dialog"
   aria-modal="false"
   aria-label={t('options.title')}

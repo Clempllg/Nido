@@ -253,7 +253,11 @@
   <div class="relative shrink-0 px-6 pb-6">
     <div class="relative mx-auto max-w-[760px]">
       {#if optionsOpen}
-        <ModelOptions onclose={closeOptions} />
+        <ModelOptions
+          onclose={closeOptions}
+          ondismiss={() => (optionsOpen = false)}
+          trigger={optionsTrigger}
+        />
       {/if}
       <Composer
         bind:this={composer}
