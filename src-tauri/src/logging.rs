@@ -22,18 +22,21 @@ pub fn log_dir(identifier: &str, data_dir: &Path) -> PathBuf {
     }
 }
 
-/// Installs the global subscriber. The returned guard flushes the log on drop; keep it alive for
-/// the whole run. `NIDO_LOG` (an `EnvFilter` expression) overrides the default `info` level.
-pub fn init(dir: &Path) -> Option<WorkerGuard> {
+fn appender(dir: &Path) -> Option<tracing_appender::rolling::RollingFileAppender> {
     std::fs::create_dir_all(dir).ok()?;
-    let appender = Builder::new()
+    Builder::new()
         .rotation(Rotation::DAILY)
         .filename_prefix("nido")
         .filename_suffix("log")
         .max_log_files(KEPT_FILES)
         .build(dir)
-        .ok()?;
-    let (writer, guard) = tracing_appender::non_blocking(appender);
+        .ok()
+}
+
+/// Installs the global subscriber. The returned guard flushes the log on drop; keep it alive for
+/// the whole run. `NIDO_LOG` (an `EnvFilter` expression) overrides the default `info` level.
+pub fn init(dir: &Path) -> Option<WorkerGuard> {
+    let (writer, guard) = tracing_appender::non_blocking(appender(dir)?);
     let filter = EnvFilter::try_from_env("NIDO_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
     let subscriber = tracing_subscriber::fmt()
         .with_env_filter(filter)
@@ -42,4 +45,35 @@ pub fn init(dir: &Path) -> Option<WorkerGuard> {
         .finish();
     tracing::subscriber::set_global_default(subscriber).ok()?;
     Some(guard)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    #[test]
+    fn logs_go_to_a_daily_file_named_after_the_app() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut file = appender(&tmp.path().join("Logs/app")).unwrap();
+        writeln!(file, "hello").unwrap();
+        file.flush().unwrap();
+        let names: Vec<String> = std::fs::read_dir(tmp.path().join("Logs/app"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names.len(), 1);
+        assert!(
+            names[0].starts_with("nido.") && names[0].ends_with(".log"),
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn the_log_folder_follows_the_bundle_identifier() {
+        let data = Path::new("/data");
+        let dir = log_dir("io.example.nido", data);
+        assert!(dir.ends_with("Library/Logs/io.example.nido") || dir == data.join("logs"));
+    }
 }

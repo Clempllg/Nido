@@ -62,6 +62,10 @@
         "other": "{count} results"
       },
       "untitled": "New chat"
+    },
+    "downloads": {
+      "one": "{count} download in progress",
+      "other": "{count} downloads in progress"
     }
   },
   "chat": {

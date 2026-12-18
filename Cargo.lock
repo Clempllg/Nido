@@ -2354,6 +2354,7 @@ dependencies = [
  "tauri-plugin-autostart",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "tempfile",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",

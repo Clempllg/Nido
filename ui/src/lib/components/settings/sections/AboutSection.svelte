@@ -3,7 +3,7 @@
   import { openExternal, openLogsFolder, type AppError } from '#lib/api';
   import { errorMessage } from '#lib/i18n/errors';
   import { ui } from '#lib/stores/ui.svelte';
-  import { APP_VERSION, REPOSITORY_URL } from '#lib/version';
+  import { APP_VERSION, LLAMA_CPP_VERSION, REPOSITORY_URL } from '#lib/version';
   import { Button } from '../../ui';
   import SettingRow from '../SettingRow.svelte';
 
@@ -20,7 +20,7 @@
   <span class="text-sm text-fg-secondary">{APP_VERSION}</span>
 </SettingRow>
 <SettingRow label={t('settings.about.llama')}>
-  <span class="text-sm text-fg-secondary">{t('common.notAvailable')}</span>
+  <span class="text-sm text-fg-secondary">{LLAMA_CPP_VERSION}</span>
 </SettingRow>
 <SettingRow label={t('settings.about.license')}>
   <span class="text-sm text-fg-secondary">{t('settings.about.licenseValue')}</span>

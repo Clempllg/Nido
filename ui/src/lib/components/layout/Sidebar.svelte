@@ -3,6 +3,7 @@
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import {
+    Download,
     MessageSquare,
     PanelLeftClose,
     Pencil,
@@ -15,6 +16,7 @@
   import { t, type MessageKey } from '#lib/i18n/t';
   import { errorMessage } from '#lib/i18n/errors';
   import { chats } from '#lib/stores/chats.svelte';
+  import { downloads } from '#lib/stores/downloads.svelte';
   import { search } from '#lib/stores/search.svelte';
   import { models } from '#lib/stores/models.svelte';
   import { runtime } from '#lib/stores/runtime.svelte';
@@ -171,6 +173,12 @@
       {t('sidebar.marketplace')}
       {#snippet trailing()}<Kbd>{formatShortcut(shortcuts.marketplace[0])}</Kbd>{/snippet}
     </SidebarItem>
+    {#if downloads.activeCount > 0}
+      <SidebarItem href="/marketplace/installed" active={false} {pill}>
+        {#snippet icon()}<Download class="size-4" aria-hidden="true" />{/snippet}
+        {t('sidebar.downloads', { count: downloads.activeCount })}
+      </SidebarItem>
+    {/if}
   </div>
 
   <div class="flex flex-col gap-1 border-t border-border px-3 py-2">

@@ -143,7 +143,11 @@
 
   function jump() {
     stick = true;
-    if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+    if (scroller)
+      scroller.scrollTo({
+        top: scroller.scrollHeight,
+        behavior: reduced.current ? 'auto' : 'smooth'
+      });
   }
 
   function startRename() {

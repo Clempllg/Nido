@@ -33,6 +33,7 @@
 
   <main
     id="main"
+    tabindex="-1"
     aria-label={t('a11y.mainContent')}
     use:appear={{ index: 3 }}
     class="relative flex h-full min-w-0 flex-1 flex-col border-l border-border bg-bg"
