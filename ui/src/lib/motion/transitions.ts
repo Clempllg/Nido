@@ -72,7 +72,11 @@ export interface SlidePanelParams extends MotionParams {
   side?: 'left' | 'right' | 'bottom';
 }
 
-/** Slides a panel in from an edge by its own size. */
+/**
+ * Slides a panel in from an edge. Side panels travel by their own size; a `bottom` panel sits
+ * right above its trigger, so it only travels a short distance and fades fully. Travelling its
+ * whole height would carry it, half transparent, over the trigger area.
+ */
 export function slidePanel(
   _node: Element,
   { side = 'right', delay = 0, duration: d = duration.slow }: SlidePanelParams = {},
@@ -81,6 +85,14 @@ export function slidePanel(
   if (reduced.current) return plainFade(delay);
   const axis = side === 'bottom' ? 'Y' : 'X';
   const sign = side === 'left' ? -1 : 1;
+  if (side === 'bottom') {
+    return {
+      delay,
+      duration: ctx?.direction === 'out' ? duration.fast : d,
+      easing: ctx?.direction === 'out' ? easingFn.exit : easingFn.emphasized,
+      css: (t, u) => `opacity: ${t}; transform: translateY(${u * 16}px)`
+    };
+  }
   return {
     delay,
     duration: ctx?.direction === 'out' ? duration.base : d,
