@@ -14,8 +14,9 @@ export function listChats(): Promise<ChatSummary[]> {
   return call<ChatSummary[]>('list_chats');
 }
 
-export function createChat(modelId?: string): Promise<Chat> {
-  return call<Chat>('create_chat', { modelId: modelId ?? null });
+/** Creates a chat; with `providerId`, `modelId` names a model served by that provider. */
+export function createChat(modelId?: string, providerId?: string | null): Promise<Chat> {
+  return call<Chat>('create_chat', { modelId: modelId ?? null, providerId: providerId ?? null });
 }
 
 export function getChat(id: string): Promise<ChatWithMessages> {
@@ -30,9 +31,16 @@ export function deleteChat(id: string): Promise<void> {
   return call<void>('delete_chat', { id });
 }
 
-/** Changes the chat's model; resolves to the divider message when one was inserted. */
-export function setChatModel(id: string, modelId: string): Promise<Message | null> {
-  return call<Message | null>('set_chat_model', { id, modelId });
+/**
+ * Changes the chat's model and provider (`null`: Nido's own runtime); resolves to the divider
+ * message when one was inserted.
+ */
+export function setChatModel(
+  id: string,
+  modelId: string,
+  providerId: string | null = null
+): Promise<Message | null> {
+  return call<Message | null>('set_chat_model', { id, modelId, providerId });
 }
 
 /** Merges a partial update into the chat's options; resolves to the effective options. */
@@ -88,16 +96,17 @@ export async function sendMessage(
 export async function regenerate(
   messageId: string,
   modelId: string | null,
-  onEvent: (event: GenerationEvent) => void
+  onEvent: (event: GenerationEvent) => void,
+  providerId: string | null = null
 ): Promise<string> {
   if (!isTauri()) {
     const { mockRegenerate } = await import('./mockChat');
-    return mockRegenerate(messageId, modelId, onEvent);
+    return mockRegenerate(messageId, modelId, onEvent, providerId);
   }
   const { Channel } = await import('@tauri-apps/api/core');
   const channel = new Channel<GenerationEvent>();
   channel.onmessage = onEvent;
-  return call<string>('regenerate', { messageId, modelId, channel });
+  return call<string>('regenerate', { messageId, modelId, providerId, channel });
 }
 
 /** The chat as a Markdown document. */

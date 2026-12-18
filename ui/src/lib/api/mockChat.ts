@@ -3,6 +3,7 @@
  * a fake model-loading state machine and canned streamed answers.
  */
 import { mockListInstalled } from './mockDownloads';
+import { mockProviderExists, mockProviderName } from './mockProviders';
 import type { Chat } from './types/Chat';
 import type { ChatSearchHit } from './types/ChatSearchHit';
 import type { ChatSummary } from './types/ChatSummary';
@@ -248,22 +249,26 @@ export function mockListChats(): ChatSummary[] {
     .map(summary);
 }
 
-export function mockCreateChat(modelId: string | null): Chat {
+export function mockCreateChat(modelId: string | null, providerId: string | null = null): Chat {
   const s = read();
   s.chats = s.chats.filter((c) => (s.messages[c.id]?.length ?? 0) > 0);
   const installed = mockListInstalled().filter((m) => m.available);
-  const picked =
-    modelId ??
-    (runtimeState.kind === 'ready' ? runtimeState.modelId : null) ??
-    [...installed].sort((a, b) => (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0))[0]?.id ??
-    null;
-  if (modelId && !installed.some((m) => m.id === modelId))
+  if (providerId && !mockProviderExists(providerId))
+    throw appError('NotFound', 'Provider not found');
+  const picked = providerId
+    ? modelId
+    : (modelId ??
+      (runtimeState.kind === 'ready' ? runtimeState.modelId : null) ??
+      [...installed].sort((a, b) => (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0))[0]?.id ??
+      null);
+  if (!providerId && modelId && !installed.some((m) => m.id === modelId))
     throw appError('NotFound', 'Model not found');
   const now = Date.now();
   const chat: Chat = {
     id: newId(),
     title: '',
     modelId: picked,
+    providerId,
     optionsOverride: null,
     createdAt: now,
     updatedAt: now
@@ -293,13 +298,25 @@ export function mockDeleteChat(id: string) {
   write();
 }
 
-export function mockSetChatModel(id: string, modelId: string): Message | null {
+export function mockSetChatModel(
+  id: string,
+  modelId: string,
+  providerId: string | null = null
+): Message | null {
   const chat = mustChat(id);
-  const model = mockListInstalled().find((m) => m.id === modelId);
-  if (!model) throw appError('NotFound', 'Model not found');
-  if (chat.modelId === modelId) return null;
+  let label: string;
+  if (providerId) {
+    if (!mockProviderExists(providerId)) throw appError('NotFound', 'Provider not found');
+    label = `${mockProviderName(providerId)} \u00b7 ${modelId}`;
+  } else {
+    const model = mockListInstalled().find((m) => m.id === modelId);
+    if (!model) throw appError('NotFound', 'Model not found');
+    label = model.displayName;
+  }
+  if (chat.modelId === modelId && (chat.providerId ?? null) === providerId) return null;
   stops.get(id)?.();
   chat.modelId = modelId;
+  chat.providerId = providerId;
   chat.updatedAt = Date.now();
   const history = read().messages[id] ?? [];
   let divider: Message | null = null;
@@ -308,7 +325,7 @@ export function mockSetChatModel(id: string, modelId: string): Message | null {
       id: newId(),
       chatId: id,
       role: 'event',
-      content: model.displayName,
+      content: label,
       reasoning: null,
       modelId,
       optionsSnapshot: null,
@@ -395,7 +412,7 @@ export async function mockSendMessage(
   const chat = mustChat(chatId);
   const text = content.trim();
   if (!text) throw appError('InvalidInput', 'Empty message');
-  assertReady(chat);
+  if (!chat.providerId) assertReady(chat);
   if (stops.has(chatId)) throw appError('InvalidInput', 'This chat is already generating');
   const history = (read().messages[chatId] ??= []);
   const now = Date.now();
@@ -429,7 +446,8 @@ function assertReady(chat: Chat, modelId: string | null = chat.modelId) {
 export async function mockRegenerate(
   messageId: string,
   modelId: string | null,
-  onEvent: (event: GenerationEvent) => void
+  onEvent: (event: GenerationEvent) => void,
+  providerId: string | null = null
 ): Promise<string> {
   const s = read();
   const chatId = Object.keys(s.messages).find((id) =>
@@ -443,10 +461,12 @@ export async function mockRegenerate(
     throw appError('InvalidInput', 'Only answers can be regenerated');
   if (stops.has(chatId)) throw appError('InvalidInput', 'This chat is already generating');
   const target = modelId ?? chat.modelId;
-  assertReady(chat, target);
+  const targetProvider = modelId ? providerId : (chat.providerId ?? null);
+  if (!targetProvider) assertReady(chat, target);
   const prompt = [...history.slice(0, at)].reverse().find((m) => m.role === 'user')?.content ?? '';
   s.messages[chatId] = history.slice(0, at);
-  if (target && target !== chat.modelId) mockSetChatModel(chatId, target);
+  if (target && (target !== chat.modelId || targetProvider !== (chat.providerId ?? null)))
+    mockSetChatModel(chatId, target, targetProvider);
   return stream(chat, prompt, onEvent);
 }
 

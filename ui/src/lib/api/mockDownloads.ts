@@ -151,7 +151,8 @@ function finish(job: DownloadJob) {
     lastUsedAt: null,
     rating,
     // Qwen3-style templates have a thinking switch.
-    supportsThinking: /qwen3|deepseek-r1/i.test(job.repoId)
+    supportsThinking: /qwen3|deepseek-r1/i.test(job.repoId),
+    source: 'nido'
   };
   writeInstalled([model, ...readInstalled().filter((m) => m.id !== id)]);
   setState(job, { kind: 'completed' });
@@ -228,6 +229,11 @@ export function mockCancel(id: string) {
 
 export function mockListDownloads(): DownloadJob[] {
   return [...jobs.values()].map((j) => structuredClone(j));
+}
+
+/** Registers a model imported in place (its files stay where they are). */
+export function mockRegisterImported(model: InstalledModel) {
+  writeInstalled([model, ...readInstalled().filter((m) => m.id !== model.id)]);
 }
 
 export function mockListInstalled(): InstalledModel[] {

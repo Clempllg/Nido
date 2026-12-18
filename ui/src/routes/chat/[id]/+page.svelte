@@ -10,6 +10,7 @@
   import { t } from '#lib/i18n/t';
   import { chats } from '#lib/stores/chats.svelte';
   import { models } from '#lib/stores/models.svelte';
+  import { providers } from '#lib/stores/providers.svelte';
 
   const id = $derived(page.params.id ?? '');
 
@@ -17,7 +18,12 @@
     if (id) void chats.open(id);
   });
 
-  const noModels = $derived(models.loaded && !models.items.some((m) => m.available));
+  const noModels = $derived(
+    models.loaded &&
+      providers.loaded &&
+      !models.items.some((m) => m.available) &&
+      providers.enabled.length === 0
+  );
 </script>
 
 {#if chats.current && chats.current.chat.id === id}

@@ -88,6 +88,7 @@ describe('long chat', () => {
         id: 'c',
         title: 't',
         modelId: null,
+        providerId: null,
         optionsOverride: null,
         createdAt: 1,
         updatedAt: 1
@@ -121,6 +122,7 @@ describe('long chat', () => {
         id: 'c',
         title: 't',
         modelId: null,
+        providerId: null,
         optionsOverride: null,
         createdAt: 1,
         updatedAt: 1

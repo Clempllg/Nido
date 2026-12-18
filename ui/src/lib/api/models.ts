@@ -1,6 +1,8 @@
 import { call } from './client';
 import type { DiskUsage } from './types/DiskUsage';
 import type { InstalledEstimate } from './types/InstalledEstimate';
+import type { ImportResult } from './types/ImportResult';
+import type { ImportScan } from './types/ImportScan';
 import type { InstalledModel } from './types/InstalledModel';
 
 export function listInstalledModels(): Promise<InstalledModel[]> {
@@ -46,4 +48,17 @@ export function estimateInstalledModels(contextLength?: number): Promise<Install
   return call<InstalledEstimate[]>('estimate_installed_models', {
     contextLength: contextLength ?? null
   });
+}
+
+/**
+ * Looks for GGUF files already on this Mac (Ollama, LM Studio, Hugging Face cache and the
+ * optional `customDir`). Read-only: nothing is copied or changed.
+ */
+export function scanImportableModels(customDir?: string | null): Promise<ImportScan> {
+  return call<ImportScan>('scan_importable_models', { customDir: customDir ?? null });
+}
+
+/** Registers models from the last scan in place. Their files are never copied or deleted. */
+export function importModels(keys: string[]): Promise<ImportResult> {
+  return call<ImportResult>('import_models', { keys });
 }

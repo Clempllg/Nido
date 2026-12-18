@@ -75,8 +75,9 @@
     "greeting": "What can I help you with?",
     "noModels": {
       "title": "No models installed yet",
-      "description": "Download a model from the Marketplace to start chatting on your Mac.",
-      "cta": "Browse the Marketplace"
+      "description": "Download a model from the Marketplace, or connect Ollama or LM Studio to use models you already have.",
+      "cta": "Browse the Marketplace",
+      "connect": "Connect a provider"
     },
     "composer": {
       "disabledReason": "Load a model to start chatting",
@@ -178,7 +179,11 @@
       "previous": "Previous match",
       "close": "Close search"
     },
-    "match": "Search match"
+    "match": "Search match",
+    "providerMissing": "The provider of this chat is not available anymore. Pick another model to continue.",
+    "providerDisabled": "This chat's provider is turned off. Turn it on in Settings > Providers.",
+    "infoExternal": "{model} · {preset} · {speed} tok/s",
+    "infoExternalNoSpeed": "{model} · {preset}"
   },
   "marketplace": {
     "title": "Marketplace",
@@ -375,7 +380,16 @@
         "description": "This removes {quant} ({size}) from your Mac. You can download it again later.",
         "confirm": "Delete"
       },
-      "deleted": "Deleted {name}."
+      "deleted": "Deleted {name}.",
+      "importedFrom": "Imported from {source}",
+      "remove": "Remove from Nido",
+      "removeLoaded": "Unload this model before removing it.",
+      "removeConfirm": {
+        "title": "Remove {name} from Nido?",
+        "description": "Nido stops listing this model. Its file stays where it is ({source}) and is not deleted.",
+        "confirm": "Remove"
+      },
+      "removed": "Removed {name} from Nido."
     }
   },
   "settings": {
@@ -390,7 +404,8 @@
       "engine": "Engine",
       "downloads": "Downloads",
       "hardware": "Hardware",
-      "about": "About"
+      "about": "About",
+      "providers": "Providers"
     },
     "general": {
       "defaultModel": "Default model",
@@ -536,6 +551,123 @@
       "tokenAdded": "Token saved to the Keychain.",
       "tokenRemoved": "Token removed.",
       "concurrentHint": "How many models download at the same time."
+    },
+    "providers": {
+      "add": "Add provider",
+      "intro": "Use models that already run on this Mac or on your network. A chat with a provider is answered by that server, not by Nido's own engine.",
+      "configured": "Your providers",
+      "none": "No provider connected yet.",
+      "noneHint": "Add one with the button above, or pick a server detected on this Mac.",
+      "detectedTitle": "Detected on this Mac",
+      "detectedHint": "Servers answering on the default ports of Ollama (11434) and LM Studio (1234).",
+      "detecting": "Looking for local servers…",
+      "detectedNone": "No Ollama or LM Studio server found on the default ports.",
+      "detectAgain": "Look again",
+      "detectedAdd": "Add",
+      "detectedAdded": "Added",
+      "detectedOffline": "Not running",
+      "models": {
+        "one": "{count} model",
+        "other": "{count} models"
+      },
+      "status": {
+        "connected": "Connected",
+        "unreachable": "Not reachable",
+        "unauthorized": "API key rejected",
+        "error": "Unexpected response",
+        "unknown": "Not checked yet"
+      },
+      "kind": {
+        "ollama": "Ollama",
+        "openai-compatible": "OpenAI-compatible server"
+      },
+      "kindHint": {
+        "ollama": "Ollama's own server (port 11434 by default).",
+        "openai-compatible": "LM Studio, llama.cpp server, vLLM and any server with an OpenAI-style /v1 API."
+      },
+      "disabled": "Disabled",
+      "local": "Runs on this Mac",
+      "network": "On your network",
+      "list": "Providers",
+      "details": "Provider details",
+      "form": {
+        "addTitle": "Add a provider",
+        "editTitle": "Edit {name}",
+        "kind": "Type",
+        "name": "Name",
+        "baseUrl": "Address",
+        "baseUrlHint": "For example http://127.0.0.1:11434. A trailing /v1 is fine.",
+        "apiKey": "API key (optional)",
+        "apiKeyHint": "Kept in the macOS Keychain, never in Nido's database or logs.",
+        "apiKeyStored": "A key is stored. Leave empty to keep it.",
+        "clearKey": "Remove the stored key",
+        "enabled": "Enabled",
+        "save": "Save",
+        "saveAdd": "Add provider",
+        "cancel": "Cancel",
+        "test": "Test connection",
+        "testing": "Testing…",
+        "testOk": "Connected in {ms} ms.",
+        "testOkVersion": "Connected in {ms} ms. Server version {version}.",
+        "testFailed": "Could not connect.",
+        "testUnauthorized": "The server rejected the API key.",
+        "testUnexpected": "The server answered, but not like a {kind} server.",
+        "needAddress": "Enter an address first."
+      },
+      "edit": "Edit",
+      "remove": "Remove",
+      "removeConfirm": {
+        "title": "Remove {name}?",
+        "description": "Nido forgets this connection and its stored API key. Chats that used it keep their history. The models themselves are not touched.",
+        "confirm": "Remove"
+      },
+      "removed": "Removed {name}.",
+      "added": "Added {name}.",
+      "privacy": {
+        "title": "This server is not on your Mac",
+        "body": "Your messages will be sent over the network to {host}. Only connect servers you trust."
+      },
+      "loadFailed": "Providers could not be loaded.",
+      "import": {
+        "title": "Existing models on this Mac",
+        "description": "Use model files you already have without copying or downloading them. They run with Nido's own engine. Nido only lists them: removing one from Nido never deletes its file.",
+        "scan": "Scan for existing models",
+        "scanning": "Scanning…",
+        "scanAgain": "Scan again",
+        "chooseFolder": "Choose a folder…",
+        "foundCount": {
+          "one": "{count} model found",
+          "other": "{count} models found"
+        },
+        "none": "No existing models found in Ollama, LM Studio or the Hugging Face cache.",
+        "skipped": {
+          "one": "{count} file could not be read and was skipped.",
+          "other": "{count} files could not be read and were skipped."
+        },
+        "list": "Models found on this Mac",
+        "select": "Select {name}",
+        "selectAll": "Select all",
+        "alreadyImported": "Imported",
+        "importSelected": {
+          "one": "Import {count} model",
+          "other": "Import {count} models"
+        },
+        "importing": "Importing…",
+        "imported": {
+          "one": "Imported {count} model.",
+          "other": "Imported {count} models."
+        },
+        "parts": "{count} parts",
+        "scanFailed": "The scan failed.",
+        "importFailed": "The models could not be imported."
+      },
+      "sources": {
+        "nido": "Nido",
+        "ollama": "Ollama",
+        "lmstudio": "LM Studio",
+        "hf-cache": "Hugging Face cache",
+        "custom": "Chosen folder"
+      }
     }
   },
   "shortcuts": {
@@ -583,7 +715,9 @@
     "InvalidInput": "That value is not valid.",
     "Unknown": "Something went wrong.",
     "retryable": "Try again",
-    "code": "Error code: {code}"
+    "code": "Error code: {code}",
+    "ProviderUnreachable": "Nido could not reach this provider. Check that the server is running and its address in Settings > Providers.",
+    "ProviderUnauthorized": "The provider rejected the API key. Check it in Settings > Providers."
   },
   "a11y": {
     "skipToContent": "Skip to content",
@@ -641,7 +775,27 @@
     "thinkingHint": "Let the model reason before it answers",
     "noModels": "No models installed yet.",
     "estimateFailed": "Memory estimates are unavailable.",
-    "triggerLabel": "{model}. Choose a model"
+    "triggerLabel": "{model}. Choose a model",
+    "provider": "Provider",
+    "switchProvider": "Switch provider",
+    "switchLabel": "Provider: {name}. Switch provider",
+    "providerMenu": "Providers",
+    "nidoName": "Nido",
+    "nidoHint": "Runs on this Mac with Nido's engine",
+    "managed": "Runs in {name}. The server decides how much memory it uses.",
+    "addProvider": "Add a provider…",
+    "manageProviders": "Manage providers",
+    "providerLoading": "Loading models from {name}…",
+    "providerOffline": "{name} is not reachable.",
+    "providerOfflineHint": "Check that the server is running, or its address in Settings.",
+    "providerRetry": "Try again",
+    "providerNoModels": "{name} has no model yet.",
+    "providerNoModelsHint": "Add a model in {name}, then try again.",
+    "providerDenied": "{name} rejected the API key.",
+    "providerSearchEmpty": "No model matches your search.",
+    "providerModels": "Models",
+    "providerDisabled": "This provider is turned off.",
+    "noModelsHint": "Download one from the Marketplace, or switch to a provider."
   },
   "options": {
     "trigger": "Model options",
@@ -700,7 +854,8 @@
     "saveDefault": "Save as default for this model",
     "savedDefault": "Saved as the default for {model}",
     "noModel": "Choose a model to edit its options.",
-    "seedClear": "Clear seed"
+    "seedClear": "Clear seed",
+    "externalNotice": "{provider} decides how the model is loaded, so context length and GPU settings are managed there. Sampling options and the system prompt still apply (some servers ignore top-k, min-p or repeat penalty)."
   },
   "network": {
     "offline": "You are offline",

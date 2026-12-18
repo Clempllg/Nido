@@ -132,6 +132,7 @@ describe('MessageItem', () => {
         id: 'c1',
         title: 'x',
         modelId: null,
+        providerId: null,
         optionsOverride: null,
         createdAt: 1,
         updatedAt: 1
@@ -186,6 +187,7 @@ describe('FindBar', () => {
         id: 'c1',
         title: 'x',
         modelId: null,
+        providerId: null,
         optionsOverride: null,
         createdAt: 1,
         updatedAt: 1

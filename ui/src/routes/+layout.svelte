@@ -18,6 +18,7 @@
   import { downloads } from '#lib/stores/downloads.svelte';
   import { hardware } from '#lib/stores/hardware.svelte';
   import { models } from '#lib/stores/models.svelte';
+  import { providers } from '#lib/stores/providers.svelte';
   import { search } from '#lib/stores/search.svelte';
   import { settings } from '#lib/stores/settings.svelte';
   import { ui } from '#lib/stores/ui.svelte';
@@ -104,6 +105,7 @@
       ui.restore();
       void hardware.load();
       void models.refresh();
+      void providers.refresh();
       void downloads.init();
       void runtime.init();
       void chats.refreshList();

@@ -32,7 +32,12 @@
     deleting = true;
     try {
       await models.remove(model.id);
-      ui.toast(t('marketplace.installed.deleted', { name: model.displayName }), 'success');
+      ui.toast(
+        model.source === 'nido'
+          ? t('marketplace.installed.deleted', { name: model.displayName })
+          : t('marketplace.installed.removed', { name: model.displayName }),
+        'success'
+      );
     } catch (error) {
       ui.toast(errorMessage(error as AppError), 'error');
     } finally {

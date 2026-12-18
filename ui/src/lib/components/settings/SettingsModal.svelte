@@ -7,15 +7,18 @@
     HardDrive,
     Info,
     Palette,
+    Plug,
+    Plus,
     Accessibility,
     SlidersHorizontal
   } from '@lucide/svelte';
   import { fadeSlide } from '#lib/motion';
   import { t, type MessageKey } from '#lib/i18n/t';
+  import { providers } from '#lib/stores/providers.svelte';
   import { settings } from '#lib/stores/settings.svelte';
   import { ui } from '#lib/stores/ui.svelte';
   import { cn } from '#lib/utils/cn';
-  import { Dialog } from '../ui';
+  import { Button, Dialog } from '../ui';
   import AboutSection from './sections/AboutSection.svelte';
   import AccessibilitySection from './sections/AccessibilitySection.svelte';
   import AppearanceSection from './sections/AppearanceSection.svelte';
@@ -24,12 +27,14 @@
   import GeneralSection from './sections/GeneralSection.svelte';
   import HardwareSection from './sections/HardwareSection.svelte';
   import ModelsSection from './sections/ModelsSection.svelte';
+  import ProvidersSection from './sections/ProvidersSection.svelte';
 
   const sections: { id: string; icon: typeof Cpu; body: Component }[] = [
     { id: 'general', icon: SlidersHorizontal, body: GeneralSection },
     { id: 'appearance', icon: Palette, body: AppearanceSection },
     { id: 'accessibility', icon: Accessibility, body: AccessibilitySection },
     { id: 'models', icon: HardDrive, body: ModelsSection },
+    { id: 'providers', icon: Plug, body: ProvidersSection },
     { id: 'engine', icon: Gauge, body: EngineSection },
     { id: 'downloads', icon: Download, body: DownloadsSection },
     { id: 'hardware', icon: Cpu, body: HardwareSection },
@@ -106,9 +111,18 @@
           out:fadeSlide={{ y: 0, duration: 100 }}
           class="col-start-1 row-start-1 p-6"
         >
-          <h2 class="mb-3 text-lg font-semibold text-fg">
-            {t(`settings.sections.${sections[activeIndex].id}` as MessageKey)}
-          </h2>
+          <!-- The section's primary action sits at the top right, level with its title. -->
+          <div class="mb-3 flex min-h-(--control-h) items-center justify-between gap-3">
+            <h2 class="text-lg font-semibold text-fg">
+              {t(`settings.sections.${sections[activeIndex].id}` as MessageKey)}
+            </h2>
+            {#if sections[activeIndex].id === 'providers'}
+              <Button variant="primary" size="sm" onclick={() => providers.openAdd()}>
+                <Plus class="size-3.5" aria-hidden="true" />
+                {t('settings.providers.add')}
+              </Button>
+            {/if}
+          </div>
           <Active />
         </section>
       {/key}
