@@ -33,6 +33,26 @@ export const appear: Action<HTMLElement, AppearParams | undefined> = (node, para
   return { destroy: () => animation.cancel() };
 };
 
+/**
+ * Small spring "pop" the first time an element appears (rating badges). Reduced motion: a
+ * plain fade.
+ */
+export const pop: Action<HTMLElement> = (node) => {
+  if (typeof node.animate !== 'function') return;
+  const keyframes = reduced.current
+    ? [{ opacity: 0 }, { opacity: 1 }]
+    : [
+        { opacity: 0, transform: 'scale(0.7)' },
+        { opacity: 1, transform: 'scale(1.08)', offset: 0.6 },
+        { opacity: 1, transform: 'scale(1)' }
+      ];
+  const animation = node.animate(keyframes, {
+    duration: reduced.current ? duration.instant : duration.base,
+    easing: easing.standard
+  });
+  return { destroy: () => animation.cancel() };
+};
+
 /** A spring-animated number (Svelte's `Spring`) configured from the shared presets. */
 export function createSpring(initial: number, preset: keyof typeof springs = 'snappy') {
   return new Spring(initial, springs[preset]);

@@ -74,3 +74,30 @@ describe('transitions', () => {
     expect(leave).toBeLessThan(enter as number);
   });
 });
+
+describe('pop action', () => {
+  function animatedKeyframes() {
+    const el = document.createElement('div');
+    let captured: Keyframe[] = [];
+    el.animate = ((keyframes: Keyframe[]) => {
+      captured = keyframes;
+      return { cancel() {} } as Animation;
+    }) as typeof el.animate;
+    return { el, keyframes: () => captured };
+  }
+
+  it('scales with a spring-like overshoot when motion is allowed', async () => {
+    const { pop } = await import('./actions');
+    const { el, keyframes } = animatedKeyframes();
+    pop(el);
+    expect(keyframes().some((k) => 'transform' in k)).toBe(true);
+  });
+
+  it('degrades to a plain fade with Reduce motion', async () => {
+    const { pop } = await import('./actions');
+    reduced.setting = 'on';
+    const { el, keyframes } = animatedKeyframes();
+    pop(el);
+    expect(keyframes().every((k) => !('transform' in k))).toBe(true);
+  });
+});
