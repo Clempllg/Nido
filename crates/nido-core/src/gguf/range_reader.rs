@@ -4,7 +4,9 @@ use std::fmt;
 use std::io::{self, Read};
 
 use reqwest::blocking::Client;
-use reqwest::header::{HeaderValue, AUTHORIZATION, CONTENT_RANGE, RANGE, USER_AGENT};
+use reqwest::header::{
+    HeaderValue, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_RANGE, RANGE, USER_AGENT,
+};
 use reqwest::StatusCode;
 
 /// Size of each lazily fetched chunk.
@@ -56,7 +58,10 @@ impl RangeReader {
             }
             None => None,
         };
-        let client = Client::builder().build().map_err(io::Error::other)?;
+        let client = Client::builder()
+            .no_gzip()
+            .build()
+            .map_err(io::Error::other)?;
         Ok(Self {
             client,
             url: url.into(),
@@ -92,6 +97,7 @@ impl RangeReader {
         let mut req = self
             .client
             .get(&self.url)
+            .header(ACCEPT_ENCODING, "identity")
             .header(RANGE, format!("bytes={}-{end}", self.pos))
             .header(USER_AGENT, &self.user_agent);
         if let Some(a) = &self.auth {
@@ -176,6 +182,12 @@ mod tests {
     impl Respond for RangeResponder {
         fn respond(&self, req: &Request) -> ResponseTemplate {
             self.hits.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(
+                req.headers
+                    .get("accept-encoding")
+                    .and_then(|v| v.to_str().ok()),
+                Some("identity")
+            );
             if self.ignore_range {
                 return ResponseTemplate::new(200).set_body_bytes(self.data.to_vec());
             }
