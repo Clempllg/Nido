@@ -1,8 +1,7 @@
 <script lang="ts">
   import '../app.css';
   import { onMount } from 'svelte';
-  import { goto, onNavigate } from '$app/navigation';
-  import { resolve } from '$app/paths';
+  import { onNavigate } from '$app/navigation';
   import { page } from '$app/state';
   import { Tooltip } from 'bits-ui';
   import { isTauri, onMenuAction, setMenuState, setNativeTheme } from '#lib/api';
