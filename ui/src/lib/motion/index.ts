@@ -13,3 +13,5 @@ export type { CrossfadePair } from './transitions';
 export { appear, pop, createSpring } from './actions';
 export { streamTextWords } from './streamText';
 export type { StreamTextParams } from './streamText';
+export { glideToBottom } from './glide';
+export type { GlideOptions } from './glide';
