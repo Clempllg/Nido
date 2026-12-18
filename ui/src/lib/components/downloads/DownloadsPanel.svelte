@@ -1,7 +1,15 @@
 <script lang="ts">
+  import { cn } from '#lib/utils/cn';
   import { t } from '#lib/i18n/t';
   import { downloads } from '#lib/stores/downloads.svelte';
   import DownloadRow from './DownloadRow.svelte';
+
+  interface Props {
+    /** Tailwind max-height class for the list; keep it short when the panel grows upward. */
+    listClass?: string;
+  }
+
+  let { listClass = 'max-h-96' }: Props = $props();
 </script>
 
 <div class="flex flex-col">
@@ -13,7 +21,7 @@
   {:else}
     <ul
       aria-label={t('downloads.popover.listLabel')}
-      class="max-h-96 divide-y divide-border overflow-y-auto"
+      class={cn('divide-y divide-border overflow-y-auto', listClass)}
     >
       {#each downloads.list as job (job.id)}
         <DownloadRow {job} />

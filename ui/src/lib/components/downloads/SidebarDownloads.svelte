@@ -22,5 +22,5 @@
     </button>
   {/snippet}
 
-  <DownloadsPanel />
+  <DownloadsPanel listClass="max-h-52" />
 </Popover>
