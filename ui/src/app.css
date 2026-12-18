@@ -1,0 +1,10 @@
+@import 'tailwindcss';
+
+/* Design tokens are introduced in M2 (SPEC 6.2). Minimal base for the bootstrap window. */
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+}
