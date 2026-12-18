@@ -3,6 +3,7 @@
 //! [`ChatService`] ties storage, the [`Runtime`] and the installed models together. Commands in
 //! `src-tauri` only forward to it.
 
+mod export;
 mod types;
 
 use std::collections::HashMap;
@@ -11,7 +12,8 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 pub use types::{
-    Chat, ChatSummary, ChatWithMessages, GenerationEvent, Message, MessageRole, MessageStatus,
+    Chat, ChatSearchHit, ChatSummary, ChatWithMessages, GenerationEvent, Message, MessageRole,
+    MessageStatus,
 };
 
 use crate::error::{AppError, ErrorCode};
@@ -25,6 +27,9 @@ use crate::settings::{NewChatModel, SettingsService};
 use crate::storage::{
     chats_repo, installed_models_repo, messages_repo, model_defaults_repo, Database, StorageError,
 };
+
+/// Maximum number of search results.
+pub const SEARCH_LIMIT: usize = 50;
 
 /// Maximum length of an automatic chat title.
 pub const TITLE_MAX_CHARS: usize = 50;
@@ -238,6 +243,7 @@ impl ChatService {
             token_count: None,
             status: MessageStatus::Complete,
             created_at: now_ms(),
+            reasoning_ms: None,
         };
         let stored = event.clone();
         self.db(move |db| {
@@ -406,16 +412,93 @@ impl ChatService {
             .model_id
             .clone()
             .ok_or_else(|| AppError::new(ErrorCode::ModelLoadFailed, "No model selected"))?;
-        let ready = matches!(
-            self.inner.runtime.state(),
-            RuntimeState::Ready { model_id: ref m, .. } if *m == model_id
-        );
-        if !ready {
+        self.ensure_ready(&model_id)?;
+        let service = self.clone();
+        let prepared = chat.clone();
+        let model = model_id.clone();
+        self.start(chat, model_id, sink, async move {
+            service.prepare(&prepared, &content, &model).await
+        })
+        .await
+    }
+
+    /// Regenerates an assistant answer: the message and everything after it are removed and a
+    /// new answer is generated from the history before it. With `model_id`, the chat switches
+    /// to that model first (a divider is added); the model must already be loaded.
+    pub async fn regenerate(
+        &self,
+        message_id: &str,
+        model_id: Option<String>,
+        sink: GenerationSink,
+    ) -> Result<String, AppError> {
+        let key = message_id.to_string();
+        let target = self
+            .db(move |db| messages_repo::get(db, &key))
+            .await?
+            .ok_or_else(|| AppError::new(ErrorCode::NotFound, "Message not found"))?;
+        if target.role != MessageRole::Assistant {
             return Err(AppError::new(
-                ErrorCode::ModelLoadFailed,
-                "The chat's model is not loaded",
+                ErrorCode::InvalidInput,
+                "Only answers can be regenerated",
             ));
         }
+        let chat = self.chat(&target.chat_id).await?;
+        if self.is_generating(&chat.id) {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "This chat is already generating",
+            ));
+        }
+        let model_id = model_id
+            .or_else(|| chat.model_id.clone())
+            .ok_or_else(|| AppError::new(ErrorCode::ModelLoadFailed, "No model selected"))?;
+        self.ensure_ready(&model_id)?;
+        let (chat_id, mid) = (chat.id.clone(), target.id.clone());
+        self.db(move |db| messages_repo::delete_from(db, &chat_id, &mid))
+            .await?;
+        if chat.model_id.as_deref() != Some(model_id.as_str()) {
+            self.set_chat_model(&chat.id, &model_id).await?;
+        }
+        let chat = self.chat(&chat.id).await?;
+        let service = self.clone();
+        let prepared = chat.clone();
+        let model = model_id.clone();
+        self.start(chat, model_id, sink, async move {
+            service.prepare_regeneration(&prepared, &model).await
+        })
+        .await
+    }
+
+    /// Fails unless `model_id` is the loaded, ready model.
+    fn ensure_ready(&self, model_id: &str) -> Result<(), AppError> {
+        let ready = matches!(
+            self.inner.runtime.state(),
+            RuntimeState::Ready { model_id: ref m, .. } if m == model_id
+        );
+        if ready {
+            Ok(())
+        } else {
+            Err(AppError::new(
+                ErrorCode::ModelLoadFailed,
+                "The chat's model is not loaded",
+            ))
+        }
+    }
+
+    /// Registers the generation, runs `prepare` and spawns the streaming task.
+    async fn start<F>(
+        &self,
+        chat: Chat,
+        model_id: String,
+        sink: GenerationSink,
+        prepare: F,
+    ) -> Result<String, AppError>
+    where
+        F: std::future::Future<
+            Output = Result<(ChatRequest, crate::options::GenerationOptions, String), AppError>,
+        >,
+    {
+        let chat_id = chat.id.clone();
         let (stop_tx, stop_rx) = watch::channel(false);
         {
             let mut active = self
@@ -423,15 +506,15 @@ impl ChatService {
                 .active
                 .lock()
                 .map_err(|_| task_error("lock poisoned"))?;
-            if active.contains_key(chat_id) {
+            if active.contains_key(&chat_id) {
                 return Err(AppError::new(
                     ErrorCode::InvalidInput,
                     "This chat is already generating",
                 ));
             }
-            active.insert(chat_id.to_string(), stop_tx);
+            active.insert(chat_id.clone(), stop_tx);
         }
-        match self.prepare(&chat, &content, &model_id).await {
+        match prepare.await {
             Ok((request, snapshot, assistant_id)) => {
                 let mut epoch = self.inner.runtime.epoch();
                 epoch.borrow_and_update();
@@ -451,10 +534,47 @@ impl ChatService {
                 Ok(assistant_id)
             }
             Err(e) => {
-                self.finish_active(chat_id);
+                self.finish_active(&chat_id);
                 Err(e)
             }
         }
+    }
+
+    /// Chats matching `query` in their title or messages, with an excerpt around each match.
+    pub async fn search_chats(&self, query: &str) -> Result<Vec<ChatSearchHit>, AppError> {
+        let needle = query.trim().to_string();
+        if needle.is_empty() {
+            return Ok(Vec::new());
+        }
+        let q = needle.clone();
+        let rows = self
+            .db(move |db| messages_repo::search(db, &q, SEARCH_LIMIT))
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| ChatSearchHit {
+                snippet: export::snippet(&r.text, &needle),
+                chat_id: r.chat_id,
+                title: r.title,
+                message_id: r.message_id,
+                updated_at: r.updated_at,
+            })
+            .collect())
+    }
+
+    /// The chat as a Markdown document (title, then every message in order).
+    pub async fn export_chat_markdown(&self, chat_id: &str) -> Result<String, AppError> {
+        let loaded = self.get_chat(chat_id).await?;
+        let installed = self.inner.models.list(None, 0).await?;
+        let name = |id: &Option<String>| {
+            id.as_ref().map(|id| {
+                installed
+                    .iter()
+                    .find(|m| &m.id == id)
+                    .map_or_else(|| id.clone(), |m| m.display_name.clone())
+            })
+        };
+        Ok(export::render(&loaded.chat, &loaded.messages, &name))
     }
 
     fn finish_active(&self, chat_id: &str) {
@@ -483,6 +603,7 @@ impl ChatService {
             token_count: None,
             status: MessageStatus::Complete,
             created_at: now_ms(),
+            reasoning_ms: None,
         };
         let chat_id = chat.id.clone();
         let title = title_from(content);
@@ -500,18 +621,7 @@ impl ChatService {
                 Ok(existing)
             })
             .await?;
-        let mut messages: Vec<ChatMessage> = history
-            .iter()
-            .filter(|m| match m.role {
-                MessageRole::User => true,
-                MessageRole::Assistant => !m.content.is_empty(),
-                _ => false,
-            })
-            .map(|m| ChatMessage {
-                role: m.role.as_str().to_string(),
-                content: m.content.clone(),
-            })
-            .collect();
+        let mut messages = history_messages(&history);
         messages.push(ChatMessage {
             role: "user".into(),
             content: content.to_string(),
@@ -525,6 +635,76 @@ impl ChatService {
             snapshot,
             uuid_v7(),
         ))
+    }
+
+    /// Builds the request for a regeneration from the history that is left.
+    async fn prepare_regeneration(
+        &self,
+        chat: &Chat,
+        model_id: &str,
+    ) -> Result<(ChatRequest, crate::options::GenerationOptions, String), AppError> {
+        let resolved = self.resolve_options(chat).await?;
+        let (chat_id, model) = (chat.id.clone(), model_id.to_string());
+        let history = self
+            .db(move |db| {
+                chats_repo::touch(db, &chat_id, now_ms())?;
+                installed_models_repo::touch_last_used(db, &model, now_ms())?;
+                messages_repo::list(db, &chat_id)
+            })
+            .await?;
+        let snapshot = resolved.options.clone();
+        Ok((
+            ChatRequest {
+                messages: history_messages(&history),
+                options: resolved.options,
+            },
+            snapshot,
+            uuid_v7(),
+        ))
+    }
+}
+
+/// The part of a stored history that is sent to the model.
+fn history_messages(history: &[Message]) -> Vec<ChatMessage> {
+    history
+        .iter()
+        .filter(|m| match m.role {
+            MessageRole::User => true,
+            MessageRole::Assistant => !m.content.is_empty(),
+            _ => false,
+        })
+        .map(|m| ChatMessage {
+            role: m.role.as_str().to_string(),
+            content: m.content.clone(),
+        })
+        .collect()
+}
+
+/// Measures how long the model reasoned: from the first reasoning delta to the first answer
+/// delta (or to the end of the stream when it never answered).
+#[derive(Default)]
+struct ReasoningClock {
+    started: Option<std::time::Instant>,
+    elapsed: Option<std::time::Duration>,
+}
+
+impl ReasoningClock {
+    fn start(&mut self) {
+        if self.started.is_none() {
+            self.started = Some(std::time::Instant::now());
+        }
+    }
+
+    fn stop(&mut self) {
+        if self.elapsed.is_none() {
+            self.elapsed = self.started.map(|s| s.elapsed());
+        }
+    }
+
+    fn elapsed_ms(&mut self) -> Option<u32> {
+        self.stop();
+        self.elapsed
+            .map(|d| u32::try_from(d.as_millis()).unwrap_or(u32::MAX))
     }
 }
 
@@ -551,6 +731,7 @@ enum Outcome {
 impl Generation {
     async fn run(self, mut stop: watch::Receiver<bool>, mut epoch: watch::Receiver<u64>) {
         let (mut content, mut reasoning) = (String::new(), String::new());
+        let mut thinking = ReasoningClock::default();
         let outcome = match self.service.inner.runtime.chat_stream(&self.request).await {
             Err(e) => Outcome::Failed(e.into()),
             Ok(mut stream) => loop {
@@ -560,10 +741,12 @@ impl Generation {
                     _ = epoch.changed() => break self.interrupted(),
                     item = stream.next() => match item {
                         Ok(Some(StreamItem::Content(text))) => {
+                            thinking.stop();
                             content.push_str(&text);
                             (self.sink)(GenerationEvent::ContentDelta { text });
                         }
                         Ok(Some(StreamItem::Reasoning(text))) => {
+                            thinking.start();
                             reasoning.push_str(&text);
                             (self.sink)(GenerationEvent::ReasoningDelta { text });
                         }
@@ -576,7 +759,8 @@ impl Generation {
                 }
             },
         };
-        self.finish(outcome, content, reasoning).await;
+        self.finish(outcome, content, reasoning, thinking.elapsed_ms())
+            .await;
     }
 
     /// The server went away mid-stream: crash/OOM errors are surfaced, anything else is a stop.
@@ -594,7 +778,13 @@ impl Generation {
         }
     }
 
-    async fn finish(self, outcome: Outcome, content: String, reasoning: String) {
+    async fn finish(
+        self,
+        outcome: Outcome,
+        content: String,
+        reasoning: String,
+        reasoning_ms: Option<u32>,
+    ) {
         let (status, tps, count) = match &outcome {
             Outcome::Complete {
                 tokens_per_second,
@@ -608,6 +798,7 @@ impl Generation {
             chat_id: self.chat_id.clone(),
             role: MessageRole::Assistant,
             content,
+            reasoning_ms: reasoning_ms.filter(|_| !reasoning.is_empty()),
             reasoning: (!reasoning.is_empty()).then_some(reasoning),
             model_id: Some(self.model_id.clone()),
             options_snapshot: Some(self.snapshot.clone()),
@@ -625,6 +816,14 @@ impl Generation {
             })
             .await;
         self.service.finish_active(&self.chat_id);
+        // Never log the conversation itself: only ids, status and counters.
+        tracing::info!(
+            chat = %self.chat_id,
+            model = %self.model_id,
+            status = status.as_str(),
+            tokens = count,
+            "generation ended"
+        );
         match (outcome, saved) {
             (_, Err(e)) | (Outcome::Failed(e), _) => {
                 (self.sink)(GenerationEvent::Error { error: e })

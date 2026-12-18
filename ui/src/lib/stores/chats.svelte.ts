@@ -4,8 +4,10 @@ import {
   getChat,
   listChats,
   patchModelDefaults,
+  regenerate,
   renameChat,
   resetChatOptions,
+  saveChatMarkdown,
   sendMessage,
   setChatModel,
   setChatOptions,
@@ -27,8 +29,8 @@ import { ui } from './ui.svelte';
 /** A message as shown in the list: stored messages plus the answer being streamed. */
 export interface UiMessage extends Message {
   streaming?: boolean;
-  /** Time spent reasoning, known only for live answers. */
-  reasoningMs?: number;
+  /** When the first reasoning token of a live answer arrived (unix ms). */
+  reasoningStartedAt?: number;
 }
 
 /** Where option edits go: this chat only, or the model's saved defaults. */
@@ -37,6 +39,8 @@ export type OptionsScope = 'chat' | 'model';
 class ChatsStore {
   items = $state<ChatSummary[]>([]);
   loaded = $state(false);
+  /** Set when the chat list could not be read; cleared by the next successful refresh. */
+  listError = $state<AppError | null>(null);
   groups = $derived(groupChats(this.items, Date.now()));
 
   current = $state<ChatWithMessages | null>(null);
@@ -45,10 +49,14 @@ class ChatsStore {
   streams = $state<Record<string, UiMessage>>({});
 
   currentId = $derived(this.current?.chat.id ?? null);
+  /** Stored messages of the open chat (does not change while an answer streams). */
+  stored = $derived<UiMessage[]>(this.current?.messages ?? []);
+  /** The answer being streamed into the open chat, if any. */
+  live = $derived<UiMessage | null>(
+    this.current ? (this.streams[this.current.chat.id] ?? null) : null
+  );
   messages = $derived.by<UiMessage[]>(() => {
-    if (!this.current) return [];
-    const live = this.streams[this.current.chat.id];
-    return live ? [...this.current.messages, live] : this.current.messages;
+    return this.live ? [...this.stored, this.live] : this.stored;
   });
   options = $derived<ResolvedOptions | null>(this.current?.options ?? null);
   modelId = $derived(this.current?.chat.modelId ?? null);
@@ -62,8 +70,9 @@ class ChatsStore {
   async refreshList(): Promise<void> {
     try {
       this.items = await listChats();
+      this.listError = null;
     } catch (error) {
-      ui.toast(errorMessage(error as AppError), 'error');
+      this.listError = error as AppError;
     } finally {
       this.loaded = true;
     }
@@ -124,7 +133,8 @@ class ChatsStore {
       tokensPerSecond: null,
       tokenCount: null,
       status: 'complete',
-      createdAt: now
+      createdAt: now,
+      reasoningMs: null
     };
     this.current!.messages = [...this.current!.messages, optimistic];
     try {
@@ -135,6 +145,49 @@ class ChatsStore {
       await this.#reload(chat.id);
       ui.toast(errorMessage(error as AppError), 'error');
       return false;
+    }
+  }
+
+  /**
+   * Regenerates an answer, optionally with another installed model (loaded first). The answer
+   * and everything after it are replaced. Only the last answer can be regenerated.
+   */
+  async regenerate(messageId: string, modelId?: string): Promise<boolean> {
+    const chat = this.current?.chat;
+    if (!chat || !this.current || this.generating) return false;
+    const at = this.current.messages.findIndex((m) => m.id === messageId);
+    if (at < 0) return false;
+    if (modelId && modelId !== chat.modelId) {
+      if (runtime.activeModel !== modelId || !runtime.isReady) {
+        if (!(await runtime.load(modelId))) return false;
+      }
+    }
+    try {
+      await regenerate(messageId, modelId ?? null, (event) => this.#onEvent(chat.id, event));
+      // The backend removed the old answer; show what is left while the new one streams.
+      if (this.current?.chat.id === chat.id) {
+        this.current.messages = this.current.messages.slice(0, at);
+        if (modelId) this.current.chat.modelId = modelId;
+      }
+      void this.refreshList();
+      return true;
+    } catch (error) {
+      await this.#reload(chat.id);
+      ui.toast(errorMessage(error as AppError), 'error');
+      return false;
+    }
+  }
+
+  /** Saves the open chat as a Markdown file; resolves to the path, or null if cancelled. */
+  async exportMarkdown(): Promise<string | null> {
+    const chat = this.current?.chat;
+    if (!chat) return null;
+    const name = (chat.title.trim() || 'chat').replace(/[\\/:*?"<>|]+/g, ' ').trim();
+    try {
+      return await saveChatMarkdown(chat.id, `${name}.md`);
+    } catch (error) {
+      ui.toast(errorMessage(error as AppError), 'error');
+      return null;
     }
   }
 
@@ -154,17 +207,23 @@ class ChatsStore {
           tokenCount: null,
           status: 'complete',
           createdAt: Date.now(),
+          reasoningMs: null,
           streaming: true
         };
         break;
       case 'reasoningDelta':
         if (live) {
           live.reasoning = (live.reasoning ?? '') + event.text;
-          live.reasoningMs = Date.now() - live.createdAt;
+          live.reasoningStartedAt ??= Date.now();
         }
         break;
       case 'contentDelta':
-        if (live) live.content += event.text;
+        if (live) {
+          // Reasoning ends when the answer starts; the stored value replaces this on reload.
+          if (live.reasoningStartedAt && live.reasoningMs === null)
+            live.reasoningMs = Date.now() - live.reasoningStartedAt;
+          live.content += event.text;
+        }
         break;
       case 'finished':
       case 'error':
@@ -247,6 +306,36 @@ class ChatsStore {
       }
     } catch (error) {
       ui.toast(errorMessage(error as AppError), 'error');
+    }
+  }
+
+  /**
+   * "Save as default for this model": stores every current generation value as the model's
+   * defaults and drops this chat's overrides, so the chat follows the new defaults.
+   */
+  async saveAsModelDefault(): Promise<boolean> {
+    const chat = this.current?.chat;
+    const resolved = this.current?.options;
+    if (!chat?.modelId || !this.current || !resolved) return false;
+    const o = resolved.options;
+    try {
+      await patchModelDefaults(chat.modelId, {
+        temperature: o.temperature,
+        topP: o.topP,
+        topK: o.topK,
+        minP: o.minP,
+        repeatPenalty: o.repeatPenalty,
+        systemPrompt: o.systemPrompt ?? '',
+        // A negative seed means random; 0 means no response limit.
+        seed: o.seed ?? -1,
+        maxTokens: o.maxTokens ?? 0,
+        ...(o.thinking === null ? {} : { thinking: o.thinking })
+      });
+      this.current.options = await resetChatOptions(chat.id);
+      return true;
+    } catch (error) {
+      ui.toast(errorMessage(error as AppError), 'error');
+      return false;
     }
   }
 

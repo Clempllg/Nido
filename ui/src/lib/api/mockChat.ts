@@ -4,6 +4,7 @@
  */
 import { mockListInstalled } from './mockDownloads';
 import type { Chat } from './types/Chat';
+import type { ChatSearchHit } from './types/ChatSearchHit';
 import type { ChatSummary } from './types/ChatSummary';
 import type { ChatWithMessages } from './types/ChatWithMessages';
 import type { GenerationEvent } from './types/GenerationEvent';
@@ -126,7 +127,8 @@ function applyPatch(base: ResolvedOptions, patch: OptionsPatch): ResolvedOptions
   for (const k of SAMPLING) if (patch[k] != null) (options[k] as number) = patch[k] as number;
   if (patch.systemPrompt != null)
     options.systemPrompt = patch.systemPrompt.trim() ? patch.systemPrompt : null;
-  if (patch.seed != null) options.seed = patch.seed;
+  // A negative seed means "random": it clears an inherited seed.
+  if (patch.seed != null) options.seed = patch.seed >= 0 ? patch.seed : null;
   if (patch.maxTokens != null) options.maxTokens = patch.maxTokens > 0 ? patch.maxTokens : null;
   if (patch.thinking != null) options.thinking = patch.thinking;
   const touches = SAMPLING.some((k) => patch[k] != null);
@@ -313,7 +315,8 @@ export function mockSetChatModel(id: string, modelId: string): Message | null {
       tokensPerSecond: null,
       tokenCount: null,
       status: 'complete',
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      reasoningMs: null
     };
     history.push(divider);
     read().messages[id] = history;
@@ -392,12 +395,9 @@ export async function mockSendMessage(
   const chat = mustChat(chatId);
   const text = content.trim();
   if (!text) throw appError('InvalidInput', 'Empty message');
-  if (runtimeState.kind !== 'ready' || runtimeState.modelId !== chat.modelId) {
-    throw appError('ModelLoadFailed', 'The chat model is not loaded');
-  }
+  assertReady(chat);
   if (stops.has(chatId)) throw appError('InvalidInput', 'This chat is already generating');
-  const s = read();
-  const history = (s.messages[chatId] ??= []);
+  const history = (read().messages[chatId] ??= []);
   const now = Date.now();
   if (!history.some((m) => m.role === 'user')) chat.title = text.replace(/\s+/g, ' ').slice(0, 50);
   history.push({
@@ -411,10 +411,49 @@ export async function mockSendMessage(
     tokensPerSecond: null,
     tokenCount: null,
     status: 'complete',
-    createdAt: now
+    createdAt: now,
+    reasoningMs: null
   });
   chat.updatedAt = now;
   write();
+  return stream(chat, text, onEvent);
+}
+
+function assertReady(chat: Chat, modelId: string | null = chat.modelId) {
+  if (runtimeState.kind !== 'ready' || runtimeState.modelId !== modelId) {
+    throw appError('ModelLoadFailed', 'The chat model is not loaded');
+  }
+}
+
+/** Regenerates an answer: it and everything after it are replaced (SPEC 6.5). */
+export async function mockRegenerate(
+  messageId: string,
+  modelId: string | null,
+  onEvent: (event: GenerationEvent) => void
+): Promise<string> {
+  const s = read();
+  const chatId = Object.keys(s.messages).find((id) =>
+    s.messages[id]!.some((m) => m.id === messageId)
+  );
+  if (!chatId) throw appError('NotFound', 'Message not found');
+  const chat = mustChat(chatId);
+  const history = s.messages[chatId]!;
+  const at = history.findIndex((m) => m.id === messageId);
+  if (history[at]!.role !== 'assistant')
+    throw appError('InvalidInput', 'Only answers can be regenerated');
+  if (stops.has(chatId)) throw appError('InvalidInput', 'This chat is already generating');
+  const target = modelId ?? chat.modelId;
+  assertReady(chat, target);
+  const prompt = [...history.slice(0, at)].reverse().find((m) => m.role === 'user')?.content ?? '';
+  s.messages[chatId] = history.slice(0, at);
+  if (target && target !== chat.modelId) mockSetChatModel(chatId, target);
+  return stream(chat, prompt, onEvent);
+}
+
+/** Streams a canned answer into the chat and stores it when done. */
+function stream(chat: Chat, prompt: string, onEvent: (event: GenerationEvent) => void): string {
+  const chatId = chat.id;
+  const s = read();
   const resolved = resolve(chat);
   const messageId = newId();
   let stopped = false;
@@ -424,15 +463,20 @@ export async function mockSendMessage(
     const pause = TESTING ? 0 : 18;
     let answer = '';
     let reasoning = '';
-    if (resolved.options.thinking) {
+    let reasoningMs: number | null = null;
+    const thinkStart = Date.now();
+    // Like a Qwen3-style template: thinking is on unless the user turned it off.
+    const supports = mockListInstalled().find((m) => m.id === chat.modelId)?.supportsThinking;
+    if (resolved.options.thinking ?? supports) {
       for (const word of 'Let me think about this step by step. '.split(/(?<= )/)) {
         if (stopped) break;
         reasoning += word;
         onEvent({ kind: 'reasoningDelta', text: word });
         await delay(pause);
       }
+      reasoningMs = Date.now() - thinkStart;
     }
-    const words = answerFor(text).split(/(?<=\s)/);
+    const words = answerFor(prompt).split(/(?<=\s)/);
     for (const word of words) {
       if (stopped) break;
       answer += word;
@@ -441,7 +485,7 @@ export async function mockSendMessage(
     }
     stops.delete(chatId);
     const tps = 42.5;
-    s.messages[chatId].push({
+    (s.messages[chatId] ??= []).push({
       id: messageId,
       chatId,
       role: 'assistant',
@@ -452,7 +496,8 @@ export async function mockSendMessage(
       tokensPerSecond: stopped ? null : tps,
       tokenCount: stopped ? null : words.length,
       status: stopped ? 'stopped' : 'complete',
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      reasoningMs
     });
     chat.updatedAt = Date.now();
     write();
@@ -464,4 +509,69 @@ export async function mockSendMessage(
     });
   })();
   return messageId;
+}
+
+// ---------- Search and export ----------
+
+const SNIPPET_RADIUS = 60;
+
+function snippet(text: string, needle: string): string {
+  const flat = text.replace(/[*`#>]+/g, '').replace(/\s+/g, ' ');
+  const at = Math.max(0, flat.toLowerCase().indexOf(needle.toLowerCase()));
+  const from = Math.max(0, at - SNIPPET_RADIUS);
+  const to = Math.min(flat.length, at + needle.length + SNIPPET_RADIUS);
+  return `${from > 0 ? '…' : ''}${flat.slice(from, to)}${to < flat.length ? '…' : ''}`;
+}
+
+export function mockSearchChats(query: string): ChatSearchHit[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [];
+  const s = read();
+  const visible = s.chats.filter((c) => (s.messages[c.id]?.length ?? 0) > 0);
+  const byRecent = [...visible].sort((a, b) => b.updatedAt - a.updatedAt);
+  const titles = byRecent
+    .filter((c) => c.title.toLowerCase().includes(needle))
+    .map<ChatSearchHit>((c) => ({
+      chatId: c.id,
+      title: c.title,
+      messageId: null,
+      snippet: c.title,
+      updatedAt: c.updatedAt
+    }));
+  const messages = byRecent.flatMap((c) =>
+    (s.messages[c.id] ?? [])
+      .filter(
+        (m) =>
+          (m.role === 'user' || m.role === 'assistant') && m.content.toLowerCase().includes(needle)
+      )
+      .map<ChatSearchHit>((m) => ({
+        chatId: c.id,
+        title: c.title,
+        messageId: m.id,
+        snippet: snippet(m.content, query.trim()),
+        updatedAt: c.updatedAt
+      }))
+  );
+  return [...titles, ...messages].slice(0, 50);
+}
+
+export function mockExportChatMarkdown(id: string): string {
+  const chat = mustChat(id);
+  const names = new Map(mockListInstalled().map((m) => [m.id, m.displayName]));
+  const parts = [`# ${chat.title.trim() || 'Untitled chat'}`];
+  for (const m of read().messages[id] ?? []) {
+    if (m.role === 'user') parts.push(`## You\n\n${m.content.trimEnd()}`);
+    else if (m.role === 'event') parts.push(`---\n\n*Switched to ${m.content}*\n\n---`);
+    else if (m.role === 'assistant') {
+      const name = m.modelId ? (names.get(m.modelId) ?? m.modelId) : null;
+      let block = `## Assistant${name ? ` (${name})` : ''}\n\n`;
+      if (m.reasoning?.trim()) {
+        const summary =
+          m.reasoningMs != null ? `Thought for ${Math.round(m.reasoningMs / 1000)}s` : 'Thoughts';
+        block += `<details>\n<summary>${summary}</summary>\n\n${m.reasoning.trim()}\n\n</details>\n\n`;
+      }
+      parts.push(block + m.content.trimEnd());
+    }
+  }
+  return parts.join('\n\n') + '\n';
 }

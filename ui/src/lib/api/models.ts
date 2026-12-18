@@ -1,5 +1,6 @@
 import { call } from './client';
 import type { DiskUsage } from './types/DiskUsage';
+import type { InstalledEstimate } from './types/InstalledEstimate';
 import type { InstalledModel } from './types/InstalledModel';
 
 export function listInstalledModels(): Promise<InstalledModel[]> {
@@ -35,4 +36,14 @@ export function setHfToken(token: string | null): Promise<void> {
 /** Whether a token is stored. The token itself is never readable from the UI. */
 export function hasHfToken(): Promise<boolean> {
   return call<boolean>('has_hf_token');
+}
+
+/**
+ * Live estimates of the installed models against the memory available right now. Computed
+ * from the metadata stored at install time, so it never reaches the network.
+ */
+export function estimateInstalledModels(contextLength?: number): Promise<InstalledEstimate[]> {
+  return call<InstalledEstimate[]>('estimate_installed_models', {
+    contextLength: contextLength ?? null
+  });
 }

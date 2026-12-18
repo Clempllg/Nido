@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use nido_core::error::{AppError, ErrorCode};
 use nido_core::estimate::EstimateEnv;
-use nido_core::models::{DiskUsage, InstalledModel};
+use nido_core::hardware::MemorySnapshot;
+use nido_core::models::{DiskUsage, InstalledEstimate, InstalledModel};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -51,6 +52,29 @@ pub async fn reveal_model_in_finder(
 ) -> Result<(), AppError> {
     let path = state.models.first_file_path(&id).await?;
     tauri_plugin_opener::reveal_item_in_dir(path).map_err(io_error)
+}
+
+/// Live estimates of the installed models for the model picker. Uses the metadata stored at
+/// install time (no network) and the memory budget available right now (SPEC §4.1).
+#[tauri::command]
+pub async fn estimate_installed_models(
+    state: State<'_, AppState>,
+    context_length: Option<u32>,
+) -> Result<Vec<InstalledEstimate>, AppError> {
+    let settings = state.settings.get().await?;
+    let context = context_length
+        .filter(|c| *c > 0)
+        .unwrap_or(settings.engine.estimate_context_length);
+    let profile = state.hardware.profile().await?;
+    let loaded_bytes = match state.chats.runtime().current_model_id() {
+        Some(id) => state.models.get(&id).await.map_or(0, |r| r.total_bytes),
+        None => 0,
+    };
+    let env = EstimateEnv {
+        budget_bytes: profile.effective_budget(&MemorySnapshot::current(), loaded_bytes),
+        bandwidth_gbps: profile.memory_bandwidth_gbps,
+    };
+    Ok(state.models.estimate_installed(env, context).await?)
 }
 
 /// Disk usage of the models folder.

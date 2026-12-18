@@ -70,6 +70,9 @@ describe('keyboard shortcuts', () => {
     expect(findShortcut(key({ key: 'Backspace', metaKey: true, shiftKey: true }), false)).toBe(
       'deleteChat'
     );
+    expect(findShortcut(key({ key: 'f', metaKey: true }), false)).toBe('find');
+    // Cmd+F is not owned by the native menu: the web layer handles it inside Tauri too.
+    expect(findShortcut(key({ key: 'f', metaKey: true }), true)).toBe('find');
   });
 
   it('leaves menu-owned shortcuts to the native menu inside Tauri', () => {

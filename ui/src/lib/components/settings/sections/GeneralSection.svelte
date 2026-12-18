@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '#lib/i18n/t';
+  import { models } from '#lib/stores/models.svelte';
   import { settings } from '#lib/stores/settings.svelte';
   import type { DefaultPreset, NewChatModel } from '#lib/api';
   import { SegmentedControl, Select, Switch } from '../../ui';
@@ -15,14 +16,25 @@
     value,
     label: t(`settings.general.newChatModelOptions.${value}`)
   }));
-  const noModels = [{ value: '', label: t('settings.general.defaultModelNone') }];
+  // "Default model" lists the installed models; "None" lets new chats follow the last used one.
+  const modelOptions = $derived([
+    { value: '', label: t('settings.general.defaultModelNone') },
+    ...models.items
+      .filter((m) => m.available)
+      .map((m) => ({ value: m.id, label: `${m.displayName} · ${m.quant}` }))
+  ]);
 </script>
 
 <SettingRow
   label={t('settings.general.defaultModel')}
   hint={t('settings.general.defaultModelHint')}
 >
-  <Select value="" options={noModels} label={t('settings.general.defaultModel')} disabled />
+  <Select
+    value={g.defaultModelId ?? ''}
+    options={modelOptions}
+    label={t('settings.general.defaultModel')}
+    onValueChange={(v) => settings.update({ general: { defaultModelId: v || null } })}
+  />
 </SettingRow>
 <SettingRow label={t('settings.general.defaultPreset')}>
   <SegmentedControl

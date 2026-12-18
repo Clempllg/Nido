@@ -6,6 +6,7 @@
   import { Button, Skeleton } from '#lib/components/ui';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
+  import { errorMessage } from '#lib/i18n/errors';
   import { t } from '#lib/i18n/t';
   import { chats } from '#lib/stores/chats.svelte';
   import { models } from '#lib/stores/models.svelte';
@@ -28,8 +29,14 @@
 {:else if chats.loadError}
   <PageHeader />
   <div role="alert" class="m-6 flex flex-col items-start gap-3 rounded-lg bg-surface p-4">
-    <p class="text-sm text-fg">{t('chat.notFound')}</p>
-    <Button onclick={() => goto(resolve('/'))}>{t('sidebar.newChat')}</Button>
+    {#if chats.loadError.code === 'NotFound'}
+      <p class="text-sm text-fg">{t('chat.notFound')}</p>
+      <Button onclick={() => goto(resolve('/'))}>{t('sidebar.newChat')}</Button>
+    {:else}
+      <p class="text-sm font-medium text-fg">{t('chat.loadFailed.title')}</p>
+      <p class="text-sm text-fg-secondary">{errorMessage(chats.loadError)}</p>
+      <Button onclick={() => chats.open(id)}>{t('chat.loadFailed.retry')}</Button>
+    {/if}
   </div>
 {:else}
   <PageHeader />

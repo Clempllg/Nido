@@ -50,4 +50,8 @@ status: MessageStatus,
 /**
  * Creation time (unix ms).
  */
-createdAt: number, };
+createdAt: number, 
+/**
+ * Time spent reasoning before the answer started (ms); `None` without reasoning.
+ */
+reasoningMs: number | null, };

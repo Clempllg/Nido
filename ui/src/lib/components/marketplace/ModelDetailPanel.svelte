@@ -21,6 +21,7 @@
     Skeleton
   } from '../ui';
   import MemoryGauge from './MemoryGauge.svelte';
+  import { network } from '#lib/stores/network.svelte';
   import OfflinePill from './OfflinePill.svelte';
   import VariantTable from './VariantTable.svelte';
 
@@ -95,7 +96,7 @@
           <span>{t('marketplace.detail.license', { license: details.license })}</span>
         {/if}
         {#if summary.gated}<Badge tone="fair">{t('marketplace.detail.gated')}</Badge>{/if}
-        {#if modelDetail.stale}<OfflinePill />{/if}
+        {#if network.offline || modelDetail.stale}<OfflinePill />{/if}
         <Button
           size="sm"
           variant="ghost"

@@ -1,16 +1,24 @@
 <script lang="ts">
-  import { Check, Copy, Info } from '@lucide/svelte';
+  import { Check, ChevronDown, Copy, Info, RefreshCw } from '@lucide/svelte';
   import { t } from '#lib/i18n/t';
   import { appear } from '#lib/motion';
-  import type { UiMessage } from '#lib/stores/chats.svelte';
+  import { chats, type UiMessage } from '#lib/stores/chats.svelte';
   import { models } from '#lib/stores/models.svelte';
+  import { search } from '#lib/stores/search.svelte';
+  import { cn } from '#lib/utils/cn';
   import { presetOf } from '#lib/utils/presets';
-  import { IconButton, Tooltip } from '../ui';
+  import { IconButton, Menu, Tooltip, type MenuItem } from '../ui';
   import MarkdownContent from './MarkdownContent.svelte';
   import ReasoningBlock from './ReasoningBlock.svelte';
   import SwitchDivider from './SwitchDivider.svelte';
 
-  let { message }: { message: UiMessage } = $props();
+  interface Props {
+    message: UiMessage;
+    /** True for the last stored answer: offers Regenerate. */
+    canRegenerate?: boolean;
+  }
+
+  let { message, canRegenerate = false }: Props = $props();
 
   let copied = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -28,6 +36,21 @@
       : t('chat.infoNoSpeed', params);
   });
   const thinking = $derived(!!message.streaming && !!message.reasoning && !message.content);
+  const matched = $derived(search.activeMessageId === message.id);
+  // "Regenerate with..." lists the other installed models.
+  const alternatives = $derived<MenuItem[]>(
+    models.items
+      .filter((m) => m.available && m.id !== message.modelId)
+      .map((m) => ({
+        label: `${m.displayName} · ${m.quant}`,
+        onselect: () => void chats.regenerate(message.id, m.id)
+      }))
+  );
+  const regenerateItems = $derived<MenuItem[]>(
+    alternatives.length > 0
+      ? alternatives
+      : [{ label: t('chat.regenerateNoModels'), disabled: true, onselect: () => {} }]
+  );
 
   async function copy() {
     try {
@@ -44,28 +67,43 @@
 {#if message.role === 'event'}
   <SwitchDivider model={message.content} />
 {:else if message.role === 'user'}
-  <div use:appear class="group my-4 flex justify-end">
+  <div
+    use:appear
+    data-message-id={message.id}
+    class="group nido-message my-4 flex justify-end"
+    aria-current={matched ? 'location' : undefined}
+  >
     <div
-      class="max-w-[85%] rounded-lg bg-surface px-4 py-2 text-base break-words whitespace-pre-wrap text-fg"
+      class={cn(
+        'max-w-[85%] rounded-lg bg-surface px-4 py-2 text-base break-words whitespace-pre-wrap text-fg',
+        matched && 'nido-match'
+      )}
     >
-      {message.content}
+      <span class="sr-only">{t('chat.messages.you')}: </span>{message.content}
     </div>
   </div>
 {:else}
   <article
     use:appear
-    class="group my-4 text-base text-fg"
+    data-message-id={message.id}
+    class={cn(
+      'group my-4 text-base text-fg',
+      !message.streaming && 'nido-message',
+      matched && 'nido-match'
+    )}
     aria-label={t('chat.messages.assistant')}
+    aria-current={matched ? 'location' : undefined}
+    aria-busy={message.streaming ? 'true' : undefined}
   >
     {#if message.reasoning}
       <ReasoningBlock
         text={message.reasoning}
         live={thinking}
-        durationMs={message.streaming ? message.reasoningMs : undefined}
+        durationMs={message.reasoningMs ?? undefined}
       />
     {/if}
     {#if message.content}
-      <MarkdownContent source={message.content} />
+      <MarkdownContent source={message.content} lazy={!message.streaming} />
     {:else if message.streaming && !message.reasoning}
       <span class="nido-caret" aria-hidden="true"></span>
     {/if}
@@ -76,6 +114,8 @@
     {/if}
     {#if !message.streaming}
       <div
+        role="group"
+        aria-label={t('chat.actions')}
         class="mt-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--dur-fast) ease-standard group-focus-within:opacity-100 group-hover:opacity-100"
       >
         <IconButton label={copied ? t('chat.copied') : t('chat.copy')} size="sm" onclick={copy}>
@@ -85,6 +125,28 @@
             <Copy class="size-3.5" aria-hidden="true" />
           {/if}
         </IconButton>
+        {#if canRegenerate}
+          <IconButton
+            label={t('chat.regenerate')}
+            size="sm"
+            disabled={chats.generating}
+            onclick={() => chats.regenerate(message.id)}
+          >
+            <RefreshCw class="size-3.5" aria-hidden="true" />
+          </IconButton>
+          <Menu items={regenerateItems} align="start">
+            {#snippet trigger({ props })}
+              <IconButton
+                label={t('chat.regenerateMenu')}
+                size="sm"
+                disabled={chats.generating}
+                {...props}
+              >
+                <ChevronDown class="size-3.5" aria-hidden="true" />
+              </IconButton>
+            {/snippet}
+          </Menu>
+        {/if}
         {#if info}
           <Tooltip content={info}>
             {#snippet trigger({ props })}

@@ -10,6 +10,8 @@
     align?: 'start' | 'center' | 'end';
     trigger: Snippet<[{ props: Record<string, unknown> }]>;
     children: Snippet;
+    /** Accessible name of the popover (it is a dialog for assistive technology). */
+    label: string;
     class?: string;
   }
 
@@ -19,6 +21,7 @@
     align = 'start',
     trigger,
     children,
+    label,
     class: className
   }: Props = $props();
 </script>
@@ -36,6 +39,7 @@
           <div {...wrapperProps} class="z-50">
             <div
               {...props}
+              aria-label={label}
               transition:scaleFade={{
                 start: 0.96,
                 origin: 'var(--bits-popover-content-transform-origin)'

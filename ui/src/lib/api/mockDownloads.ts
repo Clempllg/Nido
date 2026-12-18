@@ -3,7 +3,8 @@
  * events, pause/resume/cancel, an "installed models" list kept in localStorage and a fake
  * Keychain flag (the token itself is never stored). Never used inside Tauri.
  */
-import { mockDetails, mockEstimateVariants } from './mockCatalog';
+import { mockDetails, mockEstimateVariant, mockEstimateVariants } from './mockCatalog';
+import type { InstalledEstimate } from './types/InstalledEstimate';
 import type { DiskUsage } from './types/DiskUsage';
 import type { DownloadEvent } from './types/DownloadEvent';
 import type { DownloadJob } from './types/DownloadJob';
@@ -148,7 +149,9 @@ function finish(job: DownloadJob) {
     available: true,
     installedAt: Date.now(),
     lastUsedAt: null,
-    rating
+    rating,
+    // Qwen3-style templates have a thinking switch.
+    supportsThinking: /qwen3|deepseek-r1/i.test(job.repoId)
   };
   writeInstalled([model, ...readInstalled().filter((m) => m.id !== id)]);
   setState(job, { kind: 'completed' });
@@ -229,6 +232,19 @@ export function mockListDownloads(): DownloadJob[] {
 
 export function mockListInstalled(): InstalledModel[] {
   return readInstalled();
+}
+
+/** Live estimates of the installed models, with no network (the real command reads stored metadata). */
+export function mockEstimateInstalled(contextLength?: number): InstalledEstimate[] {
+  return readInstalled()
+    .filter((m) => m.available)
+    .flatMap((m) => {
+      try {
+        return [{ modelId: m.id, estimate: mockEstimateVariant(m.repoId, m.quant, contextLength) }];
+      } catch {
+        return [];
+      }
+    });
 }
 
 export function mockDeleteModel(id: string) {

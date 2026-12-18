@@ -67,7 +67,7 @@ function getHighlighter(): Promise<HighlighterCore> {
       await Promise.all([
         import('shiki/core'),
         import('shiki/engine/javascript'),
-        import('shiki/themes/github-light.mjs'),
+        import('shiki/themes/github-light-high-contrast.mjs'),
         import('shiki/themes/github-dark.mjs')
       ]);
     return createHighlighterCore({
@@ -95,7 +95,7 @@ export async function highlight(code: string, label: string | undefined): Promis
     }
     return shiki.codeToHtml(code, {
       lang,
-      themes: { light: 'github-light', dark: 'github-dark' },
+      themes: { light: 'github-light-high-contrast', dark: 'github-dark' },
       defaultColor: false
     });
   } catch {

@@ -12,7 +12,7 @@
   let { open = $bindable(false) }: Props = $props();
 </script>
 
-<Popover bind:open align="end" class="w-96 p-0">
+<Popover bind:open align="end" label={t('downloads.popover.label')} class="w-96 p-0">
   {#snippet trigger({ props })}
     <button
       type="button"

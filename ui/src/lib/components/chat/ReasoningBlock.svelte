@@ -14,6 +14,7 @@
 
   let { text, live = false, durationMs }: Props = $props();
 
+  const uid = $props.id();
   let open = $state(false);
   const title = $derived(
     live
@@ -28,6 +29,7 @@
   <button
     type="button"
     aria-expanded={open}
+    aria-controls="reasoning-{uid}"
     onclick={() => (open = !open)}
     class="inline-flex items-center gap-1 rounded-sm py-0.5 transition-colors duration-(--dur-fast) ease-standard hover:text-fg"
   >
@@ -42,6 +44,8 @@
   </button>
   {#if open}
     <p
+      id="reasoning-{uid}"
+      aria-label={t('chat.reasoning.region')}
       transition:fadeSlide={{ y: 4 }}
       class="mt-1 border-l-2 border-border pl-3 whitespace-pre-wrap"
     >

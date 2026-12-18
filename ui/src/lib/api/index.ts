@@ -28,7 +28,8 @@ export {
   revealModelsDirectory,
   pickModelsDirectory,
   setHfToken,
-  hasHfToken
+  hasHfToken,
+  estimateInstalledModels
 } from './models';
 export { getRuntimeState, loadModel, unloadModel, subscribeRuntime } from './runtime';
 export {
@@ -44,11 +45,15 @@ export {
   setModelDefaults,
   patchModelDefaults,
   sendMessage,
+  regenerate,
+  exportChatMarkdown,
+  saveChatMarkdown,
+  searchChats,
   stopGeneration
 } from './chats';
 export { onMenuAction } from './events';
 export type { MenuAction } from './events';
-export { setNativeTheme, openExternal } from './system';
+export { setNativeTheme, openExternal, openLogsFolder } from './system';
 
 export type { AppError } from './types/AppError';
 export type { ErrorCode } from './types/ErrorCode';
@@ -85,7 +90,9 @@ export type { SearchSort } from './types/SearchSort';
 export type { SectionId } from './types/SectionId';
 export type { VariantEstimate } from './types/VariantEstimate';
 export type { Chat } from './types/Chat';
+export type { ChatSearchHit } from './types/ChatSearchHit';
 export type { ChatSummary } from './types/ChatSummary';
+export type { InstalledEstimate } from './types/InstalledEstimate';
 export type { ChatWithMessages } from './types/ChatWithMessages';
 export type { FlashAttention } from './types/FlashAttention';
 export type { GenerationEvent } from './types/GenerationEvent';

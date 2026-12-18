@@ -42,7 +42,6 @@
   type="button"
   use:appear={{ index }}
   use:inView={{ onEnter }}
-  aria-label={t('marketplace.card.open', { name: summary.name })}
   onclick={() => onopen(summary)}
   class={cn(
     'nido-lift flex w-full flex-col gap-3 rounded-lg border border-border bg-surface p-4 text-left shadow-sm',

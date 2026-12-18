@@ -1,19 +1,24 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
-  import { Ellipsis, Pencil, SlidersHorizontal, Trash2 } from '@lucide/svelte';
+  import { Download, Ellipsis, Pencil, SlidersHorizontal, Trash2 } from '@lucide/svelte';
+  import { reduced } from '#lib/motion';
   import { t } from '#lib/i18n/t';
   import { chats } from '#lib/stores/chats.svelte';
   import { models } from '#lib/stores/models.svelte';
   import { runtime } from '#lib/stores/runtime.svelte';
+  import { search } from '#lib/stores/search.svelte';
+  import { ui } from '#lib/stores/ui.svelte';
   import { PageHeader } from '../layout';
   import { Button, ConfirmDialog, IconButton, Menu, type MenuItem } from '../ui';
   import Composer from './Composer.svelte';
+  import FindBar from './FindBar.svelte';
   import JumpToLatest from './JumpToLatest.svelte';
   import MessageList from './MessageList.svelte';
   import ModelOptions from './ModelOptions.svelte';
   import ModelPicker from './ModelPicker.svelte';
+  import RuntimeBanner from './RuntimeBanner.svelte';
 
   let scroller = $state<HTMLDivElement>();
   let composer = $state<ReturnType<typeof Composer>>();
@@ -22,9 +27,13 @@
   let renaming = $state(false);
   let draftTitle = $state('');
   let confirmingDelete = $state(false);
+  let optionsTrigger = $state<HTMLButtonElement | null>(null);
+  let announcement = $state('');
 
   const chat = $derived(chats.current?.chat ?? null);
-  const messages = $derived(chats.messages);
+  const stored = $derived(chats.stored);
+  const live = $derived(chats.live);
+  const empty = $derived(stored.length === 0 && !live);
   const model = $derived(models.items.find((m) => m.id === chat?.modelId));
   const modelName = $derived(model?.displayName ?? '');
   const title = $derived(chat?.title || t('chat.untitled'));
@@ -33,9 +42,11 @@
   );
   const ready = $derived(runtime.isReady && runtime.activeModel === chat?.modelId);
   const loadingThis = $derived(runtime.isLoading && runtime.activeModel === chat?.modelId);
+  const missing = $derived(!!chat?.modelId && models.loaded && !model);
   const disabledReason = $derived.by(() => {
     if (ready) return null;
     if (!chat?.modelId) return t('chat.composer.noModel');
+    if (missing) return t('chat.model.missing');
     if (loadingThis) return t('chat.composer.loading', { model: modelName });
     if (crashed) return t('chat.composer.crashed');
     return t('chat.composer.disabledReason');
@@ -43,6 +54,7 @@
   const canLoad = $derived(!!chat?.modelId && !!model?.available && !loadingThis && !ready);
   const menu: MenuItem[] = [
     { label: t('chat.header.rename'), icon: Pencil, onselect: startRename },
+    { label: t('chat.header.export'), icon: Download, onselect: exportMarkdown },
     {
       label: t('chat.header.delete'),
       icon: Trash2,
@@ -51,11 +63,68 @@
     }
   ];
 
-  // Follow the bottom while an answer streams, unless the user scrolled up.
+  // Follow the bottom while an answer streams, unless the user scrolled up. One scroll per
+  // animation frame, however many tokens arrive.
+  let scrollFrame = 0;
   $effect(() => {
-    const last = messages.at(-1);
-    void [messages.length, last?.content.length, last?.reasoning?.length];
-    if (stick) void tick().then(() => scroller && (scroller.scrollTop = scroller.scrollHeight));
+    void [stored.length, live?.content.length, live?.reasoning?.length];
+    if (!stick || scrollFrame) return;
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = 0;
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    });
+  });
+  onDestroy(() => scrollFrame && cancelAnimationFrame(scrollFrame));
+
+  // Announce the end of an answer once (never per token, SPEC 6.10).
+  let wasGenerating = false;
+  $effect(() => {
+    const now = chats.generating;
+    if (wasGenerating && !now) {
+      const last = untrack(() => chats.stored.findLast((m) => m.role === 'assistant'));
+      announcement =
+        last?.status === 'error'
+          ? t('chat.responseFailed')
+          : last?.status === 'stopped'
+            ? t('chat.responseStopped')
+            : t('chat.responseComplete');
+    } else if (now) {
+      announcement = '';
+    }
+    wasGenerating = now;
+  });
+
+  // Jump to the match of the in-chat search (or of a clicked search result).
+  $effect(() => {
+    const id = chat?.id;
+    const pending = search.pendingMessageId;
+    if (id && pending && stored.some((m) => m.id === pending)) {
+      search.focusMessage(pending);
+      search.pendingMessageId = null;
+    }
+  });
+  $effect(() => {
+    const id = search.activeMessageId;
+    if (!id || !scroller) return;
+    stick = false;
+    const reveal = () =>
+      scroller
+        ?.querySelector(`[data-message-id="${CSS.escape(id)}"]`)
+        ?.scrollIntoView({ block: 'center', behavior: reduced.current ? 'auto' : 'smooth' });
+    reveal();
+    // Lazily rendered answers above may still be growing; settle once more.
+    const timer = setTimeout(reveal, 150);
+    return () => clearTimeout(timer);
+  });
+
+  // The delete-chat shortcut asks for the same confirmation as the menu.
+  let seenDeleteRequests = ui.deleteChatRequests;
+  $effect(() => {
+    const n = ui.deleteChatRequests;
+    if (n !== seenDeleteRequests) {
+      seenDeleteRequests = n;
+      confirmingDelete = true;
+    }
   });
 
   // A different chat starts at the bottom.
@@ -64,6 +133,7 @@
     stick = true;
     optionsOpen = false;
     renaming = false;
+    announcement = '';
   });
 
   function onscroll() {
@@ -73,7 +143,11 @@
 
   function jump() {
     stick = true;
-    if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+    if (scroller)
+      scroller.scrollTo({
+        top: scroller.scrollHeight,
+        behavior: reduced.current ? 'auto' : 'smooth'
+      });
   }
 
   function startRename() {
@@ -96,6 +170,17 @@
   async function select(modelId: string) {
     await chats.selectModel(modelId);
     composer?.focus();
+  }
+
+  async function exportMarkdown() {
+    const path = await chats.exportMarkdown();
+    if (path) ui.toast(t('chat.exported'), 'success');
+  }
+
+  function closeOptions() {
+    optionsOpen = false;
+    // Hand focus back to the control that opened the panel.
+    optionsTrigger?.focus();
   }
 
   async function remove() {
@@ -137,19 +222,29 @@
   />
 {/snippet}
 
+{#if chat?.modelId && crashed}
+  <RuntimeBanner modelId={chat.modelId} modelName={modelName || chat.modelId} />
+{/if}
+{#if search.open && search.query.trim() && chat}
+  <FindBar />
+{/if}
+
+<!-- One polite announcement when an answer ends; tokens are never announced. -->
+<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcement}</div>
+
 <div class="relative flex min-h-0 flex-1 flex-col">
   <div bind:this={scroller} {onscroll} class="min-h-0 flex-1 overflow-y-auto">
-    {#if messages.length === 0}
+    {#if empty}
       <div class="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
         <h2 class="text-2xl font-semibold text-fg">{t('chat.greeting')}</h2>
         {#if !ready}<p class="text-sm text-fg-secondary">{t('chat.greetingHint')}</p>{/if}
       </div>
     {:else}
-      <MessageList {messages} />
+      <MessageList messages={stored} {live} />
     {/if}
   </div>
 
-  {#if !stick && messages.length > 0}
+  {#if !stick && !empty}
     <div class="pointer-events-none absolute inset-x-0 bottom-36 flex justify-center">
       <div class="pointer-events-auto"><JumpToLatest onclick={jump} /></div>
     </div>
@@ -158,7 +253,7 @@
   <div class="relative shrink-0 px-6 pb-6">
     <div class="relative mx-auto max-w-[760px]">
       {#if optionsOpen}
-        <ModelOptions onclose={() => (optionsOpen = false)} />
+        <ModelOptions onclose={closeOptions} />
       {/if}
       <Composer
         bind:this={composer}
@@ -184,7 +279,9 @@
           <IconButton
             label={t('options.trigger')}
             size="sm"
+            bind:ref={optionsTrigger}
             aria-expanded={optionsOpen}
+            aria-haspopup="dialog"
             onclick={() => (optionsOpen = !optionsOpen)}
           >
             <SlidersHorizontal class="size-4" aria-hidden="true" />

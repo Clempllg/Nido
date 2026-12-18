@@ -254,6 +254,11 @@ impl HardwareService {
         let profile = tokio::task::spawn_blocking(move || detector.detect())
             .await
             .map_err(|e| HardwareError::Task(e.to_string()))??;
+        tracing::info!(
+            chip = %profile.chip_name,
+            memory_bytes = profile.total_memory_bytes,
+            "hardware detected"
+        );
         let profile = Arc::new(profile);
         if let Ok(mut guard) = self.cache.lock() {
             *guard = Some(Arc::clone(&profile));

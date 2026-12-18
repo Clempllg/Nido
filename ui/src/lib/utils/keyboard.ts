@@ -16,7 +16,8 @@ export type ShortcutId =
   | 'modelPicker'
   | 'stopGeneration'
   | 'toggleSidebar'
-  | 'deleteChat';
+  | 'deleteChat'
+  | 'find';
 
 export const shortcuts: Record<ShortcutId, Shortcut[]> = {
   newChat: [{ key: 'n', meta: true }],
@@ -25,7 +26,8 @@ export const shortcuts: Record<ShortcutId, Shortcut[]> = {
   modelPicker: [{ key: '/', meta: true }],
   stopGeneration: [{ key: '.', meta: true }, { key: 'escape' }],
   toggleSidebar: [{ key: 's', meta: true, ctrl: true }],
-  deleteChat: [{ key: 'backspace', meta: true, shift: true }]
+  deleteChat: [{ key: 'backspace', meta: true, shift: true }],
+  find: [{ key: 'f', meta: true }]
 };
 
 /** Shortcuts owned by the native menu: inside Tauri the menu fires them, so JS must not. */

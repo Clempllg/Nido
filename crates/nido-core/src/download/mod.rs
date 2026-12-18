@@ -567,7 +567,10 @@ impl Inner {
             entry.control = None;
         }
         match result {
-            Ok(Outcome::Completed) => self.set_state(id, DownloadState::Completed, true).await,
+            Ok(Outcome::Completed) => {
+                tracing::info!(job = %id, "download completed");
+                self.set_state(id, DownloadState::Completed, true).await;
+            }
             Ok(Outcome::Paused { downloaded }) => {
                 let total = self.job_total(id);
                 self.set_state(id, DownloadState::Paused { downloaded, total }, true)
@@ -577,6 +580,7 @@ impl Inner {
                 let _ = self.remove(id, true).await;
             }
             Err(e) => {
+                tracing::warn!(job = %id, error = %e, "download failed");
                 self.set_state(id, DownloadState::Failed { error: e.into() }, true)
                     .await;
             }

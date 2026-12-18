@@ -90,6 +90,19 @@ pub struct InstalledModel {
     pub last_used_at: Option<i64>,
     /// Rating for this Mac at the default estimate context; `None` if hardware is unknown.
     pub rating: Option<Rating>,
+    /// Whether the model's chat template has a thinking switch (`enable_thinking`).
+    pub supports_thinking: bool,
+}
+
+/// The live estimate of one installed model (model picker).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct InstalledEstimate {
+    /// Installed model id.
+    pub model_id: String,
+    /// Estimate against the live memory budget.
+    pub estimate: crate::estimate::Estimate,
 }
 
 /// Disk usage of the models folder.

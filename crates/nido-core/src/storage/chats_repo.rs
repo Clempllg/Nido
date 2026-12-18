@@ -174,6 +174,7 @@ mod tests {
             token_count: Some(3),
             status: MessageStatus::Complete,
             created_at: at,
+            reasoning_ms: None,
         }
     }
 

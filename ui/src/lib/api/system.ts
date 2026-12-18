@@ -1,4 +1,4 @@
-import { isTauri } from './client';
+import { call, isTauri } from './client';
 
 /** Native window appearance, so vibrancy follows the app theme rather than macOS only. */
 export async function setNativeTheme(theme: 'light' | 'dark' | null): Promise<void> {
@@ -16,4 +16,9 @@ export async function openExternal(url: string): Promise<void> {
   }
   const { openUrl } = await import('@tauri-apps/plugin-opener');
   await openUrl(url);
+}
+
+/** Shows the folder holding the log files in Finder. */
+export function openLogsFolder(): Promise<void> {
+  return call<void>('open_logs_folder');
 }

@@ -115,6 +115,7 @@ async fn sends_a_message_streams_and_persists_everything() {
     assert_eq!(answer.id, id);
     assert_eq!(answer.content, "Hello world");
     assert_eq!(answer.reasoning.as_deref(), Some("hmm"));
+    assert!(answer.reasoning_ms.is_some(), "thinking time is persisted");
     assert_eq!(answer.status, MessageStatus::Complete);
     assert_eq!(answer.tokens_per_second, Some(42.5));
     assert_eq!(answer.model_id.as_deref(), Some("a/b:Q4_K_M"));
@@ -554,4 +555,159 @@ async fn new_chats_pick_the_loaded_then_most_recent_model() {
 fn titles_are_truncated_to_fifty_characters() {
     assert_eq!(title_from("a\n\n b"), "a b");
     assert_eq!(title_from(&"é".repeat(80)).chars().count(), 50);
+}
+
+async fn chat_with_answer(f: &Fixture, text: &str) -> (String, String) {
+    let chat = f
+        .service
+        .create_chat(Some("a/b:Q4_K_M".into()))
+        .await
+        .unwrap();
+    f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
+    let events = Events::default();
+    let id = f
+        .service
+        .send_message(&chat.id, text, events.sink())
+        .await
+        .unwrap();
+    events.wait_end().await;
+    (chat.id, id)
+}
+
+#[tokio::test]
+async fn regenerating_replaces_the_answer_with_the_same_history() {
+    let f = fixture();
+    let (chat_id, old) = chat_with_answer(&f, "Tell me a story").await;
+    let events = Events::default();
+    let new = f
+        .service
+        .regenerate(&old, None, events.sink())
+        .await
+        .unwrap();
+    events.wait_end().await;
+    assert_ne!(new, old);
+    let loaded = f.service.get_chat(&chat_id).await.unwrap();
+    assert_eq!(loaded.messages.len(), 2, "old answer removed");
+    assert_eq!(loaded.messages[1].id, new);
+    let body = f
+        .fake
+        .script
+        .requests
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    let sent = body["messages"].as_array().unwrap();
+    assert_eq!(sent.len(), 1, "only the user message is sent again");
+    assert_eq!(sent[0]["content"], "Tell me a story");
+    // Users' messages cannot be regenerated.
+    let user = loaded.messages[0].id.clone();
+    assert!(f
+        .service
+        .regenerate(&user, None, Events::default().sink())
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn regenerating_with_another_model_switches_the_chat() {
+    let f = fixture();
+    let (chat_id, old) = chat_with_answer(&f, "hi").await;
+    // The other model must be loaded first.
+    let early = f
+        .service
+        .regenerate(&old, Some("c/d:Q4_K_M".into()), Events::default().sink())
+        .await;
+    assert!(early.is_err());
+    assert_eq!(
+        f.service.get_chat(&chat_id).await.unwrap().messages.len(),
+        2,
+        "nothing is deleted when the model is not ready"
+    );
+    f.service.load_model("c/d:Q4_K_M", None).await.unwrap();
+    let events = Events::default();
+    let new = f
+        .service
+        .regenerate(&old, Some("c/d:Q4_K_M".into()), events.sink())
+        .await
+        .unwrap();
+    events.wait_end().await;
+    let loaded = f.service.get_chat(&chat_id).await.unwrap();
+    assert_eq!(loaded.chat.model_id.as_deref(), Some("c/d:Q4_K_M"));
+    let roles: Vec<_> = loaded.messages.iter().map(|m| m.role).collect();
+    assert_eq!(
+        roles,
+        [
+            MessageRole::User,
+            MessageRole::Event,
+            MessageRole::Assistant
+        ]
+    );
+    assert_eq!(loaded.messages[2].id, new);
+    assert_eq!(loaded.messages[2].model_id.as_deref(), Some("c/d:Q4_K_M"));
+}
+
+#[tokio::test]
+async fn exports_markdown_and_searches_messages() {
+    let f = fixture();
+    let (chat_id, _) = chat_with_answer(&f, "Explain Rust lifetimes").await;
+    let md = f.service.export_chat_markdown(&chat_id).await.unwrap();
+    assert!(md.starts_with("# Explain Rust lifetimes\n"));
+    assert!(md.contains("## You\n\nExplain Rust lifetimes"));
+    assert!(md.contains("## Assistant (B)"), "{md}");
+
+    let hits = f.service.search_chats("LIFETIMES").await.unwrap();
+    assert_eq!(hits.len(), 2, "title and the user message");
+    assert!(hits[0].message_id.is_none());
+    assert!(hits[1].message_id.is_some());
+    assert!(hits[1].snippet.contains("lifetimes"));
+    assert!(f.service.search_chats("   ").await.unwrap().is_empty());
+    assert!(f.service.search_chats("100%_").await.unwrap().is_empty());
+    assert!(f.service.search_chats("zebra").await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_negative_seed_clears_an_inherited_seed() {
+    let f = fixture();
+    let chat = f
+        .service
+        .create_chat(Some("a/b:Q4_K_M".into()))
+        .await
+        .unwrap();
+    f.service
+        .patch_model_defaults(
+            "a/b:Q4_K_M",
+            OptionsPatch {
+                seed: Some(7),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let inherited = f.service.get_chat(&chat.id).await.unwrap().options;
+    assert_eq!(inherited.options.seed, Some(7));
+    let cleared = f
+        .service
+        .set_chat_options(
+            &chat.id,
+            OptionsPatch {
+                seed: Some(-1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(cleared.options.seed, None);
+    assert_eq!(
+        f.service
+            .get_chat(&chat.id)
+            .await
+            .unwrap()
+            .options
+            .options
+            .seed,
+        None
+    );
 }
