@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { Download, Ellipsis, Pencil, SlidersHorizontal, Trash2 } from '@lucide/svelte';
-  import { reduced } from '#lib/motion';
+  import { glideToBottom, reduced } from '#lib/motion';
   import { t } from '#lib/i18n/t';
   import { chats } from '#lib/stores/chats.svelte';
   import { models } from '#lib/stores/models.svelte';
@@ -108,7 +108,10 @@
       if (scroller) scroller.scrollTop = scroller.scrollHeight;
     });
   });
-  onDestroy(() => scrollFrame && cancelAnimationFrame(scrollFrame));
+  onDestroy(() => {
+    if (scrollFrame) cancelAnimationFrame(scrollFrame);
+    cancelGlide();
+  });
 
   // Announce the end of an answer once (never per token, SPEC 6.10).
   let wasGenerating = false;
@@ -199,13 +202,12 @@
     stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
   }
 
+  let cancelGlide = () => {};
+
   function jump() {
     stick = true;
-    if (scroller)
-      scroller.scrollTo({
-        top: scroller.scrollHeight,
-        behavior: reduced.current ? 'auto' : 'smooth'
-      });
+    cancelGlide();
+    if (scroller) cancelGlide = glideToBottom(scroller);
   }
 
   function startRename() {
