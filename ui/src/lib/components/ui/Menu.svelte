@@ -41,7 +41,8 @@
               transition:scaleFade={{ start: 0.96, duration: 150, origin: 'top' }}
               class="min-w-40 rounded-md border border-border bg-elevated p-1 shadow-md"
             >
-              {#each items as item (item.label)}
+              <!-- Keyed by position: labels can repeat (two models with the same name and quantization). -->
+              {#each items as item, i (i)}
                 <DropdownMenu.Item
                   onSelect={item.onselect}
                   disabled={item.disabled}

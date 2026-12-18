@@ -79,6 +79,14 @@
   async function save(event: SubmitEvent) {
     event.preventDefault();
     saving = true;
+    try {
+      await persist();
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function persist() {
     if (editId) {
       const saved = await providers.update(editId, {
         name: name.trim() || null,
@@ -105,7 +113,6 @@
         void providers.test(added.id);
       }
     }
-    saving = false;
   }
 
   function onkeydown(event: KeyboardEvent) {
