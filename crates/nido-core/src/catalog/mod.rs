@@ -62,6 +62,9 @@ pub enum CatalogError {
     /// The requested variant does not exist in the repository.
     #[error("{0} not found")]
     NotFound(String),
+    /// The repository is gated and no Hugging Face token is configured.
+    #[error("repository `{0}` is gated and needs a Hugging Face token")]
+    Gated(String),
     /// A cached JSON value could not be (de)serialized.
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
@@ -83,6 +86,10 @@ impl From<CatalogError> for AppError {
             CatalogError::Hf(HfError::Unauthorized(_)) => (
                 ErrorCode::HfUnauthorized,
                 "Hugging Face denied access to this repository",
+            ),
+            CatalogError::Gated(_) => (
+                ErrorCode::HfGated,
+                "This repository requires access on Hugging Face",
             ),
             CatalogError::Hf(HfError::NotFound(_)) | CatalogError::NotFound(_) => {
                 (ErrorCode::NotFound, "Model not found")
@@ -364,6 +371,27 @@ impl CatalogService {
             ),
         };
         variant_estimates(&meta, approximate, &details.variants, context_length, &env)
+    }
+
+    /// Files to download for one quantization (`start_download`, SPEC §5.3). Fails with
+    /// [`CatalogError::Gated`] for a gated repository when no token is configured, so the UI
+    /// can send the user to Settings instead of failing mid-download.
+    pub async fn download_files(
+        &self,
+        repo_id: &str,
+        quant: &Quant,
+    ) -> Result<Vec<GgufFile>, CatalogError> {
+        let details = self.core_details(repo_id).await?;
+        if details.summary.gated && self.hf().token().is_none() {
+            return Err(CatalogError::Gated(repo_id.to_string()));
+        }
+        details
+            .variants
+            .into_iter()
+            .find(|v| &v.quant == quant)
+            .map(|v| v.files)
+            .filter(|f| !f.is_empty())
+            .ok_or_else(|| CatalogError::NotFound(format!("variant {quant}")))
     }
 
     /// `estimate_variant`.
