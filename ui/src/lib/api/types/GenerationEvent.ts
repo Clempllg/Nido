@@ -16,11 +16,11 @@ text: string, } | { "kind": "contentDelta",
 /**
  * Text to append.
  */
-text: string, } | { "kind": "tokenProgress",
+text: string, } | { "kind": "tokenProgress", 
 /**
  * Cumulative number of generated tokens.
  */
-generatedTokenCount: number, } | { "kind": "finished",
+generatedTokenCount: number, } | { "kind": "finished", 
 /**
  * Generation speed.
  */
