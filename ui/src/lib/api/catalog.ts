@@ -32,8 +32,8 @@ export function estimateVariants(
   return call<VariantEstimate[]>('estimate_variants', { repoId, contextLength });
 }
 
-export function quickRating(repoId: string): Promise<QuickRating> {
-  return call<QuickRating>('quick_rating', { repoId });
+export function quickRating(summary: ModelSummary): Promise<QuickRating> {
+  return call<QuickRating>('quick_rating', { summary });
 }
 
 export function getRecommendations(): Promise<RecommendationSection[]> {

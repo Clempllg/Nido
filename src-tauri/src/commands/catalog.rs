@@ -88,10 +88,10 @@ pub async fn estimate_variants(
 #[tauri::command]
 pub async fn quick_rating(
     state: State<'_, AppState>,
-    repo_id: String,
+    summary: ModelSummary,
 ) -> Result<QuickRating, AppError> {
     let ctx = self::context_length(&state, None).await?;
-    Ok(state.catalog.quick_rating(&repo_id, ctx).await?)
+    Ok(state.catalog.quick_rating_card(&summary, ctx).await?)
 }
 
 /// Recommendation sections for this Mac.

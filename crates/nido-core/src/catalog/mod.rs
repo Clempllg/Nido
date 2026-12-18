@@ -256,33 +256,64 @@ impl CatalogService {
         })
     }
 
-    /// Repository information and file listing, without the README.
-    pub(crate) async fn core_details(&self, repo_id: &str) -> Result<ModelDetails, CatalogError> {
+    async fn cached_tree(&self, repo_id: &str) -> Result<(Vec<QuantVariant>, bool), CatalogError> {
+        let key = format!("tree:{repo_id}");
+        let lock = {
+            let mut locks = self.inner.locks.lock().await;
+            Arc::clone(locks.entry(key.clone()).or_default())
+        };
+        let _guard = lock.lock().await;
         let hf = self.inner.hf.clone();
         let repo = repo_id.to_string();
-        let (mut details, stale) = self
-            .cached(
-                &format!("details:{repo_id}"),
-                DETAILS_TTL_MS,
-                || async move {
-                    let (info, variants) =
-                        tokio::join!(hf.model_info(&repo), hf.list_quants(&repo));
-                    let (info, variants) = (info?, variants?);
-                    Ok(ModelDetails {
-                        summary: info.summary,
-                        readme_markdown: None,
-                        license: info.license,
-                        variants,
-                        base_model: info.base_model,
-                        parameter_count: info.parameter_count,
-                        architecture: info.architecture,
-                        context_length: info.context_length,
-                        stale: false,
-                    })
-                },
-            )
-            .await?;
-        details.stale = stale;
+        self.cached(&key, DETAILS_TTL_MS, || async move {
+            hf.list_quants(&repo).await
+        })
+        .await
+    }
+
+    /// Repository information and file listing, without the README.
+    pub(crate) async fn core_details(&self, repo_id: &str) -> Result<ModelDetails, CatalogError> {
+        let key = format!("details:{repo_id}");
+        let cache = self.cache();
+        let old = cache.get::<ModelDetails>(&key).await?;
+        if let Some(entry) = &old {
+            if entry.is_fresh(DETAILS_TTL_MS, cache.now_ms()) {
+                let mut details = entry.value.clone();
+                details.stale = false;
+                return Ok(details);
+            }
+        }
+        let (info, tree) =
+            tokio::join!(self.inner.hf.model_info(repo_id), self.cached_tree(repo_id));
+        let (info, (variants, stale)) = match (info, tree) {
+            (Ok(info), Ok(tree)) => (info, tree),
+            (Err(error), _) if error.is_transient() && old.is_some() => {
+                let mut details = old.expect("checked above").value;
+                details.stale = true;
+                return Ok(details);
+            }
+            (_, Err(CatalogError::Hf(error))) if error.is_transient() && old.is_some() => {
+                let mut details = old.expect("checked above").value;
+                details.stale = true;
+                return Ok(details);
+            }
+            (Err(error), _) => return Err(error.into()),
+            (_, Err(error)) => return Err(error),
+        };
+        let details = ModelDetails {
+            summary: info.summary,
+            readme_markdown: None,
+            license: info.license,
+            variants,
+            base_model: info.base_model,
+            parameter_count: info.parameter_count,
+            architecture: info.architecture,
+            context_length: info.context_length,
+            stale,
+        };
+        if !stale {
+            let _ = cache.put(&key, &details).await;
+        }
         Ok(details)
     }
 
@@ -441,6 +472,63 @@ impl CatalogService {
             .ok_or_else(|| CatalogError::NotFound(format!("variant {quant}")))
     }
 
+    /// Rates a list card without making a network request.
+    pub async fn quick_rating_card(
+        &self,
+        summary: &ModelSummary,
+        context_length: u32,
+    ) -> Result<QuickRating, CatalogError> {
+        let repo_id = &summary.repo_id;
+        let details = self
+            .cache()
+            .get::<ModelDetails>(&format!("details:{repo_id}"))
+            .await?;
+        let tree = self
+            .cache()
+            .get::<Vec<QuantVariant>>(&format!("tree:{repo_id}"))
+            .await?;
+        let synthetic = details.is_none() && tree.is_none();
+        let (variants, params) = if let Some(details) = details {
+            (details.value.variants, details.value.parameter_count)
+        } else if let Some(tree) = tree {
+            (tree.value, None)
+        } else {
+            let Some(billions) = summary.size_billions.filter(|v| v.is_finite() && *v > 0.0) else {
+                return Ok(QuickRating {
+                    repo_id: repo_id.clone(),
+                    quant: None,
+                    estimate: None,
+                    no_variants: false,
+                });
+            };
+            let quant = Quant::new("Q4_K_M");
+            let size = (billions * 1e9 * bits_per_weight(&quant).unwrap_or(4.9) / 8.0) as u64;
+            (
+                vec![QuantVariant {
+                    quant,
+                    files: Vec::new(),
+                    total_size: size,
+                }],
+                None,
+            )
+        };
+        let exact = self.cached_metadata(repo_id, &variants).await;
+        let env = self.env().await?;
+        let mut rating = rate_repo(
+            repo_id,
+            exact,
+            params,
+            summary.size_billions,
+            &variants,
+            context_length,
+            &env,
+        );
+        if synthetic {
+            rating.quant = None;
+        }
+        Ok(rating)
+    }
+
     /// `quick_rating`: rates the best variant using cached exact metadata when available and
     /// the parameter count otherwise (`is_approximate = true`). Fetches at most the file tree.
     pub async fn quick_rating(
@@ -455,13 +543,7 @@ impl CatalogService {
         let (variants, parameter_count) = match cached_details {
             Some(e) => (e.value.variants, e.value.parameter_count),
             None => {
-                let hf = self.inner.hf.clone();
-                let repo = repo_id.to_string();
-                let (variants, _) = self
-                    .cached(&format!("tree:{repo_id}"), DETAILS_TTL_MS, || async move {
-                        hf.list_quants(&repo).await
-                    })
-                    .await?;
+                let (variants, _) = self.cached_tree(repo_id).await?;
                 (variants, None)
             }
         };

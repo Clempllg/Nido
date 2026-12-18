@@ -97,13 +97,13 @@ afterEach(() => {
 describe('ratings store', () => {
   it('runs at most four quick ratings at a time and finishes them all', async () => {
     const gates = new Map<string, ReturnType<typeof deferred<QuickRating>>>();
-    quickRating.mockImplementation((repoId: string) => {
+    quickRating.mockImplementation(({ repoId }: ModelSummary) => {
       const d = deferred<QuickRating>();
       gates.set(repoId, d);
       return d.promise;
     });
     const ids = Array.from({ length: 10 }, (_, i) => `a/m${i}`);
-    ids.forEach((id) => ratings.request(id));
+    ids.forEach((id) => ratings.request(summary(id)));
     expect(quickRating).toHaveBeenCalledTimes(MAX_CONCURRENT_RATINGS);
     expect(ids.every((id) => ratings.isPending(id))).toBe(true);
 
@@ -123,17 +123,17 @@ describe('ratings store', () => {
 
   it('never requests the same repository twice', () => {
     quickRating.mockReturnValue(new Promise(() => {}));
-    ratings.request('a/b');
-    ratings.request('a/b');
+    ratings.request(summary('a/b'));
+    ratings.request(summary('a/b'));
     expect(quickRating).toHaveBeenCalledOnce();
   });
 
   it('records failures and can retry them', async () => {
     quickRating.mockRejectedValueOnce({ code: 'NetworkUnavailable', message: 'x', details: null });
-    ratings.request('a/b');
+    ratings.request(summary('a/b'));
     await vi.waitFor(() => expect(ratings.get('a/b')?.status).toBe('error'));
     quickRating.mockResolvedValueOnce(rated('a/b', 'good'));
-    ratings.retry('a/b');
+    ratings.retry(summary('a/b'));
     await vi.waitFor(() => expect(ratings.get('a/b')?.status).toBe('done'));
   });
 });
@@ -266,7 +266,7 @@ describe('explore store', () => {
     expect(explore.visible).toEqual([]); // nothing rated yet
     expect(explore.pendingRatings).toBe(4);
 
-    quickRating.mockImplementation(async (id: string) =>
+    quickRating.mockImplementation(async ({ repoId: id }: ModelSummary) =>
       id === 'a/small'
         ? rated(id, 'good', 90)
         : id === 'a/mid'

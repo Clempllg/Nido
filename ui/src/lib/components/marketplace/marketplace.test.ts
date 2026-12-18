@@ -98,6 +98,42 @@ describe('ModelCard', () => {
     expect(screen.getByText(/^~\d+ t\/s$/)).toBeInTheDocument();
   });
 
+  it('shows the unavailable state for a completed card without an estimate', async () => {
+    const summary = await summaryOf('Qwen/Qwen3-4B-GGUF');
+    render(ModelCard, {
+      summary,
+      onopen: vi.fn(),
+      rating: { quant: null, estimate: null, noVariants: false }
+    });
+    expect(screen.getByText('Rating unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('Rating…')).not.toBeInTheDocument();
+  });
+
+  it('omits the variant label for an approximate rating without a quant', async () => {
+    const summary = await summaryOf('Qwen/Qwen3-4B-GGUF');
+    render(ModelCard, {
+      summary,
+      onopen: vi.fn(),
+      rating: {
+        quant: null,
+        estimate: {
+          weightsBytes: 1,
+          kvCacheBytes: 1,
+          overheadBytes: 1,
+          totalBytes: 3,
+          budgetBytes: 10,
+          memoryRatio: 0.3,
+          tokensPerSecond: 20,
+          rating: 'good',
+          isApproximate: true,
+          contextLength: 8192
+        }
+      }
+    });
+    expect(screen.getByText('~Good')).toBeInTheDocument();
+    expect(screen.queryByText(/Q4_K_M/)).not.toBeInTheDocument();
+  });
+
   it('flags gated repositories', async () => {
     const summary = await summaryOf('google/gemma-3-4b-it-qat-q4_0-gguf');
     render(ModelCard, { summary, onopen: vi.fn() });

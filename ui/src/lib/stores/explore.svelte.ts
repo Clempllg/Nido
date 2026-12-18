@@ -106,7 +106,7 @@ class ExploreStore {
   requestNeededRatings(): void {
     if (!this.needsRatings) return;
     for (const m of this.items) {
-      if (matchesSize(m.sizeBillions, this.size)) ratings.request(m.repoId);
+      if (matchesSize(m.sizeBillions, this.size)) ratings.request(m);
     }
   }
 

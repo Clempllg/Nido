@@ -34,7 +34,7 @@
   const failed = $derived(state?.status === 'error');
 
   function onEnter() {
-    if (!rating) ratings.request(summary.repoId);
+    if (!rating) ratings.request(summary);
   }
 </script>
 
@@ -74,7 +74,7 @@
       {/if}
     {:else if shown?.noVariants}
       <span class="text-xs text-fg-secondary">{t('marketplace.card.noVariants')}</span>
-    {:else if failed}
+    {:else if failed || shown}
       <span class="text-xs text-fg-secondary">{t('marketplace.card.ratingUnavailable')}</span>
     {:else}
       <Skeleton class="h-5 w-24" />

@@ -505,10 +505,10 @@ async fn cmd_search(args: &[String]) -> Result<()> {
         println!("(offline: showing cached results)");
     }
     for m in &page.items {
-        let rating = match svc.quick_rating(&m.repo_id, ctx).await {
+        let rating = match svc.quick_rating_card(m, ctx).await {
             Ok(r) => match (r.quant, r.estimate) {
                 (Some(q), Some(e)) => format!("{:<8} {}", q.as_str(), describe_estimate(&e)),
-                _ => "no GGUF variants".to_string(),
+                _ => "rating unavailable".to_string(),
             },
             Err(e) => format!("rating failed: {e}"),
         };
