@@ -1,0 +1,85 @@
+import { call, isTauri } from './client';
+import type { Chat } from './types/Chat';
+import type { ChatSummary } from './types/ChatSummary';
+import type { ChatWithMessages } from './types/ChatWithMessages';
+import type { GenerationEvent } from './types/GenerationEvent';
+import type { LoadOptions } from './types/LoadOptions';
+import type { Message } from './types/Message';
+import type { ModelDefaults } from './types/ModelDefaults';
+import type { OptionsPatch } from './types/OptionsPatch';
+import type { ResolvedOptions } from './types/ResolvedOptions';
+
+export function listChats(): Promise<ChatSummary[]> {
+  return call<ChatSummary[]>('list_chats');
+}
+
+export function createChat(modelId?: string): Promise<Chat> {
+  return call<Chat>('create_chat', { modelId: modelId ?? null });
+}
+
+export function getChat(id: string): Promise<ChatWithMessages> {
+  return call<ChatWithMessages>('get_chat', { id });
+}
+
+export function renameChat(id: string, title: string): Promise<void> {
+  return call<void>('rename_chat', { id, title });
+}
+
+export function deleteChat(id: string): Promise<void> {
+  return call<void>('delete_chat', { id });
+}
+
+/** Changes the chat's model; resolves to the divider message when one was inserted. */
+export function setChatModel(id: string, modelId: string): Promise<Message | null> {
+  return call<Message | null>('set_chat_model', { id, modelId });
+}
+
+/** Merges a partial update into the chat's options; resolves to the effective options. */
+export function setChatOptions(id: string, patch: OptionsPatch): Promise<ResolvedOptions> {
+  return call<ResolvedOptions>('set_chat_options', { id, patch });
+}
+
+/** Drops the chat's overrides; resolves to the effective options. */
+export function resetChatOptions(id: string): Promise<ResolvedOptions> {
+  return call<ResolvedOptions>('reset_chat_options', { id });
+}
+
+export function getModelDefaults(id: string): Promise<ModelDefaults> {
+  return call<ModelDefaults>('get_model_defaults', { id });
+}
+
+export function setModelDefaults(id: string, defaults: ModelDefaults): Promise<void> {
+  return call<void>('set_model_defaults', { id, defaults });
+}
+
+/** Merges generation and/or load options into a model's saved defaults. */
+export function patchModelDefaults(
+  id: string,
+  patch: OptionsPatch,
+  load?: LoadOptions
+): Promise<void> {
+  return call<void>('patch_model_defaults', { id, patch, load: load ?? null });
+}
+
+/**
+ * Sends a user message. `onEvent` receives the streamed answer (a Tauri `Channel` in the app,
+ * the in-memory mock in a browser). Resolves to the assistant message id once generation began.
+ */
+export async function sendMessage(
+  chatId: string,
+  content: string,
+  onEvent: (event: GenerationEvent) => void
+): Promise<string> {
+  if (!isTauri()) {
+    const { mockSendMessage } = await import('./mockChat');
+    return mockSendMessage(chatId, content, onEvent);
+  }
+  const { Channel } = await import('@tauri-apps/api/core');
+  const channel = new Channel<GenerationEvent>();
+  channel.onmessage = onEvent;
+  return call<string>('send_message', { chatId, content, channel });
+}
+
+export function stopGeneration(chatId: string): Promise<void> {
+  return call<void>('stop_generation', { chatId });
+}
