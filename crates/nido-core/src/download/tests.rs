@@ -32,6 +32,7 @@ struct Behavior {
     cut_next_at: Option<usize>,
     chunk_delay: Option<Duration>,
     status: Option<u16>,
+    error_code: Option<&'static str>,
     redirect: bool,
 }
 
@@ -139,14 +140,21 @@ async fn handle(
         encoding: header("accept-encoding"),
     });
 
-    let (status, redirect, ignore_range, chunk_delay) = {
+    let (status, error_code, redirect, ignore_range, chunk_delay) = {
         let b = behavior.lock().unwrap();
-        (b.status, b.redirect, b.ignore_range, b.chunk_delay)
+        (
+            b.status,
+            b.error_code,
+            b.redirect,
+            b.ignore_range,
+            b.chunk_delay,
+        )
     };
     if let Some(s) = status {
+        let extra = error_code.map_or(String::new(), |code| format!("X-Error-Code: {code}\r\n"));
         let _ = sock
             .write_all(
-                format!("HTTP/1.1 {s} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                format!("HTTP/1.1 {s} X\r\n{extra}Content-Length: 0\r\nConnection: close\r\n\r\n")
                     .as_bytes(),
             )
             .await;
@@ -970,8 +978,9 @@ async fn http_errors_map_to_actionable_codes() {
     let server = Server::start(files).await;
     let fx = fixture(&server, 1);
     for (status, code) in [
-        (403, ErrorCode::HfGated),
-        (401, ErrorCode::HfUnauthorized),
+        (403, ErrorCode::HfUnauthorized),
+        (401, ErrorCode::HfUnavailable),
+        (402, ErrorCode::HfEgressLimit),
         (404, ErrorCode::NotFound),
     ] {
         server.set(|b| b.status = Some(status));
@@ -984,6 +993,17 @@ async fn http_errors_map_to_actionable_codes() {
         assert_eq!(failed_code(&job), code, "status {status}");
         fx.manager.cancel(&id).await.unwrap();
     }
+    server.set(|b| {
+        b.status = Some(400);
+        b.error_code = Some("RepoDisabled");
+    });
+    let id = fx
+        .manager
+        .start("acme/tiny-GGUF", &quant(), entries)
+        .await
+        .unwrap();
+    let job = wait_state(&fx.manager, &id, is_failed).await;
+    assert_eq!(failed_code(&job), ErrorCode::HfDisabled);
 }
 
 #[tokio::test]

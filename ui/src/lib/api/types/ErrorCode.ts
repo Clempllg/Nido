@@ -3,4 +3,4 @@
 /**
  * Machine-readable error category; the frontend maps it to a user-facing message.
  */
-export type ErrorCode = "HardwareDetectionFailed" | "NetworkUnavailable" | "HfRateLimited" | "HfUnauthorized" | "HfGated" | "NotFound" | "InvalidGguf" | "InsufficientDiskSpace" | "ChecksumMismatch" | "DownloadFailed" | "ModelLoadFailed" | "OutOfMemory" | "RuntimeCrashed" | "GenerationFailed" | "Database" | "Io" | "Cancelled" | "InvalidInput" | "ProviderUnreachable" | "ProviderUnauthorized" | "VisionUnavailable" | "Unknown";
+export type ErrorCode = "HardwareDetectionFailed" | "NetworkUnavailable" | "HfRateLimited" | "HfUnauthorized" | "HfUnavailable" | "HfDisabled" | "HfEgressLimit" | "HfGated" | "NotFound" | "InvalidGguf" | "InsufficientDiskSpace" | "ChecksumMismatch" | "DownloadFailed" | "ModelLoadFailed" | "OutOfMemory" | "RuntimeCrashed" | "GenerationFailed" | "Database" | "Io" | "Cancelled" | "InvalidInput" | "ProviderUnreachable" | "ProviderUnauthorized" | "VisionUnavailable" | "Unknown";

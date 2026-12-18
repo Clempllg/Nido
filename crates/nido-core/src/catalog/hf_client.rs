@@ -32,6 +32,84 @@ pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum tree pages accepted before returning an error.
 const MAX_TREE_PAGES: usize = 256;
 
+/// A sanitized reason returned by Hugging Face.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum HfResponseError {
+    /// A gated repository requires access.
+    #[error("repository requires access")]
+    Gated,
+    /// A repository is unavailable or private.
+    #[error("repository unavailable or private")]
+    Unavailable,
+    /// The requested revision or entry was not found.
+    #[error("requested item not found")]
+    NotFound,
+    /// The repository is disabled.
+    #[error("repository is disabled")]
+    Disabled,
+    /// The repository has exhausted its egress allowance.
+    #[error("repository egress limit reached")]
+    Egress,
+    /// Credentials were rejected.
+    #[error("credentials rejected")]
+    Unauthorized,
+    /// The request was rate limited.
+    #[error("rate limited")]
+    RateLimited,
+    /// Another HTTP error.
+    #[error("unexpected HTTP status {0}")]
+    Status(u16),
+}
+
+/// Classifies headers without exposing their contents or the response body.
+pub fn classify_response(
+    status: u16,
+    headers: &reqwest::header::HeaderMap,
+    authenticated: bool,
+) -> HfResponseError {
+    fn signal(value: &str) -> Option<HfResponseError> {
+        let value = value.to_ascii_lowercase();
+        if value.contains("gatedrepo")
+            || value.contains("gated repo")
+            || (value.contains("access to model ") && value.contains(" is restricted"))
+        {
+            Some(HfResponseError::Gated)
+        } else if value.contains("egresslimitreached") || value.contains("egress limit") {
+            Some(HfResponseError::Egress)
+        } else if value.contains("disabled") {
+            Some(HfResponseError::Disabled)
+        } else if value.contains("reponotfound") || value.contains("repository not found") {
+            Some(HfResponseError::Unavailable)
+        } else if value.contains("revisionnotfound")
+            || value.contains("entrynotfound")
+            || value.contains("revision not found")
+            || value.contains("invalid rev id:")
+            || value.contains("entry not found")
+        {
+            Some(HfResponseError::NotFound)
+        } else {
+            None
+        }
+    }
+    for name in ["x-error-code", "x-error-message"] {
+        if let Some(reason) = headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .and_then(signal)
+        {
+            return reason;
+        }
+    }
+    match status {
+        401 if !authenticated => HfResponseError::Unavailable,
+        401 | 403 => HfResponseError::Unauthorized,
+        402 => HfResponseError::Egress,
+        404 => HfResponseError::NotFound,
+        429 => HfResponseError::RateLimited,
+        other => HfResponseError::Status(other),
+    }
+}
+
 /// Errors raised by the Hugging Face client.
 #[derive(Debug, thiserror::Error)]
 pub enum HfError {
@@ -50,6 +128,9 @@ pub enum HfError {
     /// Hugging Face kept answering 429 after all retries.
     #[error("rate limited by Hugging Face")]
     RateLimited,
+    /// A classified Hugging Face response.
+    #[error(transparent)]
+    Response(HfResponseError),
     /// Any other unexpected HTTP status.
     #[error("unexpected HTTP status {0}")]
     Status(u16),
@@ -58,8 +139,18 @@ pub enum HfError {
     Parse(String),
 }
 
+impl From<HfResponseError> for HfError {
+    fn from(reason: HfResponseError) -> Self {
+        match reason {
+            HfResponseError::RateLimited => Self::RateLimited,
+            other => Self::Response(other),
+        }
+    }
+}
+
 impl From<reqwest::Error> for HfError {
     fn from(e: reqwest::Error) -> Self {
+        let e = e.without_url();
         if e.is_connect() || e.is_timeout() || e.is_request() {
             HfError::Offline(e.to_string())
         } else {
@@ -73,7 +164,12 @@ impl HfError {
     pub fn is_transient(&self) -> bool {
         matches!(
             self,
-            HfError::Offline(_) | HfError::Network(_) | HfError::RateLimited
+            HfError::Offline(_)
+                | HfError::Network(_)
+                | HfError::RateLimited
+                | HfError::Response(
+                    HfResponseError::RateLimited | HfResponseError::Status(500..=599)
+                )
         ) || matches!(self, HfError::Status(s) if *s >= 500)
     }
 }
@@ -137,6 +233,7 @@ impl fmt::Debug for HfClient {
 struct Fetched {
     body: String,
     next_url: Option<String>,
+    error: Option<HfResponseError>,
 }
 
 impl HfClient {
@@ -246,12 +343,18 @@ impl HfClient {
                 .http
                 .get(full_url)
                 .header(reqwest::header::USER_AGENT, &self.user_agent);
-            if let Some(t) = self.token() {
+            let token = self.token();
+            let authenticated = token.is_some();
+            if let Some(t) = token {
                 req = req.bearer_auth(t);
             }
             let resp = req.send().await?;
             let status = resp.status().as_u16();
-            let retryable = status == 429 || (500..=504).contains(&status) && status != 501;
+            let reason = classify_response(status, resp.headers(), authenticated);
+            let retryable = matches!(
+                reason,
+                HfResponseError::RateLimited | HfResponseError::Status(500 | 502..=504)
+            );
             if retryable && attempt < self.retry.max_retries {
                 tracing::warn!(status, attempt, "Hugging Face request will be retried");
                 let retry_after = resp
@@ -275,7 +378,14 @@ impl HfClient {
             } else {
                 String::new()
             };
-            return Ok((status, Fetched { body, next_url }));
+            return Ok((
+                status,
+                Fetched {
+                    body,
+                    next_url,
+                    error: (status != 200).then_some(reason),
+                },
+            ));
         }
     }
 
@@ -310,9 +420,7 @@ impl HfClient {
                 parse_search(&fetched.body)?,
                 fetched.next_url.as_deref().and_then(extract_cursor),
             )),
-            401 | 403 => Err(HfError::Unauthorized("search".into())),
-            429 => Err(HfError::RateLimited),
-            other => Err(HfError::Status(other)),
+            _ => Err(fetched.error.unwrap().into()),
         }
     }
 
@@ -324,10 +432,7 @@ impl HfClient {
             .await?;
         match status {
             200 => parse_model_info(&fetched.body),
-            404 => Err(HfError::NotFound(repo_id.to_string())),
-            401 | 403 => Err(HfError::Unauthorized(repo_id.to_string())),
-            429 => Err(HfError::RateLimited),
-            other => Err(HfError::Status(other)),
+            _ => Err(fetched.error.unwrap().into()),
         }
     }
 
@@ -350,10 +455,7 @@ impl HfClient {
             let (status, fetched) = self.get(&url, &[]).await?;
             match status {
                 200 => {}
-                404 => return Err(HfError::NotFound(repo_id.to_string())),
-                401 | 403 => return Err(HfError::Unauthorized(repo_id.to_string())),
-                429 => return Err(HfError::RateLimited),
-                other => return Err(HfError::Status(other)),
+                _ => return Err(fetched.error.unwrap().into()),
             }
             let page: Vec<Value> =
                 serde_json::from_str(&fetched.body).map_err(|e| HfError::Parse(e.to_string()))?;
@@ -386,9 +488,16 @@ impl HfClient {
                 &fetched.body,
                 MAX_README_BYTES,
             )))),
-            404 | 401 | 403 => Ok(None),
-            429 => Err(HfError::RateLimited),
-            other => Err(HfError::Status(other)),
+            404 if matches!(fetched.error, Some(HfResponseError::NotFound)) => Ok(None),
+            401 | 403
+                if matches!(
+                    fetched.error,
+                    Some(HfResponseError::Unavailable | HfResponseError::Unauthorized)
+                ) =>
+            {
+                Ok(None)
+            }
+            _ => Err(fetched.error.unwrap().into()),
         }
     }
 }
@@ -864,6 +973,126 @@ mod tests {
             .map(|(p, s)| format!(r#"{{"type":"file","path":"{p}","size":{s}}}"#))
             .collect();
         format!("[{}]", items.join(","))
+    }
+
+    #[test]
+    fn response_classifier_prioritizes_headers_and_sanitizes() {
+        use reqwest::header::{HeaderMap, HeaderValue};
+        let mut headers = HeaderMap::new();
+        headers.insert("x-error-code", HeaderValue::from_static("GatedRepo"));
+        headers.insert(
+            "x-error-message",
+            HeaderValue::from_static("repository not found"),
+        );
+        assert_eq!(
+            classify_response(402, &headers, false),
+            HfResponseError::Gated
+        );
+        for (code, expected) in [
+            ("RepoNotFound", HfResponseError::Unavailable),
+            ("RevisionNotFound", HfResponseError::NotFound),
+            ("EntryNotFound", HfResponseError::NotFound),
+            ("EgressLimitReached", HfResponseError::Egress),
+            ("RepoDisabled", HfResponseError::Disabled),
+        ] {
+            headers.insert("x-error-code", HeaderValue::from_str(code).unwrap());
+            assert_eq!(classify_response(500, &headers, false), expected);
+        }
+        headers.remove("x-error-code");
+        let recorded = include_str!("../../tests/fixtures/hf/api/c1_gated_resolve.headers");
+        let message = recorded
+            .lines()
+            .find_map(|line| line.strip_prefix("x-error-message: "))
+            .unwrap()
+            .trim();
+        headers.insert("x-error-message", HeaderValue::from_str(message).unwrap());
+        assert_eq!(
+            classify_response(403, &headers, false),
+            HfResponseError::Gated
+        );
+        headers.insert(
+            "x-error-message",
+            HeaderValue::from_static("repository not found"),
+        );
+        assert_eq!(
+            classify_response(500, &headers, false),
+            HfResponseError::Unavailable
+        );
+        headers.clear();
+        assert_eq!(
+            classify_response(401, &headers, false),
+            HfResponseError::Unavailable
+        );
+        assert_eq!(
+            classify_response(429, &headers, false),
+            HfResponseError::RateLimited
+        );
+        assert_eq!(
+            classify_response(402, &headers, false),
+            HfResponseError::Egress
+        );
+    }
+
+    #[test]
+    fn recorded_anonymous_401_and_429_headers() {
+        fn parse(raw: &str) -> (u16, reqwest::header::HeaderMap) {
+            let mut lines = raw.lines();
+            let status = lines
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse()
+                .unwrap();
+            let mut headers = reqwest::header::HeaderMap::new();
+            for line in lines {
+                if let Some((name, value)) = line.split_once(':') {
+                    if let (Ok(name), Ok(value)) = (
+                        reqwest::header::HeaderName::from_bytes(name.as_bytes()),
+                        reqwest::header::HeaderValue::from_str(value.trim()),
+                    ) {
+                        headers.append(name, value);
+                    }
+                }
+            }
+            (status, headers)
+        }
+        for (raw, expected) in [
+            (
+                include_str!("../../tests/fixtures/hf/api/c1_unknown_modelinfo.headers"),
+                HfResponseError::Unavailable,
+            ),
+            (
+                include_str!("../../tests/fixtures/hf/api/a2_429.headers"),
+                HfResponseError::RateLimited,
+            ),
+        ] {
+            let (status, headers) = parse(raw);
+            assert_eq!(classify_response(status, &headers, false), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn catalog_follows_307_and_maps_error_headers() {
+        use wiremock::matchers::path;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(path("/api/models/old/name"))
+            .respond_with(
+                ResponseTemplate::new(307).insert_header("location", "/api/models/new/name"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/models/new/name"))
+            .respond_with(ResponseTemplate::new(402).insert_header("x-error-code", "RepoDisabled"))
+            .mount(&server)
+            .await;
+        let client = HfClient::with_base_url(&server.uri(), None).unwrap();
+        assert!(matches!(
+            client.model_info("old/name").await,
+            Err(HfError::Response(HfResponseError::Disabled))
+        ));
     }
 
     #[test]
