@@ -22,6 +22,7 @@
   import { settings } from '#lib/stores/settings.svelte';
   import { ui } from '#lib/stores/ui.svelte';
   import { menuCommands, runCommand } from '#lib/utils/commands';
+  import { preventFileDropNavigation } from '#lib/utils/fileDrag';
   import { findShortcut } from '#lib/utils/keyboard';
 
   let { children } = $props();
@@ -82,7 +83,11 @@
   });
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window
+  onkeydown={onKeydown}
+  ondragover={preventFileDropNavigation}
+  ondrop={preventFileDropNavigation}
+/>
 <svelte:head>
   <title>{t('app.name')}</title>
 </svelte:head>

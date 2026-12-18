@@ -715,13 +715,13 @@ impl HfClient {
         }
     }
 
-    /// Searches GGUF repositories. Returns the page and the cursor of the next one.
+    /// Searches repositories by model format. Returns the page and the cursor of the next one.
     pub async fn search(
         &self,
         q: &SearchQuery,
     ) -> Result<(Vec<ModelSummary>, Option<String>), HfError> {
         let limit = q.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
-        let mut query: Vec<(&str, String)> = vec![("filter", "gguf".into())];
+        let mut query: Vec<(&str, String)> = vec![("filter", q.format.hf_filter().into())];
         if let Some(task) = q.task.as_deref().filter(|t| !t.is_empty()) {
             query.push(("pipeline_tag", task.to_string()));
         }

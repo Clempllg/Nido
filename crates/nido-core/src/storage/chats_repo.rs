@@ -173,6 +173,7 @@ mod tests {
             role: MessageRole::User,
             content: "hi".into(),
             images: None,
+            documents: None,
             reasoning: None,
             model_id: None,
             options_snapshot: None,

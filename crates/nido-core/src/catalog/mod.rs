@@ -30,8 +30,8 @@ pub use hf_client::{
     PinnedResolve, RepoInfo, RetryPolicy, HF_BASE_URL, MAX_CONCURRENT_REQUESTS,
 };
 pub use models::{
-    GgufFile, ModelDetails, ModelSummary, Page, QuantVariant, QuickRating, RecommendationSection,
-    RecommendedModel, SearchQuery, SearchSort, SectionId, VariantEstimate,
+    GgufFile, ModelDetails, ModelFormat, ModelSummary, Page, QuantVariant, QuickRating,
+    RecommendationSection, RecommendedModel, SearchQuery, SearchSort, SectionId, VariantEstimate,
 };
 pub use recommend::{seeds, RefreshPolicy, RefreshReport, Seeds};
 pub use snapshot::{Snapshot, SnapshotFile};
@@ -260,7 +260,7 @@ impl CatalogService {
         })
     }
 
-    /// `search_models`: searches GGUF repositories.
+    /// `search_models`: searches repositories by model format.
     pub async fn search(&self, q: &SearchQuery) -> Result<Page<ModelSummary>, CatalogError> {
         let key = Self::search_key(q);
         let hf = self.inner.hf.clone();
@@ -279,8 +279,12 @@ impl CatalogService {
     }
 
     fn search_key(q: &SearchQuery) -> String {
+        let prefix = match q.format {
+            ModelFormat::Gguf => "search",
+            ModelFormat::Mlx => "search-mlx",
+        };
         format!(
-            "search:{}:{:?}:{}:{}:{}",
+            "{prefix}:{}:{:?}:{}:{}:{}",
             q.query.trim().to_lowercase(),
             q.sort,
             q.task.as_deref().unwrap_or(""),

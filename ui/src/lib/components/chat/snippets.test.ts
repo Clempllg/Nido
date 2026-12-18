@@ -101,7 +101,7 @@ describe('code snippets', () => {
     });
     await screen.findByText('example.py');
     await screen.findByRole('img');
-    expect(screen.getByRole('alert')).toHaveTextContent('UTF-8');
+    expect(screen.getByRole('alert')).toHaveTextContent('Nido model');
     await userEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(readSnippetMessage(onsend.mock.calls[0]![0]).snippets).toEqual([
       { code: 'print(42)', language: 'python', filename: 'example.py' }
@@ -115,6 +115,29 @@ describe('code snippets', () => {
     Object.defineProperty(event, 'clipboardData', { value: { getData: () => 'normal text' } });
     await fireEvent(input, event);
     expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('previews a local document from the clipboard and sends its extracted text', async () => {
+    const onsend = vi.fn().mockResolvedValue(true);
+    render(Host, {
+      component: Composer,
+      childProps: {
+        placeholder: 'Message',
+        generating: false,
+        allowDocuments: true,
+        onsend,
+        onstop: vi.fn()
+      }
+    });
+    const file = new File(['Lemons grow on trees.'], 'notes.txt', { type: 'text/plain' });
+    await fireEvent.paste(screen.getByRole('textbox'), {
+      clipboardData: { files: [file], getData: () => '' }
+    });
+    expect(await screen.findByText('notes.txt')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(onsend).toHaveBeenCalledWith('', undefined, [
+      { name: 'notes.txt', sections: [{ page: null, text: 'Lemons grow on trees.' }] }
+    ]);
   });
 
   it('keeps code and images together through a rejected send and retry', async () => {

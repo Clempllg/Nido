@@ -1,5 +1,6 @@
 import { isImageDataUrl } from '#lib/utils/images';
 import { call, isTauri } from './client';
+import type { ChatDocument } from './types/ChatDocument';
 import type { Chat } from './types/Chat';
 import type { ChatSearchHit } from './types/ChatSearchHit';
 import type { ChatSummary } from './types/ChatSummary';
@@ -71,6 +72,15 @@ export function patchModelDefaults(
   return call<void>('patch_model_defaults', { id, patch, load: load ?? null });
 }
 
+/** Extracts a selected document in the local backend. */
+export async function readChatDocument(name: string, data: string): Promise<ChatDocument> {
+  if (!isTauri()) {
+    const { mockReadChatDocument } = await import('./mockChat');
+    return mockReadChatDocument(name, data);
+  }
+  return call<ChatDocument>('read_chat_document', { name, data });
+}
+
 /**
  * Sends a user message. `onEvent` receives the streamed answer (a Tauri `Channel` in the app,
  * the in-memory mock in a browser). Resolves to the assistant message id once generation began.
@@ -79,7 +89,8 @@ export async function sendMessage(
   chatId: string,
   content: string,
   onEvent: (event: GenerationEvent) => void,
-  images?: string[]
+  images?: string[],
+  documents?: ChatDocument[]
 ): Promise<string> {
   if (images?.some((image) => !isImageDataUrl(image))) {
     throw {
@@ -90,7 +101,7 @@ export async function sendMessage(
   }
   if (!isTauri()) {
     const { mockSendMessage } = await import('./mockChat');
-    return mockSendMessage(chatId, content, onEvent, images);
+    return mockSendMessage(chatId, content, onEvent, images, documents);
   }
   const { Channel } = await import('@tauri-apps/api/core');
   const channel = new Channel<GenerationEvent>();
@@ -99,7 +110,8 @@ export async function sendMessage(
     chatId,
     content,
     channel,
-    ...(images?.length ? { images } : {})
+    ...(images?.length ? { images } : {}),
+    ...(documents?.length ? { documents } : {})
   });
 }
 

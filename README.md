@@ -44,9 +44,11 @@ otherwise.
 
 ## Features
 
-- **Hardware-aware ratings**: every model and quantization is rated Good / Fair / Poor / Won't
+- **Hardware-aware ratings**: each GGUF quantization is rated Good / Fair / Poor / Won't
   fit for your chip, memory and bandwidth, with an estimated speed.
-- **Marketplace**: curated recommendations, search and filters over Hugging Face GGUF models.
+- **Marketplace**: recommendations and search for GGUF models that run in Nido. Browse MLX
+  suggestions separately and open their Hugging Face model cards. Running MLX requires a
+  compatible external server.
 - **Providers and existing models** (optional): chat with models served by Ollama, LM Studio
   or any OpenAI-compatible server on this Mac or your network, and import GGUF files you
   already have from Ollama, LM Studio, the Hugging Face cache or a folder, without copying
@@ -83,6 +85,17 @@ Click **Attach images** or paste an image into the composer. You can send up to 
 JPEG files per message, up to 5 MiB each, with optional text. Images are stored with the
 conversation on this Mac and included in later turns. Image conversations require a
 compatible model served by Nido. Markdown export includes a marker for each attachment.
+
+### Documents in local chats
+
+Drop files onto an open chat or paste them into the composer. Attach a PDF with selectable
+text or a UTF-8 document such as TXT, Markdown, or CSV, then ask a question about it. Nido
+extracts the text on your Mac and selects excerpts for the local model on each turn. The
+prompt asks the model to cite filenames and PDF page numbers. Expand **Selected sources**
+under a reply to inspect the passages supplied to the model.
+
+Conversations that contain documents use Nido's local runtime. Extracted text stays with the
+conversation on this Mac. Scanned PDFs require OCR before attachment.
 
 ## Requirements
 

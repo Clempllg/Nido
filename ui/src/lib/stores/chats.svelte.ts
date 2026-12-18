@@ -1,3 +1,4 @@
+import type { ChatDocument } from '#lib/api';
 import {
   createChat,
   deleteChat,
@@ -169,14 +170,14 @@ class ChatsStore {
   }
 
   /** Sends a message in the open chat. The answer streams into `streams`. */
-  async send(content: string, attached?: string[]): Promise<boolean> {
+  async send(content: string, attached?: string[], documents?: ChatDocument[]): Promise<boolean> {
     const chat = this.current?.chat;
     const text = content.trim();
     // Only PNG/JPEG data URLs are ever sent or shown; anything else is dropped here.
     const images = attached?.filter(isImageDataUrl);
     if (
       !chat ||
-      (!text && !images?.length) ||
+      (!text && !images?.length && !documents?.length) ||
       this.#deleting.has(chat.id) ||
       this.generating ||
       (!chat.providerId && this.localGenerating)
@@ -190,6 +191,7 @@ class ChatsStore {
       role: 'user',
       content: text,
       ...(images?.length ? { images } : {}),
+      ...(documents?.length ? { documents } : {}),
       reasoning: null,
       modelId: null,
       optionsSnapshot: null,
@@ -204,7 +206,8 @@ class ChatsStore {
     this.current!.messages = [...this.current!.messages, optimistic];
     try {
       const onEvent = (event: GenerationEvent) => this.#onEvent(chat.id, chat.modelId, event);
-      if (images?.length) await sendMessage(chat.id, text, onEvent, images);
+      if (documents?.length) await sendMessage(chat.id, text, onEvent, images, documents);
+      else if (images?.length) await sendMessage(chat.id, text, onEvent, images);
       else await sendMessage(chat.id, text, onEvent);
       this.#readyToStop(chat.id);
       void this.refreshList();

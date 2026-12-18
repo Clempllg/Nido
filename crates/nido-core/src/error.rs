@@ -10,6 +10,12 @@ use crate::storage::StorageError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub enum ErrorCode {
+    /// File has no readable document text.
+    DocumentUnreadable,
+    /// Attachment exceeds the extraction or size limit.
+    DocumentTooLarge,
+    /// An external provider was selected for a document conversation.
+    DocumentsLocalOnly,
     /// Hardware could not be detected.
     HardwareDetectionFailed,
     /// No network connection.
