@@ -30,7 +30,16 @@
   import { dotStatus, logoKind, statusKey } from '#lib/utils/providers';
   import RatingBadge from '../marketplace/RatingBadge.svelte';
   import { ProviderLogo } from '../providers';
-  import { Button, ConfirmDialog, Kbd, Popover, Skeleton, StatusDot, Switch } from '../ui';
+  import {
+    Button,
+    ConfirmDialog,
+    Kbd,
+    Popover,
+    RollingText,
+    Skeleton,
+    StatusDot,
+    Switch
+  } from '../ui';
 
   interface Props {
     /** The model of the open chat (an installed model id, or a name on `providerId`). */
@@ -263,7 +272,7 @@
         progress={runtime.progress}
         label={t('picker.loading', { model: currentName ?? '' })}
       />
-      <span class="min-w-0 truncate">{currentName ?? t('picker.trigger')}</span>
+      <RollingText text={currentName ?? t('picker.trigger')} />
       <ChevronDown class="size-3.5 shrink-0" aria-hidden="true" />
     </button>
   {/snippet}

@@ -6,6 +6,7 @@ export {
   slidePanel,
   staggered,
   thinkSwap,
+  rollSwap,
   crossfadePair
 } from './transitions';
 export type { CrossfadePair } from './transitions';

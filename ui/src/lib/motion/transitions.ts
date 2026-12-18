@@ -149,3 +149,24 @@ export function thinkSwap(
       `opacity: ${t}; transform: translateY(${sign * u * distance}px); filter: blur(${u * blur}px)`
   };
 }
+
+/**
+ * "Roulette" for a short label that changes (a model name): the old text rolls up and out while
+ * the new one rolls in from below, with a touch of blur. The parent must clip (overflow-hidden).
+ * Reduce motion: plain fade.
+ */
+export function rollSwap(
+  _node: Element,
+  { delay = 0, duration: d = duration.slow }: MotionParams = {},
+  ctx?: TransitionContext
+): TransitionConfig {
+  if (reduced.current) return plainFade(delay);
+  const out = ctx?.direction === 'out';
+  return {
+    delay,
+    duration: d,
+    easing: cubicInOut,
+    css: (t, u) =>
+      `opacity: ${t}; transform: translateY(${(out ? -1 : 1) * u * 100}%); filter: blur(${u * 2}px)`
+  };
+}
