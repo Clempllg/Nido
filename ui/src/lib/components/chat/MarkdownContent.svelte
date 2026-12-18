@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte';
   import { parseAnswer, type Block } from '#lib/markdown/chat';
   import { externalLinks } from '#lib/markdown/render';
+  import { streamTextWords } from '#lib/motion';
   import { inView } from '#lib/utils/inView';
   import CodeBlock from './CodeBlock.svelte';
 
@@ -13,9 +14,11 @@
      * answers are never lazy.
      */
     lazy?: boolean;
+    /** The answer is still arriving: new words resolve in with the streaming-text animation. */
+    streaming?: boolean;
   }
 
-  let { source, lazy = false }: Props = $props();
+  let { source, lazy = false, streaming = false }: Props = $props();
 
   let latest = '';
   let blocks = $state<Block[]>([]);
@@ -48,7 +51,11 @@
 </script>
 
 {#if ready}
-  <div class="nido-markdown" use:externalLinks>
+  <div
+    class="nido-markdown"
+    use:externalLinks
+    use:streamTextWords={{ active: streaming, revision: blocks }}
+  >
     {#each blocks as block, i (i)}
       {#if block.kind === 'code'}
         <CodeBlock lang={block.lang} code={block.code} />

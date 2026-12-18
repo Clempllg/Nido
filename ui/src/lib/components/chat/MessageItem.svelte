@@ -103,7 +103,11 @@
       />
     {/if}
     {#if message.content}
-      <MarkdownContent source={message.content} lazy={!message.streaming} />
+      <MarkdownContent
+        source={message.content}
+        lazy={!message.streaming}
+        streaming={!!message.streaming}
+      />
     {:else if message.streaming && !message.reasoning}
       <span class="nido-caret" aria-hidden="true"></span>
     {/if}
