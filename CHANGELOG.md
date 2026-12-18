@@ -26,5 +26,8 @@ First release (unsigned, not notarized; Apple Silicon, macOS 13+).
   snippets from pasted code or attached text files.
 - Privacy: network access is limited to Hugging Face unless you connect a provider; a provider
   outside this Mac shows a warning.
+- Security hardening: strict Content Security Policy for the app window, a single Markdown
+  sanitizer for rendered content, size limits on streamed responses and GGUF metadata,
+  validated Hugging Face repository ids and pagination links, and sanitized model options.
 - Release: GitHub Actions workflow that builds the `.dmg` and SHA-256 checksums on `v*` tags;
   README, issue templates, and third-party notices.
