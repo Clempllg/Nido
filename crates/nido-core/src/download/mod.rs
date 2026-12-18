@@ -6,6 +6,8 @@
 //! - SHA-256 is computed while streaming (an existing `.part` is re-hashed first) and compared
 //!   with the digest published by Hugging Face; a mismatch deletes the file and fails the job
 //!   with `ChecksumMismatch`.
+//!   Files without an LFS digest (no `sha256` in the listing) are verified by size only: the
+//!   engine guarantees the byte count matches, but cannot detect corruption of equal length.
 //! - Jobs are persisted in SQLite. After a restart every unfinished job comes back `Paused`;
 //!   nothing downloads until the user resumes.
 
