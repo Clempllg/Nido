@@ -15,10 +15,29 @@ use crate::storage::Database;
 pub const SEARCH_TTL_MS: i64 = 6 * 60 * 60 * 1000;
 /// Time-to-live of repository details, file listings and READMEs.
 pub const DETAILS_TTL_MS: i64 = 24 * 60 * 60 * 1000;
-/// Time-to-live of recommendations.
-pub const RECOMMENDATIONS_TTL_MS: i64 = 6 * 60 * 60 * 1000;
+/// Jittered detail TTLs lie in `[DETAILS_TTL_MS * JITTER_FLOOR_PERCENT / 100, DETAILS_TTL_MS]`.
+pub const JITTER_FLOOR_PERCENT: i64 = 75;
 /// GGUF metadata never changes for a given file hash.
 pub const FOREVER_MS: i64 = i64::MAX;
+
+/// Deterministic per-key TTL in `[base * 75 %, base]`. Entries fetched together (a Recommended
+/// refill) therefore do not expire together, while the same key always gets the same TTL so
+/// repeated freshness checks agree. Never longer than `base`, so the documented 24 h maximum
+/// still holds. `FOREVER_MS` is returned unchanged.
+pub fn jittered_ttl_ms(base_ms: i64, key: &str) -> i64 {
+    if base_ms == FOREVER_MS || base_ms <= 0 {
+        return base_ms;
+    }
+    let floor = base_ms / 100 * JITTER_FLOOR_PERCENT;
+    let span = u64::try_from(base_ms - floor).unwrap_or(0) + 1;
+    // FNV-1a: stable across runs and platforms (unlike `DefaultHasher`).
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in key.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    floor + i64::try_from(hash % span).unwrap_or(0)
+}
 
 /// A cached value with its age.
 #[derive(Debug, Clone)]
@@ -127,6 +146,22 @@ mod tests {
         now.store(1_000 + SEARCH_TTL_MS, Ordering::SeqCst);
         assert!(!e.is_fresh(SEARCH_TTL_MS, cache.now_ms()));
         assert!(e.is_fresh(FOREVER_MS, cache.now_ms()));
+    }
+
+    #[test]
+    fn jitter_is_bounded_deterministic_and_spread() {
+        let mut seen = std::collections::HashSet::new();
+        for i in 0..200 {
+            let key = format!("details:org/model-{i}");
+            let ttl = jittered_ttl_ms(DETAILS_TTL_MS, &key);
+            assert!(ttl >= DETAILS_TTL_MS / 100 * JITTER_FLOOR_PERCENT, "{ttl}");
+            assert!(ttl <= DETAILS_TTL_MS, "{ttl}");
+            assert_eq!(ttl, jittered_ttl_ms(DETAILS_TTL_MS, &key));
+            seen.insert(ttl / 60_000);
+        }
+        // 200 keys over a 6 h window land in many distinct minutes.
+        assert!(seen.len() > 100, "{}", seen.len());
+        assert_eq!(jittered_ttl_ms(FOREVER_MS, "k"), FOREVER_MS);
     }
 
     #[tokio::test]
