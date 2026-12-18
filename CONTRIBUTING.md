@@ -1,7 +1,8 @@
 # Contributing to Nido
 
-Thanks for your interest! Please read [docs/SPEC.md](docs/SPEC.md) (the source of truth) and
-[CLAUDE.md](CLAUDE.md) (project rules) before opening a pull request.
+Thanks for your interest! Please read [CLAUDE.md](CLAUDE.md) (project rules and conventions)
+before opening a pull request, and follow the [Code of Conduct](CODE_OF_CONDUCT.md). To report a
+security problem, see [SECURITY.md](SECURITY.md) instead of opening an issue.
 
 ## Setup
 
@@ -37,7 +38,20 @@ cargo test --workspace
 pnpm -C ui lint
 pnpm -C ui check
 pnpm -C ui test
+cargo deny check   # licenses, sources and security advisories of Rust dependencies
 ```
+
+## No `unsafe` code
+
+Do not add `unsafe` unless it has been audited and justified (no safe alternative, invariants
+documented in a `// SAFETY:` comment). A pull request that adds `unsafe` must fill in the
+**Unsafe** section of the pull request template.
+
+## Dependencies
+
+Prefer the dependencies already in use and justify any new one in the pull request. Its license
+must be compatible with MIT OR Apache-2.0 (permissive licenses, or MPL-2.0); `cargo deny check`
+enforces this for Rust crates.
 
 ## Commit style
 
@@ -61,4 +75,6 @@ Do not guess a value: if Apple does not document it, leave the lookup returning 
 
 ## Licensing
 
-Contributions are licensed under MIT OR Apache-2.0, as the rest of the project.
+Contributions are licensed under MIT OR Apache-2.0, as the rest of the project (inbound =
+outbound): by submitting a pull request you agree that your contribution is dual-licensed
+under those terms. The Nido name and logo are not covered, see the README.
