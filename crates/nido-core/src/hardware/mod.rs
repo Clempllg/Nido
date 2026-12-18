@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use sysinfo::System;
+use ts_rs::TS;
 
 pub use chip_table::{memory_bandwidth_gbps, parse_chip_name, AppleChip, ChipTier};
 pub use profiler::{parse_profiler_json, ProfilerInfo};
@@ -46,7 +47,9 @@ pub enum HardwareError {
 }
 
 /// Static description of this Mac.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
 pub struct HardwareProfile {
     /// Marketing machine name, e.g. "MacBook Pro".
     pub machine_name: String,
@@ -63,8 +66,10 @@ pub struct HardwareProfile {
     /// GPU core count, when known.
     pub gpu_cores: Option<u32>,
     /// Total unified memory in bytes.
+    #[ts(type = "number")]
     pub total_memory_bytes: u64,
     /// Metal `recommendedMaxWorkingSetSize` in bytes.
+    #[ts(type = "number")]
     pub gpu_working_set_bytes: u64,
     /// Memory bandwidth in GB/s, `None` if the chip is unknown.
     pub memory_bandwidth_gbps: Option<f64>,
@@ -85,11 +90,15 @@ impl HardwareProfile {
 }
 
 /// Live memory state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
 pub struct MemorySnapshot {
     /// Memory currently available.
+    #[ts(type = "number")]
     pub available_bytes: u64,
     /// Memory currently used.
+    #[ts(type = "number")]
     pub used_bytes: u64,
 }
 
