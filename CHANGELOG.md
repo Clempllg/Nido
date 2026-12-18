@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Providers: chat with models served by Ollama, LM Studio or any OpenAI-compatible server on
+  this Mac or your network. Optional API keys are kept in the macOS Keychain. The model picker
+  footer now has a provider switch (logo and name) in place of "Get more models", and Settings
+  has a new Providers section with auto-detection of Ollama and LM Studio.
+- Import existing models: register GGUF files found in Ollama, LM Studio, the Hugging Face cache
+  or a folder you pick, in place and without copying. Removing an imported model from Nido only
+  unregisters it; its file is never deleted.
+- Privacy: network access is still limited to Hugging Face unless you connect a provider; a
+  provider outside this Mac shows a warning.
+
 ## 1.0.0
 
 First release (unsigned, not notarized; Apple Silicon, macOS 13+).

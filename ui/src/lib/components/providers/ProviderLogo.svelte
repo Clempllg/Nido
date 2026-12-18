@@ -19,8 +19,11 @@
     aria-hidden="true"
     data-logo={kind}
     class={cn('inline-block size-4 shrink-0 bg-current', className)}
-    style:mask="url('{logo.src}') center / contain no-repeat"
-    style:-webkit-mask="url('{logo.src}') center / contain no-repeat"
+    style:mask-image={`url("${logo.src}")`}
+    style:-webkit-mask-image={`url("${logo.src}")`}
+    style:mask-size="contain"
+    style:mask-position="center"
+    style:mask-repeat="no-repeat"
   ></span>
 {:else}
   <img
