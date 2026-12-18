@@ -4,6 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Nido</title>
+    <script>
+      // Apply the last known appearance before first paint to avoid a theme flash.
+      (function () {
+        var root = document.documentElement;
+        root.dataset.native = String('__TAURI_INTERNALS__' in window);
+        try {
+          var saved = JSON.parse(localStorage.getItem('nido.appearance') || '{}');
+          for (var key in saved) root.dataset[key] = saved[key];
+        } catch (e) {}
+      })();
+    </script>
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="hover">

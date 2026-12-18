@@ -46,6 +46,8 @@ pub enum ErrorCode {
     Cancelled,
     /// A request contained an invalid value (addition to the SPEC §9 list, used by settings).
     InvalidInput,
+    /// Unclassified failure (addition to the SPEC §9 list).
+    Unknown,
 }
 
 /// Error returned by every Tauri command.

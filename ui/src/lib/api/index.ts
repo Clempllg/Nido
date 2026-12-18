@@ -1,0 +1,21 @@
+export { call, isTauri, toAppError } from './client';
+export { defaultSettings } from './defaults';
+export { getSettings, updateSettings, mergeSettings } from './settings';
+export type { SettingsPatch, DeepPartial } from './settings';
+export { getHardwareProfile, getMemorySnapshot, rescanHardware } from './hardware';
+export { onMenuAction } from './events';
+export type { MenuAction } from './events';
+export { setNativeTheme, openExternal } from './system';
+
+export type { AppError } from './types/AppError';
+export type { ErrorCode } from './types/ErrorCode';
+export type { Settings } from './types/Settings';
+export type { HardwareProfile } from './types/HardwareProfile';
+export type { MemorySnapshot } from './types/MemorySnapshot';
+export type { AccentColor } from './types/AccentColor';
+export type { Density } from './types/Density';
+export type { Theme } from './types/Theme';
+export type { ReduceMotion } from './types/ReduceMotion';
+export type { TextSize } from './types/TextSize';
+export type { DefaultPreset } from './types/DefaultPreset';
+export type { NewChatModel } from './types/NewChatModel';

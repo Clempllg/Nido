@@ -503,7 +503,7 @@ where
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| {
-            AppError::new(crate::error::ErrorCode::Database, "Database task failed")
+            AppError::new(crate::error::ErrorCode::Unknown, "Background task failed")
                 .with_details(e.to_string())
         })?
         .map_err(AppError::from)

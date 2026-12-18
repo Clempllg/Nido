@@ -1,0 +1,52 @@
+<script lang="ts">
+  import { cn } from '#lib/utils/cn';
+  import { t } from '#lib/i18n/t';
+
+  interface Props {
+    /** 0 to 100. `null` spins. */
+    value: number | null;
+    size?: number;
+    label?: string;
+    class?: string;
+  }
+
+  let { value, size = 20, label = t('ui.progress'), class: className }: Props = $props();
+
+  const stroke = 2.5;
+  const radius = $derived((size - stroke) / 2);
+  const circumference = $derived(2 * Math.PI * radius);
+  const offset = $derived(circumference * (1 - (value === null ? 0.25 : value / 100)));
+</script>
+
+<svg
+  role="progressbar"
+  aria-label={label}
+  aria-valuemin="0"
+  aria-valuemax="100"
+  aria-valuenow={value ?? undefined}
+  width={size}
+  height={size}
+  viewBox="0 0 {size} {size}"
+  class={cn('shrink-0 -rotate-90', value === null && 'nido-spin', className)}
+>
+  <circle
+    cx={size / 2}
+    cy={size / 2}
+    r={radius}
+    fill="none"
+    stroke="var(--border-strong)"
+    stroke-width={stroke}
+  />
+  <circle
+    cx={size / 2}
+    cy={size / 2}
+    r={radius}
+    fill="none"
+    stroke="var(--accent-text)"
+    stroke-width={stroke}
+    stroke-linecap="round"
+    stroke-dasharray={circumference}
+    stroke-dashoffset={offset}
+    style="transition: stroke-dashoffset var(--dur-base) var(--ease-standard)"
+  />
+</svg>

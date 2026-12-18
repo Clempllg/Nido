@@ -1,10 +1,414 @@
 @import 'tailwindcss';
 
-/* Design tokens are introduced in M2 (SPEC 6.2). Minimal base for the bootstrap window. */
+/*
+ * Design tokens (SPEC 6.2). Components use these tokens only: Tailwind's default palette,
+ * radii, shadows and type scale are disabled below, so a stray `bg-blue-500` generates nothing.
+ *
+ * Runtime switches (set on <html> by lib/stores/appearance.svelte.ts):
+ *   data-theme        system | light | dark
+ *   data-accent       blue | purple | pink | orange | green | graphite
+ *   data-density      comfortable | compact
+ *   data-contrast     normal | more
+ *   data-text-size    s | m | l | xl
+ *   data-reduce-motion true | false
+ *   data-focus-ring   auto | always
+ */
+
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-fg-secondary: var(--fg-secondary);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-accent-text: var(--accent-text);
+  --color-accent-fg: var(--accent-fg);
+  --color-overlay: var(--overlay);
+  --color-good: var(--good);
+  --color-fair: var(--fair);
+  --color-poor: var(--poor);
+  --color-wont: var(--wont);
+  --color-good-text: var(--good-text);
+  --color-fair-text: var(--fair-text);
+  --color-poor-text: var(--poor-text);
+  --color-wont-text: var(--wont-text);
+
+  --radius-*: initial;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-full: 9999px;
+
+  --shadow-*: initial;
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
+
+  /* Sizes are in rem so the Text size setting (root font-size) scales the whole UI. */
+  --text-*: initial;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.9375rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  --font-mono: 'SF Mono', ui-monospace, Menlo, monospace;
+
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-emphasized: cubic-bezier(0.3, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+}
+
+/* ---------- Non-color tokens ---------- */
+:root {
+  --dur-instant: 100ms;
+  --dur-fast: 150ms;
+  --dur-base: 250ms;
+  --dur-slow: 350ms;
+  --dur-fade-reduced: 100ms;
+
+  --sidebar-width: 260px;
+  --control-h: 2rem;
+  --control-h-sm: 1.5rem;
+  --row-py: 0.375rem;
+  --section-gap: 1.25rem;
+}
+
+html[data-density='compact'] {
+  --control-h: 1.75rem;
+  --control-h-sm: 1.375rem;
+  --row-py: 0.1875rem;
+  --section-gap: 0.875rem;
+}
+
+/* Reduce motion: durations collapse to 1ms (not 0, so `transitionend` still fires). */
+html[data-reduce-motion='true'] {
+  --dur-instant: 1ms;
+  --dur-fast: 1ms;
+  --dur-base: 1ms;
+  --dur-slow: 1ms;
+}
+
+html[data-text-size='s'] {
+  font-size: 93.75%;
+}
+html[data-text-size='m'] {
+  font-size: 100%;
+}
+html[data-text-size='l'] {
+  font-size: 109.375%;
+}
+html[data-text-size='xl'] {
+  font-size: 118.75%;
+}
+
+/* ---------- Light theme (default) ---------- */
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #f5f5f7;
+  --elevated: #ffffff;
+  --border: rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.16);
+  --fg: #1d1d1f;
+  --fg-secondary: #6e6e73;
+  --overlay: rgba(0, 0, 0, 0.32);
+  --good: #34c759;
+  --fair: #ff9f0a;
+  --poor: #ff3b30;
+  --wont: #6e6e73;
+  --good-text: #1e7b34;
+  --fair-text: #9a5b00;
+  --poor-text: #d70015;
+  --wont-text: #6e6e73;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06), 0 1px 1px rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --shadow-lg: 0 20px 60px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08);
+  --accent-text: var(--accent);
+}
+
+:root[data-theme='light'][data-contrast='more'],
+:root[data-theme='system'][data-contrast='more'] {
+  --border: rgba(0, 0, 0, 0.32);
+  --border-strong: rgba(0, 0, 0, 0.55);
+  --fg-secondary: #48484d;
+  --wont: #48484d;
+  --wont-text: #48484d;
+}
+
+/* ---------- Dark theme ---------- */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #1c1c1e;
+  --surface: #2c2c2e;
+  --elevated: #3a3a3c;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --fg: #f5f5f7;
+  --fg-secondary: #aaaaaf;
+  --overlay: rgba(0, 0, 0, 0.5);
+  --good: #30d158;
+  --fair: #ff9f0a;
+  --poor: #ff453a;
+  --wont: #aaaaaf;
+  --good-text: #30d158;
+  --fair-text: #ff9f0a;
+  --poor-text: #ff6961;
+  --wont-text: #aaaaaf;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 28px 80px rgba(0, 0, 0, 0.6), 0 6px 16px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-theme='dark'][data-contrast='more'] {
+  --border: rgba(255, 255, 255, 0.4);
+  --border-strong: rgba(255, 255, 255, 0.65);
+  --fg-secondary: #d1d1d6;
+  --wont: #d1d1d6;
+  --wont-text: #d1d1d6;
+}
+
+/* System theme follows macOS. Keep this block in sync with the dark block above
+   (a unit test enforces it). */
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] {
+    color-scheme: dark;
+    --bg: #1c1c1e;
+    --surface: #2c2c2e;
+    --elevated: #3a3a3c;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.18);
+    --fg: #f5f5f7;
+    --fg-secondary: #aaaaaf;
+    --overlay: rgba(0, 0, 0, 0.5);
+    --good: #30d158;
+    --fair: #ff9f0a;
+    --poor: #ff453a;
+    --wont: #aaaaaf;
+    --good-text: #30d158;
+    --fair-text: #ff9f0a;
+    --poor-text: #ff6961;
+    --wont-text: #aaaaaf;
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+    --shadow-lg: 0 28px 80px rgba(0, 0, 0, 0.6), 0 6px 16px rgba(0, 0, 0, 0.35);
+  }
+  :root[data-theme='system'][data-contrast='more'] {
+    --border: rgba(255, 255, 255, 0.4);
+    --border-strong: rgba(255, 255, 255, 0.65);
+    --fg-secondary: #d1d1d6;
+    --wont: #d1d1d6;
+    --wont-text: #d1d1d6;
+  }
+}
+
+/* ---------- Accent colors ----------
+   --swatch-* are the fills used by the Settings swatches and the accent rules below.
+   --accent is a fill (white text on it passes AA in both themes); --accent-text is the accent
+   used as text/icon color on the page background. */
+:root {
+  --swatch-blue: #0a60d0;
+  --swatch-purple: #8944c7;
+  --swatch-pink: #c42a63;
+  --swatch-orange: #b05400;
+  --swatch-green: #1f7a3a;
+  --swatch-graphite: #636366;
+  --accent-fg: #ffffff;
+  --accent: var(--swatch-blue);
+  --accent-hover: #0850ad;
+  --accent-subtle: rgba(10, 96, 208, 0.12);
+}
+:root[data-accent='purple'] {
+  --accent: var(--swatch-purple);
+  --accent-hover: #7436ac;
+  --accent-subtle: rgba(137, 68, 199, 0.13);
+}
+:root[data-accent='pink'] {
+  --accent: var(--swatch-pink);
+  --accent-hover: #a82355;
+  --accent-subtle: rgba(196, 42, 99, 0.12);
+}
+:root[data-accent='orange'] {
+  --accent: var(--swatch-orange);
+  --accent-hover: #8f4600;
+  --accent-subtle: rgba(176, 84, 0, 0.13);
+}
+:root[data-accent='green'] {
+  --accent: var(--swatch-green);
+  --accent-hover: #1a6630;
+  --accent-subtle: rgba(31, 122, 58, 0.13);
+}
+:root[data-accent='graphite'] {
+  --accent: var(--swatch-graphite);
+  --accent-hover: #4f4f52;
+  --accent-subtle: rgba(99, 99, 102, 0.14);
+}
+
+/* Accent used as text: brighter in dark mode. */
+:root[data-theme='dark'] {
+  --accent-text: #4da3ff;
+}
+:root[data-theme='dark'][data-accent='purple'] {
+  --accent-text: #bf7df2;
+}
+:root[data-theme='dark'][data-accent='pink'] {
+  --accent-text: #ff6b9d;
+}
+:root[data-theme='dark'][data-accent='orange'] {
+  --accent-text: #ff9f0a;
+}
+:root[data-theme='dark'][data-accent='green'] {
+  --accent-text: #30d158;
+}
+:root[data-theme='dark'][data-accent='graphite'] {
+  --accent-text: #aeaeb2;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] {
+    --accent-text: #4da3ff;
+  }
+  :root[data-theme='system'][data-accent='purple'] {
+    --accent-text: #bf7df2;
+  }
+  :root[data-theme='system'][data-accent='pink'] {
+    --accent-text: #ff6b9d;
+  }
+  :root[data-theme='system'][data-accent='orange'] {
+    --accent-text: #ff9f0a;
+  }
+  :root[data-theme='system'][data-accent='green'] {
+    --accent-text: #30d158;
+  }
+  :root[data-theme='system'][data-accent='graphite'] {
+    --accent-text: #aeaeb2;
+  }
+}
+
+/* ---------- Base ---------- */
 html,
 body {
   height: 100%;
   margin: 0;
+  /* The window is transparent so the sidebar can use native vibrancy. */
   background: transparent;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  color: var(--fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+/* In a plain browser (no native window) paint a real background. */
+html:not([data-native='true']) body {
+  background: var(--bg);
+}
+input,
+textarea,
+[data-selectable] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+html[data-focus-ring='always'] :focus {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+/* ---------- Animations ---------- */
+@keyframes nido-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@keyframes nido-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Route changes (View Transitions API). Reduce motion keeps a plain fade only. */
+@keyframes nido-vt-out {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@keyframes nido-vt-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes nido-vt-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes nido-vt-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+::view-transition-old(root) {
+  animation: nido-vt-out var(--dur-fast) var(--ease-exit) both;
+}
+::view-transition-new(root) {
+  animation: nido-vt-in var(--dur-base) var(--ease-standard) both;
+}
+html[data-reduce-motion='true']::view-transition-old(root) {
+  animation: nido-vt-fade-out var(--dur-fade-reduced) linear both;
+}
+html[data-reduce-motion='true']::view-transition-new(root) {
+  animation: nido-vt-fade-in var(--dur-fade-reduced) linear both;
+}
+
+html[data-reduce-motion='true'] .nido-spin,
+html[data-reduce-motion='true'] .nido-shimmer {
+  animation: none;
+}
+.nido-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    var(--surface) 0%,
+    var(--elevated) 50%,
+    var(--surface) 100%
+  );
+  background-size: 200% 100%;
+  animation: nido-shimmer 1.6s linear infinite;
+}
+.nido-spin {
+  animation: nido-spin 0.9s linear infinite;
+}
+
+/* Hover lift is a transform, so it is dropped when motion is reduced. */
+html[data-reduce-motion='true'] .nido-lift:hover {
+  transform: none;
+}
+
+/* The sidebar is translucent (native vibrancy) inside the app and opaque in a plain browser. */
+.sidebar-surface {
+  background: var(--surface);
+}
+html[data-native='true'] .sidebar-surface {
+  background: transparent;
 }
