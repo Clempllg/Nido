@@ -27,8 +27,8 @@ pub use hf_client::{
     MAX_CONCURRENT_REQUESTS,
 };
 pub use models::{
-    GgufFile, ModelDetails, ModelSummary, Page, QuantVariant, QuickRating, RecommendationSection,
-    RecommendedModel, SearchQuery, SearchSort, SectionId, VariantEstimate,
+    GgufFile, ModelDetails, ModelFormat, ModelSummary, Page, QuantVariant, QuickRating,
+    RecommendationSection, RecommendedModel, SearchQuery, SearchSort, SectionId, VariantEstimate,
 };
 pub use recommend::{seeds, Seeds};
 
@@ -202,10 +202,14 @@ impl CatalogService {
         })
     }
 
-    /// `search_models`: searches GGUF repositories.
+    /// `search_models`: searches repositories by model format.
     pub async fn search(&self, q: &SearchQuery) -> Result<Page<ModelSummary>, CatalogError> {
+        let prefix = match q.format {
+            ModelFormat::Gguf => "search",
+            ModelFormat::Mlx => "search-mlx",
+        };
         let key = format!(
-            "search:{}:{:?}:{}:{}:{}",
+            "{prefix}:{}:{:?}:{}:{}:{}",
             q.query.trim().to_lowercase(),
             q.sort,
             q.task.as_deref().unwrap_or(""),

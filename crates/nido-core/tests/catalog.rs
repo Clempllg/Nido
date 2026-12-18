@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nido_core::catalog::{
-    CatalogCache, CatalogService, HfClient, HfError, RetryPolicy, SearchQuery, SectionId,
-    SEARCH_TTL_MS,
+    CatalogCache, CatalogService, HfClient, HfError, ModelFormat, RetryPolicy, SearchQuery,
+    SectionId, SEARCH_TTL_MS,
 };
 use nido_core::error::{AppError, ErrorCode};
 use nido_core::estimate::{Quant, Rating};
@@ -173,6 +173,38 @@ async fn search_parses_the_recorded_response_and_cursor() {
     assert!(url.contains("expand%5B%5D=gated"), "{url}");
     let ua = reqs[0].headers.get("user-agent").unwrap().to_str().unwrap();
     assert!(ua.starts_with("Nido/"), "{ua}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn search_separates_gguf_and_mlx_cache_entries() {
+    let server = MockServer::start().await;
+    mount_search(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/models"))
+        .and(query_param("filter", "mlx"))
+        .and(query_param("pipeline_tag", "text-generation"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("hf_search_mlx.json")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let mut query = SearchQuery {
+        task: Some("text-generation".into()),
+        ..SearchQuery::default()
+    };
+    let gguf = svc.search(&query).await.unwrap();
+    query.format = ModelFormat::Mlx;
+    let mlx = svc.search(&query).await.unwrap();
+
+    let first = &mlx.items[0];
+    assert_eq!(first.repo_id, "prism-ml/Ternary-Bonsai-27B-mlx-2bit");
+    assert_eq!(first.size_label.as_deref(), Some("27B"));
+    assert!(first.tags.iter().any(|tag| tag == "mlx"));
+    assert_ne!(gguf.items[0].repo_id, first.repo_id);
+    assert_eq!(svc.search(&query).await.unwrap(), mlx);
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -94,6 +94,7 @@ export type { InstalledModel } from './types/InstalledModel';
 export type { JobId } from './types/JobId';
 export type { Estimate } from './types/Estimate';
 export type { ModelDetails } from './types/ModelDetails';
+export type { ModelFormat } from './types/ModelFormat';
 export type { ModelSummary } from './types/ModelSummary';
 export type { Page } from './types/Page';
 export type { Quant } from './types/Quant';

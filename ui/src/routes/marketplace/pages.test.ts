@@ -102,6 +102,37 @@ describe('Recommended page', () => {
     expect(screen.queryByText('Offline')).not.toBeInTheDocument();
   });
 
+  it('switches between rated GGUF recommendations and MLX suggestions', async () => {
+    const user = userEvent.setup();
+    render(Host, { component: RecommendedPage });
+    const gguf = screen.getByRole('button', { name: 'GGUF' });
+    const mlx = screen.getByRole('button', { name: 'MLX' });
+    expect(gguf).toHaveAttribute('aria-pressed', 'true');
+    await screen.findByRole('heading', { name: 'Best for this Mac' });
+
+    await user.click(mlx);
+    expect(mlx).toHaveAttribute('aria-pressed', 'true');
+    const suggestions = await screen.findByRole('region', { name: 'Popular MLX models' });
+    expect(within(suggestions).getByText(/require a separate MLX runtime/)).toBeInTheDocument();
+    const link = await within(suggestions).findByRole('link', {
+      name: 'View on Hugging Face: prism-ml/Ternary-Bonsai-27B-mlx-2bit'
+    });
+    expect(link).toHaveAttribute(
+      'href',
+      'https://huggingface.co/prism-ml/Ternary-Bonsai-27B-mlx-2bit'
+    );
+    expect(within(suggestions).getByText('27B parameters')).toBeInTheDocument();
+    expect(
+      within(suggestions).queryByText(/^~?(Good|Fair|Poor|Won't fit)$/)
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Best for this Mac' })).not.toBeInTheDocument();
+    expect(modelDetail.open).toBe(false);
+
+    await user.click(gguf);
+    expect(await screen.findByRole('heading', { name: 'Best for this Mac' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Popular MLX models' })).not.toBeInTheDocument();
+  });
+
   it('flags cached recommendations as offline', async () => {
     localStorage.setItem('nido.mock.offline', '1');
     render(Host, { component: RecommendedPage });

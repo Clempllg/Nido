@@ -267,19 +267,38 @@ function estimatesOf(seed: Seed, context: number, approximate = false): VariantE
   return all;
 }
 
+const MOCK_MLX_MODELS: ModelSummary[] = [
+  {
+    repoId: 'prism-ml/Ternary-Bonsai-27B-mlx-2bit',
+    author: 'prism-ml',
+    name: 'Ternary-Bonsai-27B-mlx-2bit',
+    downloads: 902447,
+    likes: 0,
+    lastModified: '',
+    tags: ['mlx', 'safetensors', 'text-generation'],
+    pipelineTag: 'text-generation',
+    gated: false,
+    sizeLabel: '27B',
+    sizeBillions: 27
+  }
+];
+
 export function mockSearch(query: Partial<SearchQuery>): Page<ModelSummary> {
   const q = (query.query ?? '').trim().toLowerCase();
-  let items = SEEDS.filter((s) => s.repoId.toLowerCase().includes(q));
-  if (query.task) items = items.filter((s) => s.pipeline === query.task);
+  const models = query.format === 'mlx' ? MOCK_MLX_MODELS : SEEDS.map(summaryOf);
+  const items = models.filter(
+    (model) =>
+      model.repoId.toLowerCase().includes(q) && (!query.task || model.pipelineTag === query.task)
+  );
   const sort = query.sort ?? 'downloads';
-  items = [...items].sort((a, b) =>
-    sort === 'updated' ? b.updated.localeCompare(a.updated) : b.downloads - a.downloads
+  items.sort((a, b) =>
+    sort === 'updated' ? b.lastModified.localeCompare(a.lastModified) : b.downloads - a.downloads
   );
   const offset = Number(query.cursor ?? 0) || 0;
-  const slice = items.slice(offset, offset + PAGE_SIZE);
+  const limit = query.limit ?? PAGE_SIZE;
   return {
-    items: slice.map(summaryOf),
-    nextCursor: offset + PAGE_SIZE < items.length ? String(offset + PAGE_SIZE) : null,
+    items: items.slice(offset, offset + limit),
+    nextCursor: offset + limit < items.length ? String(offset + limit) : null,
     stale: isOffline()
   };
 }
