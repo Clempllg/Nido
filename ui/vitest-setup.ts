@@ -23,3 +23,12 @@ if (typeof Element !== 'undefined' && typeof Element.prototype.animate !== 'func
     return animation as unknown as Animation;
   };
 }
+
+// jsdom has no ResizeObserver (bits-ui sliders observe their thumbs).
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}

@@ -60,6 +60,13 @@ export function resetMockChats() {
   for (const stop of stops.values()) stop();
 }
 
+/** Test hook: drop the in-memory cache so chats are re-read from localStorage ("app restart"). */
+export function restartMockChats() {
+  memory = null;
+  token++;
+  setRuntime({ kind: 'idle' });
+}
+
 let counter = 0;
 function newId(): string {
   return `mock-${Date.now().toString(36)}-${(counter++).toString(36)}`;

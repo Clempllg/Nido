@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '#lib/api';
 import { reduced } from '#lib/motion';
 import { applyAppearance } from './appearance';
-import { chats } from './chats.svelte';
 import { hardware } from './hardware.svelte';
 import { settings } from './settings.svelte';
 import { ui } from './ui.svelte';
@@ -127,13 +126,5 @@ describe('hardware store', () => {
     expect(hardware.profile?.chipName).toBe('Apple M3 Pro');
     expect(await hardware.rescan()).toBe(true);
     expect(hardware.error).toBeNull();
-  });
-});
-
-describe('chats store', () => {
-  it('provides grouped placeholder chats', () => {
-    expect(chats.items.length).toBeGreaterThan(3);
-    expect(chats.groups.length).toBeGreaterThan(1);
-    expect(chats.find('placeholder-1')?.title).toBeTruthy();
   });
 });
