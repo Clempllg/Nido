@@ -310,5 +310,11 @@ mod tests {
             .find(|d| d.trim().starts_with("script-src "))
             .unwrap();
         assert!(!scripts.contains("unsafe-inline"));
+        // Only inline style *attributes* (shiki tokens, Svelte `style:` bindings) are allowed.
+        let styles = csp
+            .split(';')
+            .find(|d| d.trim().starts_with("style-src "))
+            .unwrap();
+        assert!(!styles.contains("unsafe-inline"));
     }
 }
