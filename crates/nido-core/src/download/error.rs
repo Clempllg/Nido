@@ -24,6 +24,12 @@ pub enum DownloadError {
     /// Unexpected HTTP status.
     #[error("unexpected HTTP status {0}")]
     Http(u16),
+    /// A classified Hugging Face response.
+    #[error(transparent)]
+    Hf(#[from] crate::catalog::hf_client::HfResponseError),
+    /// A large file request was rejected by the server.
+    #[error("large_file_rejected")]
+    LargeFileRejected,
     /// Transport failure (connection, DNS, timeout).
     #[error("network error: {0}")]
     Network(String),
@@ -41,6 +47,12 @@ pub enum DownloadError {
     /// The server ignored or rejected a `Range` request; the file restarts from zero.
     #[error("range not honoured, restarting the file")]
     RestartFile,
+    /// The signed download URL was refused (401/403/410); resolving again gives a new one.
+    #[error("signed download URL expired")]
+    SignedUrlExpired,
+    /// The repository no longer matches what was listed or what the job was pinned to.
+    #[error("repository changed: {0}")]
+    RevisionChanged(String),
     /// File system failure.
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
@@ -68,7 +80,14 @@ impl DownloadError {
     /// Whether retrying (resuming the file) may succeed.
     pub fn is_retryable(&self) -> bool {
         match self {
-            Self::Network(_) | Self::Truncated { .. } | Self::RestartFile => true,
+            Self::Network(_)
+            | Self::Truncated { .. }
+            | Self::RestartFile
+            | Self::SignedUrlExpired => true,
+            Self::Hf(
+                crate::catalog::hf_client::HfResponseError::RateLimited
+                | crate::catalog::hf_client::HfResponseError::Status(500..=599),
+            ) => true,
             Self::Http(s) => *s == 429 || *s >= 500,
             _ => false,
         }
@@ -79,6 +98,23 @@ impl From<reqwest::Error> for DownloadError {
     fn from(e: reqwest::Error) -> Self {
         // Strip the URL: it is never needed and keeps messages free of signed CDN links.
         Self::Network(e.without_url().to_string())
+    }
+}
+
+impl From<crate::catalog::HfError> for DownloadError {
+    fn from(e: crate::catalog::HfError) -> Self {
+        use crate::catalog::hf_client::HfResponseError as H;
+        use crate::catalog::HfError as E;
+        match e {
+            E::Response(H::Status(s)) | E::Status(s) => Self::Http(s),
+            E::Response(reason) => Self::Hf(reason),
+            E::RateLimited => Self::Hf(H::RateLimited),
+            E::Offline(m) => Self::Network(m),
+            E::Network(e) => e.into(),
+            E::NotFound(_) => Self::Hf(H::NotFound),
+            E::Unauthorized(_) => Self::Hf(H::Unauthorized),
+            E::Parse(m) => Self::Protocol(m),
+        }
     }
 }
 
@@ -94,6 +130,22 @@ impl From<DownloadError> for AppError {
                 ErrorCode::ChecksumMismatch,
                 "The downloaded file is corrupted",
             ),
+            DownloadError::Hf(reason) => {
+                use crate::catalog::hf_client::HfResponseError as H;
+                match reason {
+                    H::Gated => (ErrorCode::HfGated, "Repository requires access"),
+                    H::Unavailable => (
+                        ErrorCode::HfUnavailable,
+                        "Repository unavailable or private",
+                    ),
+                    H::NotFound => (ErrorCode::NotFound, "File not found"),
+                    H::Disabled => (ErrorCode::HfDisabled, "Repository is disabled"),
+                    H::Egress => (ErrorCode::HfEgressLimit, "Repository egress limit reached"),
+                    H::Unauthorized => (ErrorCode::HfUnauthorized, "Hugging Face denied access"),
+                    H::RateLimited => (ErrorCode::HfRateLimited, "Hugging Face rate limit reached"),
+                    H::Status(_) => (ErrorCode::DownloadFailed, "The download failed"),
+                }
+            }
             DownloadError::Http(401) => (
                 ErrorCode::HfUnauthorized,
                 "Hugging Face denied access to this file",
@@ -106,9 +158,12 @@ impl From<DownloadError> for AppError {
             DownloadError::Network(_) => {
                 (ErrorCode::NetworkUnavailable, "Hugging Face is unreachable")
             }
-            DownloadError::Http(_)
+            DownloadError::LargeFileRejected
+            | DownloadError::Http(_)
             | DownloadError::Truncated { .. }
             | DownloadError::Protocol(_)
+            | DownloadError::SignedUrlExpired
+            | DownloadError::RevisionChanged(_)
             | DownloadError::RestartFile => (ErrorCode::DownloadFailed, "The download failed"),
             DownloadError::Io(_) => (ErrorCode::Io, "File operation failed"),
             DownloadError::Storage(e) => return AppError::from_storage_ref(e, details),

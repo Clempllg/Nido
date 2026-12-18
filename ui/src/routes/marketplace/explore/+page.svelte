@@ -40,7 +40,7 @@
     <div role="alert" class="flex flex-col items-start gap-3 rounded-lg bg-surface p-4">
       <p class="text-sm font-medium text-fg">{t('marketplace.explore.error.title')}</p>
       <p class="text-sm text-fg-secondary">{errorMessage(explore.error)}</p>
-      <Button onclick={() => explore.search()}>{t('common.retry')}</Button>
+      <Button onclick={() => explore.search(true)}>{t('common.retry')}</Button>
     </div>
   {:else if explore.loading && explore.items.length === 0}
     <GridSkeleton count={9} />

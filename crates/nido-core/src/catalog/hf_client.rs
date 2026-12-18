@@ -4,6 +4,7 @@
 //! `tests/fixtures/`. At most [`MAX_CONCURRENT_REQUESTS`] requests are in flight and `429`
 //! responses are retried with exponential backoff and jitter.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -13,6 +14,7 @@ use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use super::models::{GgufFile, ModelSummary, QuantVariant, SearchQuery};
+use super::rate_limit::{response_reset, RateLimits};
 use crate::estimate::Quant;
 use crate::gguf::parse_split;
 
@@ -28,8 +30,86 @@ pub const MAX_PAGE_SIZE: u32 = 100;
 pub const MAX_README_BYTES: usize = 256 * 1024;
 /// Largest JSON/README response accepted; larger bodies are aborted while streaming.
 pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
-/// Maximum number of pages followed when listing a repository tree.
-const MAX_TREE_PAGES: usize = 5;
+/// Maximum tree pages accepted before returning an error.
+const MAX_TREE_PAGES: usize = 256;
+
+/// A sanitized reason returned by Hugging Face.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum HfResponseError {
+    /// A gated repository requires access.
+    #[error("repository requires access")]
+    Gated,
+    /// A repository is unavailable or private.
+    #[error("repository unavailable or private")]
+    Unavailable,
+    /// The requested revision or entry was not found.
+    #[error("requested item not found")]
+    NotFound,
+    /// The repository is disabled.
+    #[error("repository is disabled")]
+    Disabled,
+    /// The repository has exhausted its egress allowance.
+    #[error("repository egress limit reached")]
+    Egress,
+    /// Credentials were rejected.
+    #[error("credentials rejected")]
+    Unauthorized,
+    /// The request was rate limited.
+    #[error("rate limited")]
+    RateLimited,
+    /// Another HTTP error.
+    #[error("unexpected HTTP status {0}")]
+    Status(u16),
+}
+
+/// Classifies headers without exposing their contents or the response body.
+pub fn classify_response(
+    status: u16,
+    headers: &reqwest::header::HeaderMap,
+    authenticated: bool,
+) -> HfResponseError {
+    fn signal(value: &str) -> Option<HfResponseError> {
+        let value = value.to_ascii_lowercase();
+        if value.contains("gatedrepo")
+            || value.contains("gated repo")
+            || (value.contains("access to model ") && value.contains(" is restricted"))
+        {
+            Some(HfResponseError::Gated)
+        } else if value.contains("egresslimitreached") || value.contains("egress limit") {
+            Some(HfResponseError::Egress)
+        } else if value.contains("disabled") {
+            Some(HfResponseError::Disabled)
+        } else if value.contains("reponotfound") || value.contains("repository not found") {
+            Some(HfResponseError::Unavailable)
+        } else if value.contains("revisionnotfound")
+            || value.contains("entrynotfound")
+            || value.contains("revision not found")
+            || value.contains("invalid rev id:")
+            || value.contains("entry not found")
+        {
+            Some(HfResponseError::NotFound)
+        } else {
+            None
+        }
+    }
+    for name in ["x-error-code", "x-error-message"] {
+        if let Some(reason) = headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .and_then(signal)
+        {
+            return reason;
+        }
+    }
+    match status {
+        401 if !authenticated => HfResponseError::Unavailable,
+        401 | 403 => HfResponseError::Unauthorized,
+        402 => HfResponseError::Egress,
+        404 => HfResponseError::NotFound,
+        429 => HfResponseError::RateLimited,
+        other => HfResponseError::Status(other),
+    }
+}
 
 /// Errors raised by the Hugging Face client.
 #[derive(Debug, thiserror::Error)]
@@ -49,6 +129,9 @@ pub enum HfError {
     /// Hugging Face kept answering 429 after all retries.
     #[error("rate limited by Hugging Face")]
     RateLimited,
+    /// A classified Hugging Face response.
+    #[error(transparent)]
+    Response(HfResponseError),
     /// Any other unexpected HTTP status.
     #[error("unexpected HTTP status {0}")]
     Status(u16),
@@ -57,8 +140,18 @@ pub enum HfError {
     Parse(String),
 }
 
+impl From<HfResponseError> for HfError {
+    fn from(reason: HfResponseError) -> Self {
+        match reason {
+            HfResponseError::RateLimited => Self::RateLimited,
+            other => Self::Response(other),
+        }
+    }
+}
+
 impl From<reqwest::Error> for HfError {
     fn from(e: reqwest::Error) -> Self {
+        let e = e.without_url();
         if e.is_connect() || e.is_timeout() || e.is_request() {
             HfError::Offline(e.to_string())
         } else {
@@ -72,7 +165,12 @@ impl HfError {
     pub fn is_transient(&self) -> bool {
         matches!(
             self,
-            HfError::Offline(_) | HfError::Network(_) | HfError::RateLimited
+            HfError::Offline(_)
+                | HfError::Network(_)
+                | HfError::RateLimited
+                | HfError::Response(
+                    HfResponseError::RateLimited | HfResponseError::Status(500..=599)
+                )
         ) || matches!(self, HfError::Status(s) if *s >= 500)
     }
 }
@@ -110,17 +208,67 @@ impl RetryPolicy {
     }
 }
 
+/// Redirects followed while resolving a file (all on the Hugging Face origin).
+const MAX_RESOLVE_HOPS: usize = 4;
+
+/// Whether `s` is a 40- (SHA-1) or 64-digit (SHA-256) hexadecimal commit id.
+pub fn is_commit_sha(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A file resolved at a revision by [`HfClient::resolve_pinned`].
+///
+/// `Debug` hides the URL because a CDN link carries a signed query string.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PinnedResolve {
+    /// Commit the file was resolved at (40 or 64 lowercase hexadecimal digits).
+    pub commit: String,
+    /// Exact size in bytes (`X-Linked-Size`), when announced.
+    pub size: Option<u64>,
+    /// SHA-256 of the content for LFS files (`X-Linked-ETag`, equal to the LFS oid).
+    pub sha256: Option<String>,
+    /// Where to download from: the signed CDN URL, or the resolver URL for small files.
+    url: String,
+    own_origin: bool,
+}
+
+impl PinnedResolve {
+    /// The URL to request. Treat it as a secret: never log it.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// True when `url` is on the Hugging Face origin, the only place the token may be sent.
+    pub fn sends_token(&self) -> bool {
+        self.own_origin
+    }
+}
+
+impl fmt::Debug for PinnedResolve {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PinnedResolve")
+            .field("commit", &self.commit)
+            .field("size", &self.size)
+            .field("sha256", &self.sha256)
+            .field("url", &"<redacted>")
+            .finish()
+    }
+}
+
 /// Hugging Face client. The optional token is only ever sent as an `Authorization`
 /// header; it is never logged and is redacted from `Debug`.
 #[derive(Clone)]
 pub struct HfClient {
     http: reqwest::Client,
+    /// Never follows redirects: used to read `/resolve` headers and the signed CDN URL.
+    resolver: reqwest::Client,
     base_url: String,
     /// Shared between clones so that a token change applies everywhere at once.
     token: Arc<RwLock<Option<String>>>,
     user_agent: String,
     permits: Arc<Semaphore>,
     retry: RetryPolicy,
+    rate_limits: RateLimits,
 }
 
 impl fmt::Debug for HfClient {
@@ -136,6 +284,7 @@ impl fmt::Debug for HfClient {
 struct Fetched {
     body: String,
     next_url: Option<String>,
+    error: Option<HfResponseError>,
 }
 
 impl HfClient {
@@ -151,11 +300,17 @@ impl HfClient {
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(30))
                 .build()?,
+            resolver: reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?,
             base_url: base_url.trim_end_matches('/').to_string(),
             token: Arc::new(RwLock::new(token)),
             user_agent: user_agent(),
             permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
             retry: RetryPolicy::default(),
+            rate_limits: RateLimits::default(),
         })
     }
 
@@ -178,6 +333,135 @@ impl HfClient {
             .clone()
     }
 
+    /// Shared rate-limit observations for resolver and background callers.
+    pub fn rate_limits(&self) -> RateLimits {
+        self.rate_limits.clone()
+    }
+
+    /// Waits without holding a request permit while the bucket is blocked.
+    pub async fn wait_for_bucket(&self, bucket: &str) {
+        loop {
+            let deadline = self
+                .rate_limits
+                .bucket(bucket)
+                .and_then(|b| b.blocked_until);
+            match deadline.and_then(|d| d.checked_duration_since(std::time::Instant::now())) {
+                Some(delay) if !delay.is_zero() => tokio::time::sleep(delay).await,
+                _ => return,
+            }
+        }
+    }
+
+    /// Acquires a permit only after the bucket is unblocked, rechecking after contention.
+    pub async fn acquire_bucket(
+        &self,
+        bucket: &str,
+    ) -> Result<tokio::sync::OwnedSemaphorePermit, HfError> {
+        loop {
+            self.wait_for_bucket(bucket).await;
+            let permit = self
+                .permits
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|e| HfError::Offline(e.to_string()))?;
+            if !self
+                .rate_limits
+                .bucket(bucket)
+                .and_then(|b| b.blocked_until)
+                .is_some_and(|until| until > std::time::Instant::now())
+            {
+                return Ok(permit);
+            }
+        }
+    }
+
+    /// Paces background work when the observed budget is nearly exhausted.
+    pub async fn pace_background(&self, bucket: &str) {
+        self.wait_for_bucket(bucket).await;
+        if self.background_budget_low(bucket) {
+            if let Some(b) = self.rate_limits.bucket(bucket) {
+                if let (Some(expiry), Some(remaining)) = (b.reset_at, b.remaining) {
+                    let delay = expiry.saturating_duration_since(std::time::Instant::now())
+                        / u32::try_from(remaining.max(1)).unwrap_or(u32::MAX);
+                    tokio::time::sleep(delay).await;
+                }
+            }
+            self.wait_for_bucket(bucket).await;
+        }
+    }
+
+    /// Indicates whether the observed budget has fallen below ten percent.
+    pub fn background_budget_low(&self, bucket: &str) -> bool {
+        self.rate_limits
+            .bucket(bucket)
+            .is_some_and(|b| match (b.remaining, b.quota) {
+                (Some(remaining), Some(quota))
+                    if quota > 0
+                        && b.reset_at
+                            .is_some_and(|expiry| expiry > std::time::Instant::now()) =>
+                {
+                    remaining.saturating_mul(10) < quota
+                }
+                _ => false,
+            })
+    }
+
+    /// Records headers and applies a shared block when the response is rate limited.
+    pub fn observe_response(
+        &self,
+        bucket: &str,
+        limited: bool,
+        headers: &reqwest::header::HeaderMap,
+        fallback: Duration,
+    ) {
+        self.rate_limits.observe(headers);
+        if !limited {
+            return;
+        }
+        let reset = response_reset(headers, bucket)
+            .map(|delay| delay.saturating_add(Duration::from_secs(1)));
+        let retry_after = headers
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(Duration::from_secs);
+        let delay = reset.or(retry_after).unwrap_or(fallback);
+        let jitter = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.subsec_millis() % 101)
+            .unwrap_or(0);
+        if let Some(deadline) = std::time::Instant::now()
+            .checked_add(delay.saturating_add(Duration::from_millis(u64::from(jitter))))
+        {
+            self.rate_limits.block_until(bucket, deadline);
+        }
+    }
+
+    /// Validates a candidate without changing the currently active token.
+    pub async fn validate_token(&self, candidate: &str) -> Result<(), HfError> {
+        let _permit = self.acquire_bucket("whoami-v2").await?;
+        let response = self
+            .http
+            .get(format!("{}/api/whoami-v2", self.base_url))
+            .header(reqwest::header::USER_AGENT, &self.user_agent)
+            .bearer_auth(candidate)
+            .send()
+            .await?;
+        self.observe_response(
+            "whoami-v2",
+            response.status().as_u16() == 429,
+            response.headers(),
+            self.retry.delay(0, None),
+        );
+        match response.status().as_u16() {
+            200 => Ok(()),
+            401 | 403 => Err(HfError::Unauthorized("token".into())),
+            429 => Err(HfError::RateLimited),
+            status => Err(HfError::Status(status)),
+        }
+    }
+
     /// Replaces (or clears) the token for this client and all its clones.
     pub fn set_token(&self, token: Option<String>) {
         *self
@@ -193,11 +477,138 @@ impl HfClient {
 
     /// `GET {base}/{repo_id}/resolve/main/{path}`.
     pub fn resolve_url(&self, repo_id: &str, path: &str) -> String {
+        self.resolve_url_at(repo_id, "main", path)
+    }
+
+    /// `GET {base}/{repo_id}/resolve/{revision}/{path}`; `revision` is `main` or a commit id.
+    pub fn resolve_url_at(&self, repo_id: &str, revision: &str, path: &str) -> String {
         format!(
-            "{}/{repo_id}/resolve/main/{}",
+            "{}/{repo_id}/resolve/{}/{}",
             self.base_url,
+            encode_path(revision),
             encode_path(path)
         )
+    }
+
+    /// Whether both URLs share scheme, host and port (so credentials may follow).
+    fn same_origin(&self, url: &str) -> bool {
+        match (
+            reqwest::Url::parse(url),
+            reqwest::Url::parse(&self.base_url),
+        ) {
+            (Ok(a), Ok(b)) => a.origin() == b.origin(),
+            _ => false,
+        }
+    }
+
+    /// Resolves a file at `revision` with a single request to `/resolve` that does not follow
+    /// the redirect (SPEC §4.5, audit #11).
+    ///
+    /// The result carries the commit (`X-Repo-Commit`), the exact size (`X-Linked-Size`), the
+    /// SHA-256 of an LFS file (`X-Linked-ETag`) and the URL to download from (the signed CDN
+    /// `Location`). Redirects that stay on the Hugging Face origin (renamed repositories) are
+    /// followed with the token; the CDN hop is never followed. The call goes through the
+    /// `resolvers` rate-limit bucket and does not retry: callers decide.
+    ///
+    /// The signed URL is a credential: it is returned to the caller but never logged, and
+    /// errors never contain it. Use [`PinnedResolve::sends_token`] before attaching the token.
+    pub async fn resolve_pinned(
+        &self,
+        repo_id: &str,
+        revision: &str,
+        path: &str,
+    ) -> Result<PinnedResolve, HfError> {
+        check_repo_id(repo_id)?;
+        if revision != "main" && !is_commit_sha(revision) {
+            return Err(HfError::Parse("invalid revision".into()));
+        }
+        let mut url = self.resolve_url_at(repo_id, revision, path);
+        let mut commit: Option<String> = None;
+        let mut size: Option<u64> = None;
+        let mut sha256: Option<String> = None;
+        for _hop in 0..MAX_RESOLVE_HOPS {
+            let permit = self.acquire_bucket("resolvers").await?;
+            let mut req = self
+                .resolver
+                .get(&url)
+                .header(reqwest::header::USER_AGENT, &self.user_agent)
+                .header(reqwest::header::ACCEPT_ENCODING, "identity")
+                .header(reqwest::header::RANGE, "bytes=0-0");
+            let token = self.token();
+            let authenticated = token.is_some();
+            if let Some(t) = token {
+                req = req.bearer_auth(t);
+            }
+            let resp = req.send().await?;
+            drop(permit);
+            let status = resp.status().as_u16();
+            let reason = classify_response(status, resp.headers(), authenticated);
+            self.observe_response(
+                "resolvers",
+                matches!(reason, HfResponseError::RateLimited),
+                resp.headers(),
+                self.retry.delay(0, None),
+            );
+            let headers = resp.headers();
+            let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+            if let Some(c) = header("x-repo-commit").filter(|c| is_commit_sha(c)) {
+                commit = Some(c.to_ascii_lowercase());
+            }
+            if let Some(n) = header("x-linked-size").and_then(|v| v.trim().parse().ok()) {
+                size = Some(n);
+            }
+            if let Some(h) = header("x-linked-etag")
+                .map(|v| v.trim().trim_start_matches("W/").trim_matches('"'))
+                .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                sha256 = Some(h.to_ascii_lowercase());
+            }
+            if (300..400).contains(&status) {
+                let location = header("location")
+                    .ok_or_else(|| HfError::Parse("redirect without Location".into()))?;
+                let next = reqwest::Url::parse(&url)
+                    .and_then(|base| base.join(location))
+                    .map_err(|_| HfError::Parse("invalid redirect target".into()))?
+                    .to_string();
+                if self.same_origin(&next) {
+                    url = next;
+                    continue;
+                }
+                return Self::finish_resolve(commit, revision, size, sha256, next, false);
+            }
+            if matches!(status, 200 | 206) {
+                // Small files are served by the resolver itself; nothing was read of the body.
+                if size.is_none() {
+                    size = header("content-range")
+                        .and_then(|v| v.rsplit('/').next())
+                        .or_else(|| header("content-length"))
+                        .and_then(|v| v.trim().parse().ok());
+                }
+                return Self::finish_resolve(commit, revision, size, sha256, url, true);
+            }
+            return Err(reason.into());
+        }
+        Err(HfError::Parse("too many redirects".into()))
+    }
+
+    fn finish_resolve(
+        commit: Option<String>,
+        revision: &str,
+        size: Option<u64>,
+        sha256: Option<String>,
+        url: String,
+        own_origin: bool,
+    ) -> Result<PinnedResolve, HfError> {
+        let commit = commit
+            .or_else(|| is_commit_sha(revision).then(|| revision.to_ascii_lowercase()))
+            .ok_or_else(|| HfError::Parse("response carries no valid X-Repo-Commit".into()))?;
+        Ok(PinnedResolve {
+            commit,
+            size,
+            sha256,
+            url,
+            own_origin,
+        })
     }
 
     /// Whether `url` lives under this client's base URL (so the token may be sent to it).
@@ -213,12 +624,13 @@ impl HfClient {
 
     async fn get(&self, url: &str, query: &[(&str, String)]) -> Result<(u16, Fetched), HfError> {
         let mut attempt = 0;
+        let bucket = if url.contains("/resolve/") {
+            "resolvers"
+        } else {
+            "api"
+        };
         loop {
-            let _permit = self
-                .permits
-                .acquire()
-                .await
-                .map_err(|e| HfError::Offline(e.to_string()))?;
+            let _permit = self.acquire_bucket(bucket).await?;
             let full_url = if query.is_empty() {
                 url.to_string()
             } else {
@@ -228,12 +640,24 @@ impl HfClient {
                 .http
                 .get(full_url)
                 .header(reqwest::header::USER_AGENT, &self.user_agent);
-            if let Some(t) = self.token() {
+            let token = self.token();
+            let authenticated = token.is_some();
+            if let Some(t) = token {
                 req = req.bearer_auth(t);
             }
             let resp = req.send().await?;
             let status = resp.status().as_u16();
-            let retryable = status == 429 || (500..=504).contains(&status) && status != 501;
+            let reason = classify_response(status, resp.headers(), authenticated);
+            self.observe_response(
+                bucket,
+                matches!(reason, HfResponseError::RateLimited),
+                resp.headers(),
+                self.retry.delay(attempt, None),
+            );
+            let retryable = matches!(
+                reason,
+                HfResponseError::RateLimited | HfResponseError::Status(500 | 502..=504)
+            );
             if retryable && attempt < self.retry.max_retries {
                 tracing::warn!(status, attempt, "Hugging Face request will be retried");
                 let retry_after = resp
@@ -243,7 +667,11 @@ impl HfClient {
                     .and_then(|v| v.parse::<u64>().ok())
                     .map(Duration::from_secs);
                 drop(_permit);
-                tokio::time::sleep(self.retry.delay(attempt, retry_after)).await;
+                if matches!(reason, HfResponseError::RateLimited) {
+                    self.wait_for_bucket(bucket).await;
+                } else {
+                    tokio::time::sleep(self.retry.delay(attempt, retry_after)).await;
+                }
                 attempt += 1;
                 continue;
             }
@@ -257,7 +685,14 @@ impl HfClient {
             } else {
                 String::new()
             };
-            return Ok((status, Fetched { body, next_url }));
+            return Ok((
+                status,
+                Fetched {
+                    body,
+                    next_url,
+                    error: (status != 200).then_some(reason),
+                },
+            ));
         }
     }
 
@@ -292,9 +727,7 @@ impl HfClient {
                 parse_search(&fetched.body)?,
                 fetched.next_url.as_deref().and_then(extract_cursor),
             )),
-            401 | 403 => Err(HfError::Unauthorized("search".into())),
-            429 => Err(HfError::RateLimited),
-            other => Err(HfError::Status(other)),
+            _ => Err(fetched.error.unwrap().into()),
         }
     }
 
@@ -306,29 +739,42 @@ impl HfClient {
             .await?;
         match status {
             200 => parse_model_info(&fetched.body),
-            404 => Err(HfError::NotFound(repo_id.to_string())),
-            401 | 403 => Err(HfError::Unauthorized(repo_id.to_string())),
-            429 => Err(HfError::RateLimited),
-            other => Err(HfError::Status(other)),
+            _ => Err(fetched.error.unwrap().into()),
         }
     }
 
     /// Lists the GGUF quantizations of a repository (follows tree pagination).
     pub async fn list_quants(&self, repo_id: &str) -> Result<Vec<QuantVariant>, HfError> {
+        self.list_quants_at(repo_id, "main").await
+    }
+
+    /// Like [`Self::list_quants`] for `revision` (`main` or a commit id).
+    pub async fn list_quants_at(
+        &self,
+        repo_id: &str,
+        revision: &str,
+    ) -> Result<Vec<QuantVariant>, HfError> {
         check_repo_id(repo_id)?;
+        if revision != "main" && !is_commit_sha(revision) {
+            return Err(HfError::Parse("invalid revision".into()));
+        }
         let mut url = format!(
-            "{}/api/models/{repo_id}/tree/main?recursive=true",
+            "{}/api/models/{repo_id}/tree/{revision}?recursive=true",
             self.base_url
         );
         let mut entries: Vec<Value> = Vec::new();
-        for _ in 0..MAX_TREE_PAGES {
+        let mut visited = HashSet::new();
+        loop {
+            if visited.len() == MAX_TREE_PAGES {
+                return Err(HfError::Parse("tree pagination exceeds page limit".into()));
+            }
+            if !visited.insert(url.clone()) {
+                return Err(HfError::Parse("cyclic tree pagination".into()));
+            }
             let (status, fetched) = self.get(&url, &[]).await?;
             match status {
                 200 => {}
-                404 => return Err(HfError::NotFound(repo_id.to_string())),
-                401 | 403 => return Err(HfError::Unauthorized(repo_id.to_string())),
-                429 => return Err(HfError::RateLimited),
-                other => return Err(HfError::Status(other)),
+                _ => return Err(fetched.error.unwrap().into()),
             }
             let page: Vec<Value> =
                 serde_json::from_str(&fetched.body).map_err(|e| HfError::Parse(e.to_string()))?;
@@ -349,10 +795,22 @@ impl HfClient {
 
     /// `GET /{repo_id}/raw/main/README.md` without the YAML front matter; `None` if absent.
     pub async fn readme(&self, repo_id: &str) -> Result<Option<String>, HfError> {
+        self.readme_at(repo_id, "main").await
+    }
+
+    /// Like [`Self::readme`] for `revision` (`main` or a commit id).
+    pub async fn readme_at(
+        &self,
+        repo_id: &str,
+        revision: &str,
+    ) -> Result<Option<String>, HfError> {
         check_repo_id(repo_id)?;
+        if revision != "main" && !is_commit_sha(revision) {
+            return Err(HfError::Parse("invalid revision".into()));
+        }
         let (status, fetched) = self
             .get(
-                &format!("{}/{repo_id}/raw/main/README.md", self.base_url),
+                &format!("{}/{repo_id}/raw/{revision}/README.md", self.base_url),
                 &[],
             )
             .await?;
@@ -361,9 +819,16 @@ impl HfClient {
                 &fetched.body,
                 MAX_README_BYTES,
             )))),
-            404 | 401 | 403 => Ok(None),
-            429 => Err(HfError::RateLimited),
-            other => Err(HfError::Status(other)),
+            404 if matches!(fetched.error, Some(HfResponseError::NotFound)) => Ok(None),
+            401 | 403
+                if matches!(
+                    fetched.error,
+                    Some(HfResponseError::Unavailable | HfResponseError::Unauthorized)
+                ) =>
+            {
+                Ok(None)
+            }
+            _ => Err(fetched.error.unwrap().into()),
         }
     }
 }
@@ -565,10 +1030,10 @@ struct RawModel {
     #[serde(rename = "modelId")]
     model_id: Option<String>,
     author: Option<String>,
-    #[serde(default)]
-    downloads: u64,
-    #[serde(default)]
-    likes: u64,
+    downloads: Option<u64>,
+    likes: Option<u64>,
+    #[serde(rename = "trendingScore")]
+    _trending_score: Option<f64>,
     #[serde(rename = "lastModified")]
     last_modified: Option<String>,
     #[serde(rename = "createdAt")]
@@ -592,8 +1057,8 @@ impl RawModel {
             author: self.author.unwrap_or(author_part),
             name,
             repo_id,
-            downloads: self.downloads,
-            likes: self.likes,
+            downloads: self.downloads.unwrap_or_default(),
+            likes: self.likes.unwrap_or_default(),
             last_modified: self.last_modified.or(self.created_at).unwrap_or_default(),
             tags: self.tags,
             pipeline_tag: self.pipeline_tag,
@@ -614,9 +1079,12 @@ fn is_gated(v: &Value) -> bool {
 
 /// Parses the JSON of `GET /api/models?...` (a list of repositories).
 pub fn parse_search(json: &str) -> Result<Vec<ModelSummary>, HfError> {
-    let raw: Vec<RawModel> =
-        serde_json::from_str(json).map_err(|e| HfError::Parse(e.to_string()))?;
-    Ok(raw.into_iter().filter_map(RawModel::into_summary).collect())
+    let raw: Vec<Value> = serde_json::from_str(json).map_err(|e| HfError::Parse(e.to_string()))?;
+    Ok(raw
+        .into_iter()
+        .filter_map(|value| serde_json::from_value::<RawModel>(value).ok())
+        .filter_map(RawModel::into_summary)
+        .collect())
 }
 
 /// Repository information from `GET /api/models/{repo_id}`.
@@ -624,6 +1092,8 @@ pub fn parse_search(json: &str) -> Result<Vec<ModelSummary>, HfError> {
 pub struct RepoInfo {
     /// List-level information.
     pub summary: ModelSummary,
+    /// Repository commit, when supplied as a 40- or 64-digit hexadecimal ID.
+    pub commit: Option<String>,
     /// License from the model card (or the `license:` tag).
     pub license: Option<String>,
     /// First base model.
@@ -642,6 +1112,7 @@ struct RawInfo {
     model: RawModel,
     #[serde(rename = "cardData")]
     card_data: Option<Value>,
+    sha: Option<String>,
     gguf: Option<RawGguf>,
 }
 
@@ -684,6 +1155,10 @@ pub fn parse_model_info(json: &str) -> Result<RepoInfo, HfError> {
     };
     Ok(RepoInfo {
         summary,
+        commit: raw
+            .sha
+            .filter(|sha| is_commit_sha(sha))
+            .map(|sha| sha.to_ascii_lowercase()),
         license,
         base_model,
         parameter_count,
@@ -716,7 +1191,7 @@ fn parse_tree_entries(entries: Vec<Value>) -> Result<Vec<QuantVariant>, HfError>
     #[derive(Deserialize)]
     struct Entry {
         #[serde(rename = "type")]
-        kind: String,
+        kind: Option<String>,
         path: String,
         #[serde(default)]
         size: u64,
@@ -724,13 +1199,17 @@ fn parse_tree_entries(entries: Vec<Value>) -> Result<Vec<QuantVariant>, HfError>
     }
     #[derive(Deserialize)]
     struct Lfs {
-        oid: String,
+        oid: Option<String>,
     }
 
     let mut groups: Vec<QuantVariant> = Vec::new();
     for value in entries {
-        let e: Entry = serde_json::from_value(value).map_err(|e| HfError::Parse(e.to_string()))?;
-        if e.kind != "file" || !e.path.to_ascii_lowercase().ends_with(".gguf") {
+        let Ok(e) = serde_json::from_value::<Entry>(value) else {
+            continue;
+        };
+        if e.kind.as_deref().is_some_and(|kind| kind != "file")
+            || !e.path.to_ascii_lowercase().ends_with(".gguf")
+        {
             continue;
         }
         if is_auxiliary(&e.path) {
@@ -742,7 +1221,7 @@ fn parse_tree_entries(entries: Vec<Value>) -> Result<Vec<QuantVariant>, HfError>
         };
         let file = GgufFile {
             split: parse_split(file_name),
-            sha256: e.lfs.map(|l| l.oid),
+            sha256: e.lfs.and_then(|l| l.oid),
             size: e.size,
             path: e.path,
         };
@@ -829,6 +1308,192 @@ mod tests {
     }
 
     #[test]
+    fn response_classifier_prioritizes_headers_and_sanitizes() {
+        use reqwest::header::{HeaderMap, HeaderValue};
+        let mut headers = HeaderMap::new();
+        headers.insert("x-error-code", HeaderValue::from_static("GatedRepo"));
+        headers.insert(
+            "x-error-message",
+            HeaderValue::from_static("repository not found"),
+        );
+        assert_eq!(
+            classify_response(402, &headers, false),
+            HfResponseError::Gated
+        );
+        for (code, expected) in [
+            ("RepoNotFound", HfResponseError::Unavailable),
+            ("RevisionNotFound", HfResponseError::NotFound),
+            ("EntryNotFound", HfResponseError::NotFound),
+            ("EgressLimitReached", HfResponseError::Egress),
+            ("RepoDisabled", HfResponseError::Disabled),
+        ] {
+            headers.insert("x-error-code", HeaderValue::from_str(code).unwrap());
+            assert_eq!(classify_response(500, &headers, false), expected);
+        }
+        headers.remove("x-error-code");
+        let recorded = include_str!("../../tests/fixtures/hf/api/c1_gated_resolve.headers");
+        let message = recorded
+            .lines()
+            .find_map(|line| line.strip_prefix("x-error-message: "))
+            .unwrap()
+            .trim();
+        headers.insert("x-error-message", HeaderValue::from_str(message).unwrap());
+        assert_eq!(
+            classify_response(403, &headers, false),
+            HfResponseError::Gated
+        );
+        headers.insert(
+            "x-error-message",
+            HeaderValue::from_static("repository not found"),
+        );
+        assert_eq!(
+            classify_response(500, &headers, false),
+            HfResponseError::Unavailable
+        );
+        headers.clear();
+        assert_eq!(
+            classify_response(401, &headers, false),
+            HfResponseError::Unavailable
+        );
+        assert_eq!(
+            classify_response(429, &headers, false),
+            HfResponseError::RateLimited
+        );
+        assert_eq!(
+            classify_response(402, &headers, false),
+            HfResponseError::Egress
+        );
+    }
+
+    #[tokio::test]
+    async fn rate_limit_response_blocks_only_its_bucket() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/limited"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .insert_header("ratelimit", "\"api\";r=0;t=1")
+                    .insert_header("ratelimit-policy", "\"fixed window\";\"api\";q=500;w=300"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = HfClient::with_base_url(&server.uri(), None)
+            .unwrap()
+            .with_retry_policy(RetryPolicy {
+                max_retries: 0,
+                base_delay: Duration::from_millis(5),
+            });
+        let (status, _) = client
+            .get(&format!("{}/limited", server.uri()), &[])
+            .await
+            .unwrap();
+        assert_eq!(status, 429);
+        assert!(
+            client
+                .rate_limits()
+                .bucket("api")
+                .unwrap()
+                .blocked_until
+                .unwrap()
+                > std::time::Instant::now()
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), client.wait_for_bucket("api"))
+                .await
+                .is_err()
+        );
+        assert!(tokio::time::timeout(
+            Duration::from_millis(20),
+            client.wait_for_bucket("resolvers")
+        )
+        .await
+        .is_ok());
+        assert!(client.background_budget_low("api"));
+    }
+
+    #[test]
+    fn retry_after_used_when_current_reset_is_missing() {
+        let client = HfClient::new(None).unwrap();
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("ratelimit", "\"api\";r=0;t=invalid".parse().unwrap());
+        headers.insert(reqwest::header::RETRY_AFTER, "4".parse().unwrap());
+        client.observe_response("api", true, &headers, Duration::from_secs(30));
+        let delay = client
+            .rate_limits()
+            .bucket("api")
+            .unwrap()
+            .blocked_until
+            .unwrap()
+            .duration_since(std::time::Instant::now());
+        assert!(delay >= Duration::from_secs(3) && delay < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn recorded_anonymous_401_and_429_headers() {
+        fn parse(raw: &str) -> (u16, reqwest::header::HeaderMap) {
+            let mut lines = raw.lines();
+            let status = lines
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse()
+                .unwrap();
+            let mut headers = reqwest::header::HeaderMap::new();
+            for line in lines {
+                if let Some((name, value)) = line.split_once(':') {
+                    if let (Ok(name), Ok(value)) = (
+                        reqwest::header::HeaderName::from_bytes(name.as_bytes()),
+                        reqwest::header::HeaderValue::from_str(value.trim()),
+                    ) {
+                        headers.append(name, value);
+                    }
+                }
+            }
+            (status, headers)
+        }
+        for (raw, expected) in [
+            (
+                include_str!("../../tests/fixtures/hf/api/c1_unknown_modelinfo.headers"),
+                HfResponseError::Unavailable,
+            ),
+            (
+                include_str!("../../tests/fixtures/hf/api/a2_429.headers"),
+                HfResponseError::RateLimited,
+            ),
+        ] {
+            let (status, headers) = parse(raw);
+            assert_eq!(classify_response(status, &headers, false), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn catalog_follows_307_and_maps_error_headers() {
+        use wiremock::matchers::path;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(path("/api/models/old/name"))
+            .respond_with(
+                ResponseTemplate::new(307).insert_header("location", "/api/models/new/name"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/models/new/name"))
+            .respond_with(ResponseTemplate::new(402).insert_header("x-error-code", "RepoDisabled"))
+            .mount(&server)
+            .await;
+        let client = HfClient::with_base_url(&server.uri(), None).unwrap();
+        assert!(matches!(
+            client.model_info("old/name").await,
+            Err(HfError::Response(HfResponseError::Disabled))
+        ));
+    }
+
+    #[test]
     fn groups_split_parts_and_ignores_mmproj() {
         let json = tree(&[
             ("README.md", 10),
@@ -873,6 +1538,34 @@ mod tests {
             c.resolve_url("a/b", "dir/my file.gguf"),
             "https://example.test/a/b/resolve/main/dir/my%20file.gguf"
         );
+    }
+
+    #[tokio::test]
+    async fn validation_uses_candidate_and_preserves_active_token() {
+        use wiremock::matchers::{header, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/whoami-v2"))
+            .and(header("authorization", "Bearer candidate"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/whoami-v2"))
+            .and(header("authorization", "Bearer invalid"))
+            .respond_with(ResponseTemplate::new(401))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = HfClient::with_base_url(&server.uri(), Some("previous".into())).unwrap();
+        assert!(client.validate_token("candidate").await.is_ok());
+        assert!(matches!(
+            client.validate_token("invalid").await,
+            Err(HfError::Unauthorized(_))
+        ));
+        assert_eq!(client.token().as_deref(), Some("previous"));
     }
 
     #[test]
@@ -975,6 +1668,137 @@ mod tests {
         assert_eq!(strip_front_matter("---\na: b\n---\n# Title\n"), "# Title\n");
         assert_eq!(strip_front_matter("# Title"), "# Title");
         assert_eq!(strip_front_matter("---\nunterminated"), "---\nunterminated");
+    }
+
+    #[test]
+    fn audit_search_and_tolerant_items() {
+        let fixture = include_str!("../../tests/fixtures/hf/api/b8_top_trending.body");
+        assert!(!parse_search(fixture).unwrap().is_empty());
+        let models = parse_search(r#"[{"id":"a/one","downloads":null,"likes":null,"trendingScore":1.5,"gated":"auto"},{"id":12},{"id":"a/two","gated":false}]"#).unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].downloads, 0);
+        assert_eq!(models[0].likes, 0);
+        assert!(models[0].gated);
+    }
+
+    #[test]
+    fn audit_tree_and_tolerant_entries() {
+        let fixture = include_str!("../../tests/fixtures/hf/api/b6_kimi_page1.body");
+        parse_tree(fixture).unwrap();
+        let variants = parse_tree(r#"[{"path":"Q4_K_M/model-Q4_K_M.gguf","size":42,"lfs":{}},{"type":"file","path":"model-Q8_0.gguf","size":20},{"type":"directory","path":"skip-Q5_K_M.gguf"},{"path":42}]"#).unwrap();
+        assert_eq!(variants.len(), 2);
+        assert!(variants.iter().all(|v| v.files[0].sha256.is_none()));
+        assert!(variants
+            .iter()
+            .any(|v| v.files[0].path.starts_with("Q4_K_M/")));
+    }
+
+    #[test]
+    fn model_info_handles_base_model_shapes_and_commit_lengths() {
+        for sha in ["a".repeat(40), "b".repeat(64)] {
+            for base in [
+                serde_json::json!("org/base"),
+                serde_json::json!(["org/base", "org/other"]),
+            ] {
+                let value =
+                    serde_json::json!({"id":"a/b","sha":sha,"cardData":{"base_model":base}});
+                let info = parse_model_info(&value.to_string()).unwrap();
+                assert_eq!(info.base_model.as_deref(), Some("org/base"));
+                assert_eq!(info.commit.as_deref(), Some(sha.as_str()));
+            }
+        }
+        let invalid = parse_model_info(r#"{"id":"a/b","sha":"invalid"}"#).unwrap();
+        assert_eq!(invalid.commit, None);
+        let fixture = include_str!("../../tests/fixtures/hf/api/a1_model_info.body");
+        parse_model_info(fixture).unwrap();
+    }
+
+    #[tokio::test]
+    async fn tree_follows_more_than_five_pages_and_rejects_cycles() {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let tree_path = "/api/models/a/b/tree/main";
+        for page in 0..7 {
+            let mut response = ResponseTemplate::new(200).set_body_string(if page == 6 {
+                r#"[{"type":"file","path":"Q4_K_M/model-Q4_K_M.gguf","size":42}]"#
+            } else {
+                "[]"
+            });
+            if page < 6 {
+                response = response.insert_header(
+                    "Link",
+                    format!(
+                        "<{}/api/models/a/b/tree/main?page={}>; rel=\"next\"",
+                        server.uri(),
+                        page + 1
+                    )
+                    .as_str(),
+                );
+            }
+            let mock = Mock::given(method("GET")).and(path(tree_path));
+            if page == 0 {
+                mock.and(query_param("recursive", "true"))
+                    .respond_with(response)
+                    .mount(&server)
+                    .await;
+            } else {
+                mock.and(query_param("page", page.to_string()))
+                    .respond_with(response)
+                    .mount(&server)
+                    .await;
+            }
+        }
+        let client = HfClient::with_base_url(&server.uri(), None).unwrap();
+        let variants = client.list_quants("a/b").await.unwrap();
+        assert_eq!(variants.len(), 1);
+        assert_eq!(server.received_requests().await.unwrap().len(), 7);
+
+        let cyclic = MockServer::start().await;
+        let link = format!(
+            "<{}/api/models/a/b/tree/main?recursive=true>; rel=\"next\"",
+            cyclic.uri()
+        );
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string("[]")
+                    .insert_header("Link", link.as_str()),
+            )
+            .mount(&cyclic)
+            .await;
+        let client = HfClient::with_base_url(&cyclic.uri(), None).unwrap();
+        assert!(matches!(
+            client.list_quants("a/b").await,
+            Err(HfError::Parse(_))
+        ));
+        assert_eq!(cyclic.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn tree_reports_page_limit_instead_of_truncating() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let base = server.uri();
+        let count = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::clone(&count);
+        Mock::given(method("GET"))
+            .respond_with(move |_: &wiremock::Request| {
+                let page = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                let link = format!("<{base}/api/models/a/b/tree/main?page={page}>; rel=\"next\"");
+                ResponseTemplate::new(200)
+                    .set_body_string("[]")
+                    .insert_header("Link", link.as_str())
+            })
+            .mount(&server)
+            .await;
+        let client = HfClient::with_base_url(&server.uri(), None).unwrap();
+        assert!(
+            matches!(client.list_quants("a/b").await, Err(HfError::Parse(message)) if message.contains("page limit"))
+        );
+        assert_eq!(count.load(Ordering::SeqCst), MAX_TREE_PAGES);
     }
 
     #[test]

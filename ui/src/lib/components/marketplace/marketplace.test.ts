@@ -98,6 +98,42 @@ describe('ModelCard', () => {
     expect(screen.getByText(/^~\d+ t\/s$/)).toBeInTheDocument();
   });
 
+  it('shows the unavailable state for a completed card without an estimate', async () => {
+    const summary = await summaryOf('Qwen/Qwen3-4B-GGUF');
+    render(ModelCard, {
+      summary,
+      onopen: vi.fn(),
+      rating: { quant: null, estimate: null, noVariants: false }
+    });
+    expect(screen.getByText('Rating unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('Rating…')).not.toBeInTheDocument();
+  });
+
+  it('omits the variant label for an approximate rating without a quant', async () => {
+    const summary = await summaryOf('Qwen/Qwen3-4B-GGUF');
+    render(ModelCard, {
+      summary,
+      onopen: vi.fn(),
+      rating: {
+        quant: null,
+        estimate: {
+          weightsBytes: 1,
+          kvCacheBytes: 1,
+          overheadBytes: 1,
+          totalBytes: 3,
+          budgetBytes: 10,
+          memoryRatio: 0.3,
+          tokensPerSecond: 20,
+          rating: 'good',
+          isApproximate: true,
+          contextLength: 8192
+        }
+      }
+    });
+    expect(screen.getByText('~Good')).toBeInTheDocument();
+    expect(screen.queryByText(/Q4_K_M/)).not.toBeInTheDocument();
+  });
+
   it('flags gated repositories', async () => {
     const summary = await summaryOf('google/gemma-3-4b-it-qat-q4_0-gguf');
     render(ModelCard, { summary, onopen: vi.fn() });
@@ -163,6 +199,20 @@ describe('VariantTable', () => {
     expect(onselect).toHaveBeenLastCalledWith('Q8_0');
     await user.click(screen.getByRole('button', { name: 'Select Q8_0' }));
     expect(onselect).toHaveBeenCalledTimes(2);
+  });
+
+  it('warns for a large single file without disabling selection', async () => {
+    const onselect = vi.fn();
+    const file = { path: 'large.gguf', size: 65_400_000_000, sha256: null, split: null };
+    render(VariantTable, {
+      variants: [{ quant: 'Q8_0', totalSize: file.size, files: [file] }],
+      estimates: [],
+      selected: null,
+      onselect
+    });
+    expect(screen.getByText(/Large single file/)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Select Q8_0' }));
+    expect(onselect).toHaveBeenCalledWith('Q8_0');
   });
 
   it('shows skeletons until the estimates arrive', () => {
@@ -265,6 +315,16 @@ describe('FiltersBar', () => {
     expect(explore.query).toBe('qwen');
     await user.click(screen.getByRole('button', { name: 'Clear search' }));
     expect(explore.query).toBe('');
+  });
+
+  it('submits the search field on Enter', async () => {
+    const user = userEvent.setup();
+    const search = vi.spyOn(explore, 'search').mockResolvedValue();
+    render(Host, { component: FiltersBar });
+    await user.type(screen.getByRole('searchbox', { name: 'Search models' }), 'qwen{Enter}');
+    expect(search).toHaveBeenCalledOnce();
+    explore.setQuery('');
+    search.mockRestore();
   });
 
   it('offers every sort order and updates compatibility', async () => {

@@ -1,0 +1,24 @@
+HTTP/2 429 
+content-type: application/json; charset=utf-8
+content-length: 244
+date: Fri, 18 Dec 2026 18:29:19 GMT
+etag: W/"f4-7T1xUzpOIyOl/k0SphNPpDVqmSQ"
+x-powered-by: huggingface-moon
+x-request-id: Root=1-6b257b7f-50b42510198624a83b2f54b9
+ratelimit: "api";r=0;t=151
+ratelimit-policy: "fixed window";"api";q=500;w=300
+cross-origin-opener-policy: same-origin
+referrer-policy: strict-origin-when-cross-origin
+access-control-max-age: 86400
+access-control-allow-origin: https://huggingface.co
+vary: Origin
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+x-error-message: We had to rate limit your IP (MASKED_IP). To continue using our service, create a HF account or login to your existing account, and make sure you pass a HF_TOKEN if you're using the API.
+retry-after: 151
+x-cache: Error from cloudfront
+via: 1.1 fa69f7565a2bc57d2c9d960b3303f2a0.cloudfront.net (CloudFront)
+x-amz-cf-pop: CDG52-P7
+alt-svc: h3=":443"; ma=86400
+x-amz-cf-id: LzoO00ZesKM2G1wQyIuw2k5WLW0tcSCF9LcYaWFD5B62xszlu76sqA==
+strict-transport-security: max-age=31536000
+

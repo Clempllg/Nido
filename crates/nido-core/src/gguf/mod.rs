@@ -11,7 +11,7 @@ use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 pub use metadata::GgufMetadata;
-pub use range_reader::{RangeReader, CHUNK_SIZE, MAX_FETCHED};
+pub use range_reader::{range_http_status, RangeHttpStatus, RangeReader, CHUNK_SIZE, MAX_FETCHED};
 pub use reader::{read_header, GgufValue, GgufValueType, RawHeader, ReadOptions, MAGIC};
 
 /// Errors raised while reading GGUF files.
@@ -93,6 +93,40 @@ pub fn read_metadata_from_url(
 ) -> Result<GgufMetadata, GgufError> {
     let mut r = RangeReader::new(url, user_agent, bearer_token)?;
     read_metadata(&mut r)
+}
+
+impl GgufError {
+    /// The HTTP status of a failed remote range request, if this error is one.
+    pub fn http_status(&self) -> Option<u16> {
+        match self {
+            Self::Io(e) => range_http_status(e),
+            _ => None,
+        }
+    }
+}
+
+/// Reads metadata from an already resolved (possibly signed) URL, never following redirects.
+/// `bearer_token` must be `None` unless the URL is on the Hugging Face origin.
+pub fn read_metadata_from_resolved_url(
+    url: &str,
+    user_agent: &str,
+    bearer_token: Option<&str>,
+) -> Result<GgufMetadata, GgufError> {
+    let mut r = RangeReader::new_direct(url, user_agent, bearer_token)?;
+    read_metadata(&mut r)
+}
+
+/// Async wrapper around [`read_metadata_from_resolved_url`] (runs on a blocking thread).
+pub async fn inspect_resolved_url(
+    url: String,
+    user_agent: String,
+    bearer_token: Option<String>,
+) -> Result<GgufMetadata, GgufError> {
+    tokio::task::spawn_blocking(move || {
+        read_metadata_from_resolved_url(&url, &user_agent, bearer_token.as_deref())
+    })
+    .await
+    .map_err(|e| GgufError::Task(e.to_string()))?
 }
 
 /// Async wrapper around [`read_metadata_from_path`] (runs on a blocking thread).

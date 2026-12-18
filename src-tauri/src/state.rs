@@ -15,6 +15,8 @@ use nido_core::settings::SettingsService;
 pub struct AppState {
     /// Hugging Face catalog (search, details, estimates, recommendations).
     pub catalog: CatalogService,
+    /// Cancellation sender for the currently running catalog search.
+    pub catalog_search: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// Hardware detection (cached).
     pub hardware: Arc<HardwareService>,
     /// Settings persistence.
@@ -27,6 +29,8 @@ pub struct AppState {
     pub chats: ChatService,
     /// External model providers (Ollama, OpenAI-compatible servers).
     pub providers: ProviderService,
+    /// Serializes token changes across the Keychain and catalog client.
+    pub hf_token_update: tokio::sync::Mutex<()>,
     /// Where the Hugging Face token lives (macOS Keychain).
     pub secrets: Arc<dyn SecretStore>,
     /// Folder holding `nido.log` (`~/Library/Logs/<identifier>`).

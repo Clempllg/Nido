@@ -7,18 +7,21 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nido_core::catalog::{
-    CatalogCache, CatalogService, HfClient, HfError, RetryPolicy, SearchQuery, SectionId,
-    SEARCH_TTL_MS,
+    jittered_ttl_ms, CatalogCache, CatalogService, HfClient, HfError, RefreshPolicy, RetryPolicy,
+    SearchQuery, SectionId, Snapshot, DETAILS_TTL_MS, JITTER_FLOOR_PERCENT, SEARCH_TTL_MS,
 };
 use nido_core::error::{AppError, ErrorCode};
 use nido_core::estimate::{Quant, Rating};
 use nido_core::hardware::{HardwareDetector, HardwareError, HardwareProfile, HardwareService};
 use nido_core::storage::Database;
-use wiremock::matchers::{method, path, query_param};
+use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 const REPO: &str = "Qwen/Qwen2.5-0.5B-Instruct-GGUF";
+/// `sha` of the recorded model-info fixture: trees and READMEs are read at this commit.
+const SHA: &str = "9217f5db79a29953eb74d5343926648285ec7e67";
+const GATED_SHA: &str = "15f73f5eee9c28f53afefef5723e29680c2fc78a";
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -98,28 +101,55 @@ async fn mount_repo(server: &MockServer) {
         .mount(server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("{api}/tree/main")))
+        .and(path(format!("{api}/tree/{SHA}")))
         .respond_with(
             ResponseTemplate::new(200).set_body_bytes(fixture("hf_tree_qwen2.5-0.5b.json")),
         )
         .mount(server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/{REPO}/raw/main/README.md")))
+        .and(path(format!("/{REPO}/raw/{SHA}/README.md")))
         .respond_with(
             ResponseTemplate::new(200).set_body_string("---\nlicense: apache-2.0\n---\n# Readme\n"),
         )
         .mount(server)
         .await;
+    // Like the real service: `/resolve` redirects to a signed URL on another origin.
     Mock::given(method("GET"))
         .and(path_regex_resolve())
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", cdn_url(server))
+                .insert_header("x-repo-commit", SHA),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/cdn/.+\.gguf$"))
         .respond_with(ServeBytes(fixture("qwen2.5-0.5b-q4_k_m.head.gguf")))
         .mount(server)
         .await;
 }
 
+/// A signed link on `localhost`, a different origin than the mock's `127.0.0.1`.
+fn cdn_url(server: &MockServer) -> String {
+    format!(
+        "http://localhost:{}/cdn/model.gguf?X-Amz-Signature=sig-secret",
+        server.address().port()
+    )
+}
+
+fn count_path(requests: &[Request], needle: &str) -> usize {
+    requests
+        .iter()
+        .filter(|r| r.url.path().contains(needle))
+        .count()
+}
+
 fn path_regex_resolve() -> wiremock::matchers::PathRegexMatcher {
-    wiremock::matchers::path_regex(r"^/Qwen/Qwen2\.5-0\.5B-Instruct-GGUF/resolve/main/.+\.gguf$")
+    wiremock::matchers::path_regex(
+        r"^/Qwen/Qwen2\.5-0\.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/.+\.gguf$",
+    )
 }
 
 async fn mount_search(server: &MockServer) {
@@ -362,7 +392,7 @@ async fn unreadable_header_falls_back_to_approximate_estimates() {
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("{api}/tree/main")))
+        .and(path(format!("{api}/tree/{SHA}")))
         .respond_with(
             ResponseTemplate::new(200).set_body_bytes(fixture("hf_tree_qwen2.5-0.5b.json")),
         )
@@ -487,43 +517,185 @@ async fn at_most_four_requests_run_concurrently() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn recommendations_come_from_seeds_and_work_offline_once_cached() {
-    let server = MockServer::start().await;
-    mount_repo(&server).await;
-    // Top downloads: only a gated model (skipped) and the seed itself.
-    Mock::given(method("GET"))
-        .and(path("/api/models"))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("hf_search_qwen.json")))
-        .mount(&server)
-        .await;
-    let db = Arc::new(Database::open_in_memory().unwrap());
-    let svc = service_for(&server.uri(), &db);
-    let sections = svc.recommendations(8192).await.unwrap();
-    // Only one seed repository exists on the mock server: 0.5B is both best and fast & light.
-    let ids: Vec<_> = sections.iter().map(|s| s.id).collect();
-    assert!(ids.contains(&SectionId::BestForThisMac));
-    assert!(ids.contains(&SectionId::FastAndLight));
-    assert!(!ids.contains(&SectionId::Coding));
-    let best = &sections[0].items[0];
-    assert_eq!(best.summary.repo_id, REPO);
-    assert_eq!(best.estimate.rating, Rating::Good);
-    assert!(best.estimate.is_approximate);
-    assert!(!sections[0].stale);
+/// A service whose recommendation data is the bundled snapshot, with instant refresh pacing.
+fn service_with_policy(base: &str, db: &Arc<Database>, policy: RefreshPolicy) -> CatalogService {
+    service_for(base, db).with_recommendation_options(Snapshot::bundled().clone(), policy)
+}
 
-    drop(server);
-    let offline = service_for("http://127.0.0.1:1", &db);
-    // Fresh cache entries (< 24 h) are served without touching the network at all.
-    let again = offline.recommendations(8192).await.unwrap();
-    assert_eq!(again[0].items[0].summary.repo_id, REPO);
+fn instant_refresh(max_repos_per_pass: usize) -> RefreshPolicy {
+    RefreshPolicy {
+        enabled: true,
+        initial_delay: Duration::ZERO,
+        spacing: Duration::ZERO,
+        max_repos_per_pass,
+    }
+}
+
+fn requests_to(requests: &[Request], needle: &str) -> usize {
+    requests
+        .iter()
+        .filter(|r| r.url.path().contains(needle))
+        .count()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn recommendations_fail_cleanly_when_offline_and_empty() {
+async fn first_open_serves_the_bundled_snapshot_with_zero_requests() {
+    let server = MockServer::start().await;
     let db = Arc::new(Database::open_in_memory().unwrap());
-    let svc = service_for("http://127.0.0.1:1", &db);
-    let err = svc.recommendations(8192).await.unwrap_err();
-    assert_eq!(AppError::from(err).code, ErrorCode::NetworkUnavailable);
+    // Default policy: the background pass waits 30 s, far longer than this test.
+    let svc = service_with_policy(&server.uri(), &db, RefreshPolicy::default());
+    let sections = svc.recommendations(8192).await.unwrap();
+    let ids: Vec<_> = sections.iter().map(|s| s.id).collect();
+    assert!(ids.contains(&SectionId::BestForThisMac));
+    assert!(ids.contains(&SectionId::Coding));
+    assert!(sections.iter().all(|s| !s.stale && !s.items.is_empty()));
+    assert!(sections[0].items.iter().all(|m| m.estimate.is_approximate));
+    assert_eq!(
+        server.received_requests().await.unwrap().len(),
+        0,
+        "no network request on first open"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn first_open_works_offline_and_empty_cache() {
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_with_policy("http://127.0.0.1:1", &db, RefreshPolicy::default());
+    let sections = svc.recommendations(8192).await.unwrap();
+    assert!(!sections.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_snapshot_and_cache_yield_no_sections_and_no_error() {
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for("http://127.0.0.1:1", &db)
+        .with_recommendation_options(Snapshot::empty(), RefreshPolicy::default());
+    assert!(svc.recommendations(8192).await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cached_details_take_precedence_over_the_snapshot() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db)
+        .with_recommendation_options(Snapshot::empty(), RefreshPolicy::default());
+    svc.details(REPO).await.unwrap();
+    let before = server.received_requests().await.unwrap().len();
+    let sections = svc.recommendations(8192).await.unwrap();
+    assert_eq!(sections[0].items[0].summary.repo_id, REPO);
+    assert_eq!(server.received_requests().await.unwrap().len(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn background_pass_is_capped_and_stops_at_the_per_pass_limit() {
+    let server = MockServer::start().await; // every repository answers 404
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_with_policy(&server.uri(), &db, instant_refresh(3));
+    let report = svc.refresh_recommendations().await;
+    assert!(!report.aborted);
+    let requests = server.received_requests().await.unwrap();
+    // The tree is read at the commit model_info announces, so a repository that answers 404
+    // costs one request, not two: 3 x model_info + the top-downloads search. (A healthy
+    // repository still costs model_info + tree, see the next test.)
+    assert_eq!(requests_to(&requests, "/tree/"), 0, "{requests:?}");
+    assert_eq!(requests_to(&requests, "/api/models/"), 3, "{requests:?}");
+    assert_eq!(requests.len(), 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn background_pass_refreshes_stalest_first_then_leaves_fresh_entries_alone() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    // `Qwen/Qwen2.5-0.5B-Instruct-GGUF` sorts first among the never-cached seeds.
+    let svc = service_with_policy(&server.uri(), &db, instant_refresh(1));
+    let report = svc.refresh_recommendations().await;
+    assert_eq!(report.refreshed, 1);
+    let first = server.received_requests().await.unwrap();
+    assert_eq!(requests_to(&first, REPO), 2);
+    // The refreshed repository is now cached and fresh: the next pass moves on.
+    svc.refresh_recommendations().await;
+    let second = server.received_requests().await.unwrap();
+    assert_eq!(requests_to(&second, REPO), 2, "fresh entry not refetched");
+    assert!(second.len() > first.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn background_pass_waits_between_repositories() {
+    let server = MockServer::start().await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let policy = RefreshPolicy {
+        spacing: Duration::from_millis(60),
+        ..instant_refresh(3)
+    };
+    let svc = service_with_policy(&server.uri(), &db, policy);
+    let started = std::time::Instant::now();
+    svc.refresh_recommendations().await;
+    assert!(
+        started.elapsed() >= Duration::from_millis(120),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn background_pass_aborts_on_rate_limit_instead_of_hammering() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1"))
+        .mount(&server)
+        .await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_with_policy(&server.uri(), &db, instant_refresh(6));
+    let report = svc.refresh_recommendations().await;
+    assert!(report.aborted);
+    assert_eq!(report.refreshed, 0);
+    let n = server.received_requests().await.unwrap().len();
+    // Only the first repository was attempted (two parallel calls, each retried a bounded
+    // number of times), not the other five.
+    assert!(n <= 6, "{n} requests");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recommendations_start_a_single_background_pass() {
+    let server = MockServer::start().await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_with_policy(&server.uri(), &db, instant_refresh(2));
+    svc.recommendations(8192).await.unwrap();
+    svc.recommendations(8192).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let n = server.received_requests().await.unwrap().len();
+    // 2 repositories x 2 calls + search, once; never one pass per open.
+    assert!(n <= 5 + 5, "{n} requests");
+    assert!(n >= 5, "{n} requests");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn detail_ttl_is_jittered_per_repository_and_never_exceeds_24h() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let now = Arc::new(AtomicI64::new(1_000_000));
+    let clock = Arc::clone(&now);
+    let cache = CatalogCache::with_clock(
+        Arc::clone(&db),
+        Arc::new(move || clock.load(Ordering::SeqCst)),
+    );
+    let hf = HfClient::with_base_url(&server.uri(), None).unwrap();
+    let svc = CatalogService::with_cache(cache, hardware(), hf);
+    svc.details(REPO).await.unwrap();
+    let n = server.received_requests().await.unwrap().len();
+
+    let ttl = jittered_ttl_ms(DETAILS_TTL_MS, &format!("details:{REPO}"));
+    assert!((DETAILS_TTL_MS / 100 * JITTER_FLOOR_PERCENT..=DETAILS_TTL_MS).contains(&ttl));
+    now.fetch_add(ttl - 1, Ordering::SeqCst);
+    svc.details(REPO).await.unwrap();
+    assert_eq!(server.received_requests().await.unwrap().len(), n);
+    // Past the (jittered) TTL of the details entry the repository is refetched.
+    now.fetch_add(DETAILS_TTL_MS, Ordering::SeqCst);
+    svc.details(REPO).await.unwrap();
+    assert!(server.received_requests().await.unwrap().len() > n);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -538,14 +710,14 @@ async fn gated_repositories_are_flagged() {
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/api/models/{gated}/tree/main")))
+        .and(path(format!("/api/models/{gated}/tree/{GATED_SHA}")))
         .respond_with(
             ResponseTemplate::new(200).set_body_bytes(fixture("hf_tree_qwen2.5-0.5b.json")),
         )
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/{gated}/raw/main/README.md")))
+        .and(path(format!("/{gated}/raw/{GATED_SHA}/README.md")))
         .respond_with(ResponseTemplate::new(404))
         .mount(&server)
         .await;
@@ -568,4 +740,427 @@ async fn unknown_repository_maps_to_an_app_error() {
     let svc = service_for(&server.uri(), &db);
     let err = svc.details("nope/nope").await.unwrap_err();
     assert_eq!(AppError::from(err).code, ErrorCode::NotFound);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn detail_and_quick_rating_share_tree_fetch() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let (detail, quick) = tokio::join!(svc.details(REPO), svc.quick_rating(REPO, 8192));
+    detail.unwrap();
+    quick.unwrap();
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.url.path().ends_with(&format!("/tree/{SHA}")))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn search_card_ratings_do_not_fetch_trees() {
+    let server = MockServer::start().await;
+    mount_search(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let page = svc.search(&qwen_query()).await.unwrap();
+    for summary in &page.items {
+        let rating = svc.quick_rating_card(summary, 8192).await.unwrap();
+        if summary.size_billions.is_some() {
+            assert!(rating.estimate.unwrap().is_approximate);
+            assert!(rating.quant.is_none());
+        }
+    }
+    assert!(server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .all(|r| !r.url.path().contains("/tree/")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_tree_misses_share_a_single_fetch() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let mut tasks = Vec::new();
+    for i in 0..8 {
+        let svc = svc.clone();
+        tasks.push(tokio::spawn(async move {
+            if i % 2 == 0 {
+                svc.details(REPO).await.map(|_| ())
+            } else {
+                svc.quick_rating(REPO, 8192).await.map(|_| ())
+            }
+        }));
+    }
+    for t in tasks {
+        t.await.unwrap().unwrap();
+    }
+    let trees = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path().ends_with(&format!("/tree/{SHA}")))
+        .count();
+    assert_eq!(trees, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn card_without_known_size_or_cache_has_no_estimate() {
+    let server = MockServer::start().await;
+    mount_search(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let page = svc.search(&qwen_query()).await.unwrap();
+    let mut summary = page.items[0].clone();
+    summary.size_billions = None;
+    let rating = svc.quick_rating_card(&summary, 8192).await.unwrap();
+    assert!(rating.estimate.is_none());
+    assert!(rating.quant.is_none());
+    assert!(!rating.no_variants);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn card_rating_uses_cached_exact_tree_with_quant_label() {
+    let server = MockServer::start().await;
+    mount_search(&server).await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let page = svc.search(&qwen_query()).await.unwrap();
+    svc.details(REPO).await.unwrap();
+    let summary = page
+        .items
+        .iter()
+        .find(|m| m.repo_id == REPO)
+        .unwrap_or(&page.items[0])
+        .clone();
+    let mut summary = summary;
+    summary.repo_id = REPO.to_string();
+    let rating = svc.quick_rating_card(&summary, 8192).await.unwrap();
+    assert!(rating.quant.is_some(), "verified variant keeps its label");
+}
+
+/// Serves the recorded model info with a `sha` that tests can change.
+struct MovingHead(std::sync::Mutex<String>);
+
+impl Respond for MovingHead {
+    fn respond(&self, _req: &Request) -> ResponseTemplate {
+        let body = String::from_utf8(fixture("hf_model_qwen2.5-0.5b.json"))
+            .unwrap()
+            .replace(SHA, &self.0.lock().unwrap());
+        ResponseTemplate::new(200).set_body_string(body)
+    }
+}
+
+fn tree_requests(requests: &[Request]) -> Vec<String> {
+    requests
+        .iter()
+        .filter(|r| r.url.path().contains("/tree/"))
+        .map(|r| r.url.path().rsplit('/').next().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tree_readme_and_header_reads_are_pinned_to_the_commit() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    svc.details(REPO).await.unwrap();
+    svc.estimate_variants(REPO, 8192).await.unwrap();
+    let requests = server.received_requests().await.unwrap();
+    let paths: Vec<_> = requests.iter().map(|r| r.url.path().to_string()).collect();
+    assert!(paths.iter().any(|p| p.ends_with(&format!("/tree/{SHA}"))));
+    assert!(paths
+        .iter()
+        .any(|p| p.ends_with(&format!("/raw/{SHA}/README.md"))));
+    assert!(paths
+        .iter()
+        .any(|p| p.contains(&format!("/resolve/{SHA}/")) && p.ends_with(".gguf")));
+    assert!(
+        paths
+            .iter()
+            .all(|p| !p.contains("/main/") && !p.ends_with("/tree/main")),
+        "nothing is read from a moving branch: {paths:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn caches_are_keyed_by_commit_and_accept_64_digit_ids() {
+    const C2: &str = "2222222222222222222222222222222222222222";
+    let c3 = "3".repeat(64);
+    let server = MockServer::start().await;
+    let head = Arc::new(MovingHead(std::sync::Mutex::new(SHA.to_string())));
+    struct Shared(Arc<MovingHead>);
+    impl Respond for Shared {
+        fn respond(&self, req: &Request) -> ResponseTemplate {
+            self.0.respond(req)
+        }
+    }
+    Mock::given(method("GET"))
+        .and(path(format!("/api/models/{REPO}")))
+        .respond_with(Shared(Arc::clone(&head)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path_regex(format!(
+            r"^/api/models/{}/tree/[0-9a-f]+$",
+            REPO.replace('.', r"\.")
+        )))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_bytes(fixture("hf_tree_qwen2.5-0.5b.json")),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path_regex(
+            r"/raw/[0-9a-f]+/README\.md$",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_string("# Readme\n"))
+        .mount(&server)
+        .await;
+
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let now = Arc::new(AtomicI64::new(0));
+    let clock = Arc::clone(&now);
+    let cache = CatalogCache::with_clock(
+        Arc::clone(&db),
+        Arc::new(move || clock.load(Ordering::SeqCst)),
+    );
+    let svc = CatalogService::with_cache(
+        cache,
+        hardware(),
+        HfClient::with_base_url(&server.uri(), None).unwrap(),
+    );
+    let day = 25 * 60 * 60 * 1000;
+    let set = |sha: &str| *head.0.lock().unwrap() = sha.to_string();
+    let trees = || async { tree_requests(&server.received_requests().await.unwrap()) };
+
+    svc.details(REPO).await.unwrap();
+    assert_eq!(trees().await, vec![SHA.to_string()]);
+
+    // Details are fresh: neither the tree nor the listing is requested again.
+    svc.details(REPO).await.unwrap();
+    assert_eq!(trees().await.len(), 1);
+
+    // The repository moves on: a new commit means a new tree.
+    set(C2);
+    now.store(day, Ordering::SeqCst);
+    svc.details(REPO).await.unwrap();
+    assert_eq!(trees().await, vec![SHA.to_string(), C2.to_string()]);
+
+    // A 64-digit (SHA-256) commit id is accepted.
+    set(&c3);
+    now.store(2 * day, Ordering::SeqCst);
+    svc.details(REPO).await.unwrap();
+    assert_eq!(trees().await.last(), Some(&c3));
+
+    // Back to a commit seen before: its tree is still cached, no new tree request.
+    set(SHA);
+    now.store(3 * day, Ordering::SeqCst);
+    let details = svc.details(REPO).await.unwrap();
+    assert!(!details.stale);
+    assert_eq!(trees().await.len(), 3);
+}
+
+/// A CDN that answers 403 to the first `failures` range requests, then serves the header.
+struct ExpiringCdn {
+    bytes: ServeBytes,
+    failures: usize,
+    seen: std::sync::atomic::AtomicUsize,
+}
+
+impl Respond for ExpiringCdn {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        if self.seen.fetch_add(1, Ordering::SeqCst) < self.failures {
+            return ResponseTemplate::new(403);
+        }
+        self.bytes.respond(req)
+    }
+}
+
+async fn mount_repo_with_cdn(server: &MockServer, failures: usize) {
+    let api = format!("/api/models/{REPO}");
+    Mock::given(method("GET"))
+        .and(path(api.clone()))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_bytes(fixture("hf_model_qwen2.5-0.5b.json")),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{api}/tree/{SHA}")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_bytes(fixture("hf_tree_qwen2.5-0.5b.json")),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex_resolve())
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", cdn_url(server))
+                .insert_header("x-repo-commit", SHA),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/cdn/.+\.gguf$"))
+        .respond_with(ExpiringCdn {
+            bytes: ServeBytes(fixture("qwen2.5-0.5b-q4_k_m.head.gguf")),
+            failures,
+            seen: std::sync::atomic::AtomicUsize::new(0),
+        })
+        .mount(server)
+        .await;
+}
+
+fn service_with_token(base: &str, db: &Arc<Database>) -> CatalogService {
+    let hf = HfClient::with_base_url(base, Some("hf_secret".into()))
+        .unwrap()
+        .with_retry_policy(fast_retry());
+    CatalogService::new(Arc::clone(db), hardware(), hf)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn detail_header_read_is_one_resolve_then_ranges_on_the_cdn_without_credentials() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_with_token(&server.uri(), &db);
+    let all = svc.estimate_variants(REPO, 8192).await.unwrap();
+    assert!(all.iter().all(|v| !v.estimate.is_approximate));
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(count_path(&reqs, "/resolve/"), 1);
+    let ranges: Vec<_> = reqs
+        .iter()
+        .filter(|r| r.url.path().starts_with("/cdn/"))
+        .collect();
+    assert!(!ranges.is_empty());
+    assert!(
+        reqs.iter().all(|r| r.method.as_str() != "HEAD"),
+        "no HEAD request"
+    );
+    // The token goes to the Hugging Face origin only.
+    assert!(reqs
+        .iter()
+        .filter(|r| r.url.path().contains("/resolve/"))
+        .all(|r| r.headers.contains_key("authorization")));
+    assert!(ranges
+        .iter()
+        .all(|r| !r.headers.contains_key("authorization")));
+    assert!(ranges.iter().all(|r| r.url.host_str() == Some("localhost")));
+    // Same bytes, same parse as reading the file directly.
+    let direct = nido_core::gguf::read_metadata_from_path(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/qwen2.5-0.5b-q4_k_m.head.gguf"),
+    )
+    .unwrap();
+    let q4 = all
+        .iter()
+        .find(|v| v.quant == Quant::new("Q4_K_M"))
+        .unwrap();
+    assert_eq!(
+        q4.estimate.kv_cache_bytes,
+        u64::from(direct.block_count)
+            * u64::from(direct.head_count_kv)
+            * 8192
+            * (u64::from(direct.key_length.unwrap_or(64))
+                + u64::from(direct.value_length.unwrap_or(64)))
+            * 2
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cached_or_card_paths_never_resolve_or_range() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    svc.estimate_variants(REPO, 8192).await.unwrap();
+    let before = server.received_requests().await.unwrap().len();
+    // Cached exact metadata: no header request of any kind.
+    svc.estimate_variants(REPO, 16384).await.unwrap();
+    svc.quick_rating(REPO, 8192).await.unwrap();
+    assert_eq!(server.received_requests().await.unwrap().len(), before);
+
+    // A card with only the search summary makes no request at all.
+    let fresh = MockServer::start().await;
+    let db2 = Arc::new(Database::open_in_memory().unwrap());
+    let svc2 = service_for(&fresh.uri(), &db2);
+    let page = {
+        let s = MockServer::start().await;
+        mount_search(&s).await;
+        service_for(&s.uri(), &db2)
+            .search(&qwen_query())
+            .await
+            .unwrap()
+    };
+    for card in &page.items {
+        svc2.quick_rating_card(card, 8192).await.unwrap();
+    }
+    assert!(fresh.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expired_signed_url_is_resolved_again_exactly_once() {
+    let server = MockServer::start().await;
+    mount_repo_with_cdn(&server, 1).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let all = svc.estimate_variants(REPO, 8192).await.unwrap();
+    assert!(all.iter().all(|v| !v.estimate.is_approximate));
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(count_path(&reqs, "/resolve/"), 2);
+    assert!(reqs.iter().all(|r| r.method.as_str() != "HEAD"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persistently_forbidden_cdn_is_not_resolved_more_than_twice() {
+    let server = MockServer::start().await;
+    mount_repo_with_cdn(&server, usize::MAX).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let all = svc.estimate_variants(REPO, 8192).await.unwrap();
+    assert!(all.iter().all(|v| v.estimate.is_approximate));
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(count_path(&reqs, "/resolve/"), 2);
+    assert_eq!(count_path(&reqs, "/cdn/"), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn header_read_errors_never_contain_the_signed_url() {
+    let server = MockServer::start().await;
+    mount_repo_with_cdn(&server, usize::MAX).await;
+    let url = cdn_url(&server);
+    let err = nido_core::gguf::inspect_resolved_url(url, "test".into(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.http_status(), Some(403));
+    for text in [err.to_string(), format!("{err:?}")] {
+        assert!(
+            !text.contains("sig-secret") && !text.contains("X-Amz"),
+            "{text}"
+        );
+    }
+    // A connection failure (reqwest embeds the URL by default) is clean too.
+    let dead = "http://localhost:1/cdn/m.gguf?X-Amz-Signature=sig-secret".to_string();
+    let err = nido_core::gguf::inspect_resolved_url(dead, "test".into(), None)
+        .await
+        .unwrap_err();
+    for text in [err.to_string(), format!("{err:?}")] {
+        assert!(
+            !text.contains("sig-secret") && !text.contains("X-Amz"),
+            "{text}"
+        );
+    }
 }

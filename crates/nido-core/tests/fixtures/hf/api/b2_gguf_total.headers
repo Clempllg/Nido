@@ -1,0 +1,23 @@
+HTTP/2 400 
+content-type: application/json; charset=utf-8
+content-length: 505
+date: Fri, 18 Dec 2026 18:14:48 GMT
+etag: W/"1f9-S6VU3aDkKqfP4t9811BsQ8xpZOI"
+x-powered-by: huggingface-moon
+x-request-id: Root=1-6b257818-00631fbc2b54ca2521a2341b
+ratelimit: "api";r=484;t=122
+ratelimit-policy: "fixed window";"api";q=500;w=300
+cross-origin-opener-policy: same-origin
+referrer-policy: strict-origin-when-cross-origin
+access-control-max-age: 86400
+access-control-allow-origin: https://huggingface.co
+vary: Origin
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+x-error-message: * Invalid option: expected one of "author"|"baseModels"|"cardData"|"config"|"createdAt"|"disabled"|"downloads"|"downloadsAllTime"|"evalResults"|"gated"|"inference"|"inferenceProviderMapping"|"lastModified"|"library_name"|"likes"|"mask_token"|"model-index"|"pipeline_tag"|"private"|"safetensors"|"sha"|"siblings"|"spaces"|"tags"|"transformersInfo"|"trendingScore"|"widgetData"|"gguf"|"resourceGroup"|"xetEnabled" * at expand[0]
+x-cache: Error from cloudfront
+via: 1.1 8bd4df1a152b4fe00406cb95fb769638.cloudfront.net (CloudFront)
+x-amz-cf-pop: MRS53-P3
+alt-svc: h3=":443"; ma=86400
+x-amz-cf-id: cWMSP5WOAbkSZ4dGFy0Jgj48fwuP8pKb0W1j5xpJNwu_g2ycuZj27w==
+strict-transport-security: max-age=31536000
+

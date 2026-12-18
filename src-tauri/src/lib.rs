@@ -97,6 +97,7 @@ pub fn run() {
             tauri::async_runtime::block_on(chats.prune_empty())?;
             app.manage(AppState {
                 catalog,
+                catalog_search: std::sync::Mutex::new(None),
                 hardware,
                 settings,
                 downloads,
@@ -104,6 +105,7 @@ pub fn run() {
                 chats,
                 providers,
                 secrets,
+                hf_token_update: tokio::sync::Mutex::new(()),
                 log_dir,
             });
             let (app_menu, menu_handles) = menu::build(app.handle())?;
@@ -123,6 +125,7 @@ pub fn run() {
             commands::hardware::get_hardware_profile,
             commands::hardware::get_memory_snapshot,
             commands::hardware::rescan_hardware,
+            commands::catalog::hf_retry_after_seconds,
             commands::catalog::search_models,
             commands::catalog::get_model_details,
             commands::catalog::estimate_variant,

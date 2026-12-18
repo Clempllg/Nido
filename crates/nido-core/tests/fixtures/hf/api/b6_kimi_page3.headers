@@ -1,0 +1,22 @@
+HTTP/2 200 
+content-type: application/json; charset=utf-8
+content-length: 32652
+date: Fri, 18 Dec 2026 18:23:15 GMT
+etag: W/"7f8c-hsoz6Frwc+wOkKK/gsELajY2yCQ"
+x-powered-by: huggingface-moon
+x-request-id: Root=1-6b257a13-47ca2a614903aca04d9dd6c4
+ratelimit: "api";r=498;t=215
+ratelimit-policy: "fixed window";"api";q=500;w=300
+cross-origin-opener-policy: same-origin
+referrer-policy: strict-origin-when-cross-origin
+access-control-max-age: 86400
+access-control-allow-origin: https://huggingface.co
+vary: Origin
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+x-cache: Miss from cloudfront
+via: 1.1 2f182219c600aa690168d1173eed537c.cloudfront.net (CloudFront)
+x-amz-cf-pop: CDG52-P7
+alt-svc: h3=":443"; ma=86400
+x-amz-cf-id: qSxMnfYsVxacl0NwE_I6BRfpBX4A84PRzcxXxxYoXe8r413VkSOlww==
+strict-transport-security: max-age=31536000
+

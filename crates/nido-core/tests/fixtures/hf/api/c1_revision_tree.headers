@@ -1,0 +1,24 @@
+HTTP/2 404 
+content-type: application/json; charset=utf-8
+content-length: 47
+date: Fri, 18 Dec 2026 18:24:16 GMT
+etag: W/"2f-LUJGTetau75ShL1OFFmovoaQEt0"
+x-powered-by: huggingface-moon
+x-request-id: Root=1-6b257a50-401a5dbe3660867d716a0f7a
+ratelimit: "api";r=480;t=154
+ratelimit-policy: "fixed window";"api";q=500;w=300
+cross-origin-opener-policy: same-origin
+referrer-policy: strict-origin-when-cross-origin
+access-control-max-age: 86400
+access-control-allow-origin: https://huggingface.co
+vary: Origin
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+x-error-code: RevisionNotFound
+x-error-message: Invalid rev id: nonexistent-rev-123
+x-cache: Error from cloudfront
+via: 1.1 2f182219c600aa690168d1173eed537c.cloudfront.net (CloudFront)
+x-amz-cf-pop: CDG52-P7
+alt-svc: h3=":443"; ma=86400
+x-amz-cf-id: ZQkfX2IkL_0otTmm9fVbGrZ3dVrzGksk9vP7f0zcqhlZq7eMW55ngg==
+strict-transport-security: max-age=31536000
+

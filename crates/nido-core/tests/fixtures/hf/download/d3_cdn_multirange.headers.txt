@@ -1,0 +1,9 @@
+HTTP/2 416 
+vary: origin, access-control-request-method, access-control-request-headers
+access-control-allow-origin: *
+access-control-expose-headers: *
+x-request-id: 01MA55GJ3TRD4Z8TFKV99G2JDV
+x-hf-cdn-pop: aws-eu-west-3
+content-length: 0
+date: Fri, 18 Dec 2026 18:09:31 GMT
+

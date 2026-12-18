@@ -1,0 +1,30 @@
+HTTP/2 302 
+content-type: text/plain; charset=utf-8
+content-length: 1168
+location: https://us.aws.cdn.hf.co/xet-bridge-us/66e98b007a7dc0987822b768/324e2df8ae397bdb2e36b692144077f9028037f29cb70a2e53f0f9facc74e863?<masked>
+date: Fri, 18 Dec 2026 18:11:21 GMT
+x-powered-by: huggingface-moon
+x-request-id: Root=1-6b257749-40f66ed4436a74ca737aecfb
+ratelimit: "resolvers";r=2986;t=29
+ratelimit-policy: "fixed window";"resolvers";q=3000;w=300
+cross-origin-opener-policy: same-origin
+referrer-policy: strict-origin-when-cross-origin
+access-control-max-age: 86400
+access-control-allow-origin: https://huggingface.co
+vary: Origin, Accept
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+x-repo-commit: bb5d59e06d9551d752d08b292a50eb208b07ab1f
+accept-ranges: bytes
+x-hf-warning: unauthenticated; Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+x-linked-size: 3951521376
+x-linked-etag: "134386a760a6b4b69dfe7e7139d96b56c490455e0f66cfb53ce5ec406a5dca6f"
+cache-control: no-store
+x-xet-hash: 324e2df8ae397bdb2e36b692144077f9028037f29cb70a2e53f0f9facc74e863
+link: <https://huggingface.co/api/models/Qwen/Qwen2.5-7B-Instruct-GGUF/xet-read-token/bb5d59e06d9551d752d08b292a50eb208b07ab1f>; rel="xet-auth", <https://cas-server.xethub.hf.co/v1/reconstructions/324e2df8ae397bdb2e36b692144077f9028037f29cb70a2e53f0f9facc74e863>; rel="xet-reconstruction-info"
+x-cache: Miss from cloudfront
+via: 1.1 44fe34468300fc670b7120af76b935e6.cloudfront.net (CloudFront)
+x-amz-cf-pop: CDG52-P7
+alt-svc: h3=":443"; ma=86400
+x-amz-cf-id: LPPLMfmunXjNcQCL1r26T0wcHNbxtuctI6Q-30TEmOVTOHpU9DwS2A==
+strict-transport-security: max-age=31536000
+

@@ -132,6 +132,8 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       return mockProfile as T;
     case 'get_memory_snapshot':
       return { availableBytes: 9 * GIB, usedBytes: 9 * GIB } satisfies MemorySnapshot as T;
+    case 'hf_retry_after_seconds':
+      return 0 as T;
     case 'search_models':
       return mockSearch((args?.query ?? {}) as Partial<SearchQuery>) as T;
     case 'get_model_details':
@@ -145,7 +147,7 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
         optionalNumber(args?.contextLength)
       ) as T;
     case 'quick_rating':
-      return mockQuickRating(String(args?.repoId)) as T;
+      return mockQuickRating(String((args?.summary as { repoId: string })?.repoId)) as T;
     case 'get_recommendations':
       return mockRecommendations() as T;
     case 'start_download':

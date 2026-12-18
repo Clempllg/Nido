@@ -1,0 +1,16 @@
+HTTP/2 206 
+content-type: application/octet-stream
+accept-ranges: bytes
+content-disposition: inline; filename*=UTF-8''qwen2.5-0.5b-instruct-q2_k.gguf; filename="qwen2.5-0.5b-instruct-q2_k.gguf";
+etag: "e3545da244065b001a228bb6fce131405cb600be4d4a56057957aa83ef9deed9"
+content-security-policy: default-src 'none'; media-src 'self'; sandbox allow-same-origin
+access-control-allow-headers: Content-Range, Content-Type, Content-Disposition, ETag
+access-control-expose-headers: *
+content-length: 4
+content-range: bytes 415182684-415182687/415182688
+vary: origin, access-control-request-method, access-control-request-headers
+access-control-allow-origin: *
+x-request-id: 01MA55GJ60G39M2MVNX6DMZ42M
+x-hf-cdn-pop: aws-eu-west-3
+date: Fri, 18 Dec 2026 18:09:31 GMT
+

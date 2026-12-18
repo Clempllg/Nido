@@ -82,6 +82,11 @@
             )}
           >
             {formatBytes(variant.totalSize)}
+            {#if variant.files.length === 1 && variant.files[0].size >= 50_000_000_000}
+              <div class="text-xs text-fg-secondary">
+                {t('marketplace.detail.largeFileWarning')}
+              </div>
+            {/if}
           </td>
           <td
             class={cn(

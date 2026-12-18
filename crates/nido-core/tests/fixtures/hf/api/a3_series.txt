@@ -1,0 +1,8 @@
+18:09:38 ratelimit: "api";r=491;t=131
+18:09:54 ratelimit: "api";r=488;t=116
+18:10:09 ratelimit: "api";r=480;t=101
+18:10:24 ratelimit: "api";r=472;t=86
+18:10:39 ratelimit: "api";r=467;t=71
+18:10:54 ratelimit: "api";r=465;t=55
+18:11:10 ratelimit: "api";r=460;t=40
+18:11:25 ratelimit: "api";r=459;t=25

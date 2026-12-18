@@ -22,6 +22,7 @@ struct Recorded {
     path: String,
     range: Option<String>,
     auth: Option<String>,
+    encoding: Option<String>,
 }
 
 #[derive(Default)]
@@ -31,13 +32,24 @@ struct Behavior {
     cut_next_at: Option<usize>,
     chunk_delay: Option<Duration>,
     status: Option<u16>,
-    redirect: bool,
+    error_code: Option<&'static str>,
+    /// Answer the next `/cdn/` request with this status (an expired signed URL), once.
+    cdn_status_once: Option<u16>,
+    /// Commit announced in `X-Repo-Commit` for `main` and any 40-hex revision.
+    commit: Option<String>,
+    /// Do not announce `X-Linked-ETag` (non-LFS or unusual server).
+    hide_etag: bool,
+    /// Announce this size in `X-Linked-Size` instead of the real one.
+    announce_size: Option<usize>,
 }
+
+const COMMIT: &str = "9217f5db79a29953eb74d5343926648285ec7e67";
 
 struct Server {
     base_url: String,
     behavior: Arc<Mutex<Behavior>>,
     requests: Arc<Mutex<Vec<Recorded>>>,
+    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -55,14 +67,16 @@ impl Server {
         let behavior = Arc::new(Mutex::new(Behavior::default()));
         let requests = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
-        let files = Arc::new(files);
+        let files = Arc::new(Mutex::new(files));
         let (b, r, s) = (
             Arc::clone(&behavior),
             Arc::clone(&requests),
             Arc::clone(&stop),
         );
+        let files_for_loop = Arc::clone(&files);
         let base = format!("http://{addr}");
-        let base2 = base.clone();
+        // The CDN lives on another host name, hence another origin: no credentials follow.
+        let base2 = format!("http://localhost:{}", addr.port());
         tokio::spawn(async move {
             while !s.load(Ordering::SeqCst) {
                 let Ok((sock, _)) = listener.accept().await else {
@@ -70,7 +84,7 @@ impl Server {
                 };
                 tokio::spawn(handle(
                     sock,
-                    Arc::clone(&files),
+                    Arc::clone(&files_for_loop),
                     Arc::clone(&b),
                     Arc::clone(&r),
                     base2.clone(),
@@ -81,8 +95,14 @@ impl Server {
             base_url: base,
             behavior,
             requests,
+            files,
             stop,
         }
+    }
+
+    /// Replaces the content served for `name` (the repository moved on).
+    fn replace_file(&self, name: &str, data: Vec<u8>) {
+        self.files.lock().unwrap().insert(name.to_string(), data);
     }
 
     fn set(&self, f: impl FnOnce(&mut Behavior)) {
@@ -93,18 +113,26 @@ impl Server {
         self.requests.lock().unwrap().clone()
     }
 
-    /// Requests that hit the file (not redirects).
+    /// Requests that hit the CDN (the byte transfers), not the resolver.
     fn body_requests(&self) -> Vec<Recorded> {
         self.requests()
             .into_iter()
-            .filter(|r| !r.path.starts_with("/resolve-redirect"))
+            .filter(|r| r.path.starts_with("/cdn/"))
+            .collect()
+    }
+
+    /// Requests that hit the resolver.
+    fn resolve_requests(&self) -> Vec<Recorded> {
+        self.requests()
+            .into_iter()
+            .filter(|r| r.path.contains("/resolve/"))
             .collect()
     }
 }
 
 async fn handle(
     mut sock: TcpStream,
-    files: Arc<HashMap<String, Vec<u8>>>,
+    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     behavior: Arc<Mutex<Behavior>>,
     requests: Arc<Mutex<Vec<Recorded>>>,
     base: String,
@@ -135,38 +163,64 @@ async fn handle(
         path: path.clone(),
         range: range.clone(),
         auth: header("authorization"),
+        encoding: header("accept-encoding"),
     });
 
-    let (status, redirect, ignore_range, chunk_delay) = {
-        let b = behavior.lock().unwrap();
-        (b.status, b.redirect, b.ignore_range, b.chunk_delay)
+    let (status, error_code, ignore_range, chunk_delay, cdn_once, commit, hide_etag, announce) = {
+        let mut b = behavior.lock().unwrap();
+        let cdn_once = if path.starts_with("/cdn/") {
+            b.cdn_status_once.take()
+        } else {
+            None
+        };
+        (
+            b.status,
+            b.error_code,
+            b.ignore_range,
+            b.chunk_delay,
+            cdn_once,
+            b.commit.clone().unwrap_or_else(|| COMMIT.to_string()),
+            b.hide_etag,
+            b.announce_size,
+        )
     };
-    if let Some(s) = status {
+    if let Some(s) = status.or(cdn_once) {
+        let extra = error_code.map_or(String::new(), |code| format!("X-Error-Code: {code}\r\n"));
         let _ = sock
             .write_all(
-                format!("HTTP/1.1 {s} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                format!("HTTP/1.1 {s} X\r\n{extra}Content-Length: 0\r\nConnection: close\r\n\r\n")
                     .as_bytes(),
             )
             .await;
         return;
     }
-    // Paths look like `/<author>/<repo>/resolve/main/<file>` or `/cdn/<file>`.
+    // Paths look like `/<author>/<repo>/resolve/<revision>/<file>` or `/cdn/<file>`.
     let key = path
-        .split_once("/resolve/main/")
+        .split_once("/resolve/")
+        .and_then(|(_, rest)| rest.split_once('/'))
         .map(|(_, f)| f.to_string())
         .or_else(|| path.strip_prefix("/cdn/").map(str::to_string));
-    let Some(data) = key.as_ref().and_then(|k| files.get(k)) else {
+    let data = key
+        .as_ref()
+        .and_then(|k| files.lock().unwrap().get(k).cloned());
+    let Some(data) = data else {
         let _ = sock
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .await;
         return;
     };
-    if redirect && path.contains("/resolve/main/") {
+    if path.contains("/resolve/") {
         let loc = format!("{base}/cdn/{}", key.unwrap_or_default());
+        let etag = if hide_etag {
+            String::new()
+        } else {
+            format!("X-Linked-ETag: \"{}\"\r\n", sha(&data))
+        };
         let _ = sock
             .write_all(
                 format!(
-                    "HTTP/1.1 302 Found\r\nLocation: {loc}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    "HTTP/1.1 302 Found\r\nLocation: {loc}\r\nX-Repo-Commit: {commit}\r\nX-Linked-Size: {}\r\n{etag}ratelimit: \"resolvers\";r=2999;t=147\r\nratelimit-policy: \"fixed window\";\"resolvers\";q=3000;w=300\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    announce.unwrap_or(data.len())
                 )
                 .as_bytes(),
             )
@@ -400,7 +454,11 @@ async fn downloads_verifies_and_installs() {
     let reqs = server.body_requests();
     assert_eq!(reqs.len(), 1);
     assert_eq!(reqs[0].range, None);
-    assert_eq!(reqs[0].path, "/acme/tiny-GGUF/resolve/main/m-Q4_K_M.gguf");
+    assert_eq!(reqs[0].path, "/cdn/m-Q4_K_M.gguf");
+    assert_eq!(
+        server.resolve_requests()[0].path,
+        "/acme/tiny-GGUF/resolve/main/m-Q4_K_M.gguf"
+    );
 }
 
 #[tokio::test]
@@ -419,6 +477,9 @@ async fn resumes_with_range_after_connection_drop() {
 
     let reqs = server.body_requests();
     assert_eq!(reqs.len(), 2, "{reqs:?}");
+    assert!(reqs
+        .iter()
+        .all(|r| r.encoding.as_deref() == Some("identity")));
     assert_eq!(reqs[0].range, None);
     let range = reqs[1].range.clone().expect("second request uses Range");
     let from: usize = range
@@ -429,7 +490,9 @@ async fn resumes_with_range_after_connection_drop() {
         .unwrap();
     assert!((90_000..=110_000).contains(&from), "resumed at {from}");
     let dest = fx.models_dir.join("acme/tiny-GGUF/m-Q4_K_M.gguf");
-    assert_eq!(std::fs::read(dest).unwrap(), data, "content is intact");
+    let downloaded = std::fs::read(dest).unwrap();
+    assert_eq!(sha(&downloaded), sha(&data));
+    assert_eq!(downloaded, data, "content is intact");
 }
 
 #[tokio::test]
@@ -462,7 +525,6 @@ async fn follows_redirects_and_keeps_range() {
     let (files, entries) = single(&data);
     let server = Server::start(files).await;
     server.set(|b| {
-        b.redirect = true;
         b.cut_next_at = Some(60_000);
     });
     let fx = fixture(&server, 1);
@@ -490,6 +552,8 @@ async fn checksum_mismatch_fails_and_removes_the_file() {
     let (files, mut entries) = single(&data);
     entries[0].sha256 = Some(sha(b"something else"));
     let server = Server::start(files).await;
+    // The server announces no checksum, so only the listed (wrong) one is known.
+    server.set(|b| b.hide_etag = true);
     let fx = fixture(&server, 1);
     let id = fx
         .manager
@@ -501,7 +565,12 @@ async fn checksum_mismatch_fails_and_removes_the_file() {
 
     let dir = fx.models_dir.join(INCOMPLETE_DIR).join(&id.0);
     let leftovers: Vec<_> = std::fs::read_dir(&dir)
-        .map(|d| d.flatten().map(|e| e.file_name()).collect())
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.file_name())
+                .filter(|n| n != "revision.json")
+                .collect()
+        })
         .unwrap_or_default();
     assert!(
         leftovers.is_empty(),
@@ -963,8 +1032,9 @@ async fn http_errors_map_to_actionable_codes() {
     let server = Server::start(files).await;
     let fx = fixture(&server, 1);
     for (status, code) in [
-        (403, ErrorCode::HfGated),
-        (401, ErrorCode::HfUnauthorized),
+        (403, ErrorCode::HfUnauthorized),
+        (401, ErrorCode::HfUnavailable),
+        (402, ErrorCode::HfEgressLimit),
         (404, ErrorCode::NotFound),
     ] {
         server.set(|b| b.status = Some(status));
@@ -975,6 +1045,46 @@ async fn http_errors_map_to_actionable_codes() {
             .unwrap();
         let job = wait_state(&fx.manager, &id, is_failed).await;
         assert_eq!(failed_code(&job), code, "status {status}");
+        fx.manager.cancel(&id).await.unwrap();
+    }
+    server.set(|b| {
+        b.status = Some(400);
+        b.error_code = Some("RepoDisabled");
+    });
+    let id = fx
+        .manager
+        .start("acme/tiny-GGUF", &quant(), entries)
+        .await
+        .unwrap();
+    let job = wait_state(&fx.manager, &id, is_failed).await;
+    assert_eq!(failed_code(&job), ErrorCode::HfDisabled);
+}
+
+#[tokio::test]
+async fn large_file_400_has_specific_error_but_small_file_400_does_not() {
+    let data = gguf_bytes(10_000, 20);
+    let (files, mut entries) = single(&data);
+    let server = Server::start(files).await;
+    server.set(|b| b.status = Some(400));
+    let fx = fixture(&server, 1);
+    for (size, expected) in [
+        (65_400_000_000, "large_file_rejected"),
+        (10_000, "unexpected HTTP status 400"),
+    ] {
+        entries[0].size = size;
+        let id = fx
+            .manager
+            .start("acme/tiny-GGUF", &quant(), entries.clone())
+            .await
+            .unwrap();
+        let job = wait_state(&fx.manager, &id, is_failed).await;
+        match &job.state {
+            DownloadState::Failed { error } => {
+                assert_eq!(error.code, ErrorCode::DownloadFailed);
+                assert_eq!(error.details.as_deref(), Some(expected));
+            }
+            other => panic!("expected Failed, got {other:?}"),
+        }
         fx.manager.cancel(&id).await.unwrap();
     }
 }
@@ -1196,4 +1306,363 @@ async fn a_failed_install_puts_earlier_parts_back() {
         p1
     );
     assert!(installed_models_repo::list(&fx.db).unwrap().is_empty());
+}
+
+// --- Revision pinning (audit #11, item 9) -------------------------------------------------
+
+/// Starts a slow download and pauses it part-way. Returns the job id and the bytes kept.
+async fn pause_midway(fx: &Fixture, server: &Server, entries: Vec<GgufFile>) -> (JobId, u64) {
+    server.set(|b| b.chunk_delay = Some(Duration::from_millis(4)));
+    let id = fx
+        .manager
+        .start("acme/tiny-GGUF", &quant(), entries)
+        .await
+        .unwrap();
+    wait_for(&fx.manager, &id, "some progress", |j| {
+        matches!(&j.state, DownloadState::Downloading { downloaded, .. } if *downloaded > 50_000)
+    })
+    .await;
+    fx.manager.pause(&id).await.unwrap();
+    let paused = wait_state(&fx.manager, &id, is_paused).await;
+    let DownloadState::Paused { downloaded, .. } = paused.state else {
+        unreachable!()
+    };
+    server.set(|b| b.chunk_delay = None);
+    (id, downloaded)
+}
+
+fn job_path(fx: &Fixture, id: &JobId) -> PathBuf {
+    fx.models_dir.join(INCOMPLETE_DIR).join(&id.0)
+}
+
+#[tokio::test]
+async fn sidecar_records_commit_size_and_hash_and_resume_uses_the_pinned_commit() {
+    let data = gguf_bytes(400_000, 31);
+    let (files, entries) = single(&data);
+    let server = Server::start(files).await;
+    let fx = fixture(&server, 1);
+    let (id, downloaded) = pause_midway(&fx, &server, entries).await;
+
+    let pin = pin::Pin::load(&job_path(&fx, &id)).await.expect("sidecar");
+    assert_eq!(pin.commit, COMMIT);
+    let file = &pin.files["m-Q4_K_M.gguf"];
+    assert_eq!(file.size, data.len() as u64);
+    assert_eq!(file.sha256.as_deref(), Some(sha(&data).as_str()));
+    let raw = std::fs::read_to_string(job_path(&fx, &id).join("revision.json")).unwrap();
+    assert!(!raw.contains("cdn/"), "no signed URL in the sidecar");
+
+    fx.manager.resume(&id).await.unwrap();
+    wait_state(&fx.manager, &id, is_completed).await;
+    let resolves = server.resolve_requests();
+    assert_eq!(resolves.len(), 2, "every resume resolves again");
+    assert_eq!(
+        resolves[0].path,
+        "/acme/tiny-GGUF/resolve/main/m-Q4_K_M.gguf"
+    );
+    assert_eq!(
+        resolves[1].path,
+        format!("/acme/tiny-GGUF/resolve/{COMMIT}/m-Q4_K_M.gguf")
+    );
+    assert_eq!(
+        server.body_requests().last().unwrap().range.as_deref(),
+        Some(format!("bytes={downloaded}-").as_str())
+    );
+    assert!(
+        !job_path(&fx, &id).exists(),
+        "sidecar goes with the job directory"
+    );
+}
+
+#[tokio::test]
+async fn every_part_of_a_split_model_is_fetched_at_the_commit_of_the_first() {
+    let a = gguf_bytes(30_000, 32);
+    let b = gguf_bytes(30_000, 33);
+    let files = HashMap::from([
+        ("m-00001-of-00002.gguf".to_string(), a.clone()),
+        ("m-00002-of-00002.gguf".to_string(), b.clone()),
+    ]);
+    let mut entries = vec![
+        gguf_file("m-00001-of-00002.gguf", &a),
+        gguf_file("m-00002-of-00002.gguf", &b),
+    ];
+    entries[0].split = Some((1, 2));
+    entries[1].split = Some((2, 2));
+    let server = Server::start(files).await;
+    let fx = fixture(&server, 1);
+    let id = fx
+        .manager
+        .start("acme/tiny-GGUF", &quant(), entries)
+        .await
+        .unwrap();
+    wait_state(&fx.manager, &id, is_completed).await;
+    let paths: Vec<_> = server
+        .resolve_requests()
+        .into_iter()
+        .map(|r| r.path)
+        .collect();
+    assert_eq!(
+        paths,
+        vec![
+            "/acme/tiny-GGUF/resolve/main/m-00001-of-00002.gguf".to_string(),
+            format!("/acme/tiny-GGUF/resolve/{COMMIT}/m-00002-of-00002.gguf"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn legacy_partial_file_is_adopted_when_the_server_vouches_for_the_same_hash() {
+    let data = gguf_bytes(400_000, 34);
+    let (files, entries) = single(&data);
+    let server = Server::start(files).await;
+    let fx = fixture(&server, 1);
+    let (id, downloaded) = pause_midway(&fx, &server, entries).await;
+    std::fs::remove_file(job_path(&fx, &id).join("revision.json")).unwrap();
+
+    fx.manager.resume(&id).await.unwrap();
+    wait_state(&fx.manager, &id, is_completed).await;
+    assert_eq!(
+        server.body_requests().last().unwrap().range.as_deref(),
+        Some(format!("bytes={downloaded}-").as_str()),
+        "the legacy bytes are kept"
+    );
+    assert_eq!(
+        server.resolve_requests().last().unwrap().path,
+        "/acme/tiny-GGUF/resolve/main/m-Q4_K_M.gguf",
+        "no sidecar: resolved at main, then pinned"
+    );
+    assert_eq!(
+        std::fs::read(fx.models_dir.join("acme/tiny-GGUF/m-Q4_K_M.gguf")).unwrap(),
+        data
+    );
+}
+
+#[tokio::test]
+async fn legacy_partial_file_restarts_when_nothing_ties_it_to_the_revision() {
+    let data = gguf_bytes(400_000, 35);
+    let (files, entries) = single(&data);
+    let server = Server::start(files).await;
+    let fx = fixture(&server, 1);
+    let (id, _) = pause_midway(&fx, &server, entries).await;
+    std::fs::remove_file(job_path(&fx, &id).join("revision.json")).unwrap();
+    server.set(|b| b.hide_etag = true);
+
+    fx.manager.resume(&id).await.unwrap();
+    wait_state(&fx.manager, &id, is_completed).await;
+    assert_eq!(
+        server.body_requests().last().unwrap().range,
+        None,
+        "without a server hash the old bytes are discarded"
+    );
+    assert_eq!(
+        std::fs::read(fx.models_dir.join("acme/tiny-GGUF/m-Q4_K_M.gguf")).unwrap(),
+        data
+    );
+}
+
+#[tokio::test]
+async fn a_moved_repository_never_mixes_bytes_of_two_revisions() {
+    let data = gguf_bytes(400_000, 36);
+    let (files, entries) = single(&data);
+    let server = Server::start(files).await;
+    let fx = fixture(&server, 1);
+    let (id, _) = pause_midway(&fx, &server, entries).await;
+    std::fs::remove_file(job_path(&fx, &id).join("revision.json")).unwrap();
+    // `main` now serves other bytes of the same length.
+    server.replace_file("m-Q4_K_M.gguf", gguf_bytes(400_000, 99));
+    let before = server.body_requests().len();
+
+    fx.manager.resume(&id).await.unwrap();
+    let job = wait_state(&fx.manager, &id, is_failed).await;
+    assert_eq!(failed_code(&job), ErrorCode::DownloadFailed);
+    let DownloadState::Failed { error } = &job.state else {
+        unreachable!()
+    };
+    assert!(error
+        .details
+        .as_deref()
+        .unwrap()
+        .contains("repository changed"));
+    assert_eq!(server.body_requests().len(), before, "no byte was fetched");
+    assert!(!fx.models_dir.join("acme").exists());
+}
+
+#[tokio::test]
+async fn a_sidecar_that_disagrees_with_the_server_restarts_the_file() {
+    let data = gguf_bytes(400_000, 37);
+    let (files, entries) = single(&data);
+    let server = Server::start(files).await;
+    let fx = fixture(&server, 1);
+    let (id, _) = pause_midway(&fx, &server, entries).await;
+    let dir = job_path(&fx, &id);
+    let mut pin = pin::Pin::load(&dir).await.unwrap();
+    pin.files.get_mut("m-Q4_K_M.gguf").unwrap().sha256 = Some(sha(b"another revision"));
+    pin.save(&dir).await.unwrap();
+
+    fx.manager.resume(&id).await.unwrap();
+    wait_state(&fx.manager, &id, is_completed).await;
+    assert_eq!(server.body_requests().last().unwrap().range, None);
+    assert_eq!(
+        std::fs::read(fx.models_dir.join("acme/tiny-GGUF/m-Q4_K_M.gguf")).unwrap(),
+        data
+    );
+}
+
+#[tokio::test]
+async fn a_listing_that_disagrees_with_the_pinned_file_fails_before_any_byte() {
+    let data = gguf_bytes(50_000, 38);
+    let (files, mut entries) = single(&data);
+    entries[0].sha256 = Some(sha(b"stale listing"));
+    let server = Server::start(files).await;
+    let fx = fixture(&server, 1);
+    let id = fx
+        .manager
+        .start("acme/tiny-GGUF", &quant(), entries)
+        .await
+        .unwrap();
+    let job = wait_state(&fx.manager, &id, is_failed).await;
+    let DownloadState::Failed { error } = &job.state else {
+        unreachable!()
+    };
+    assert!(error
+        .details
+        .as_deref()
+        .unwrap()
+        .contains("repository changed"));
+    assert!(server.body_requests().is_empty());
+
+    // A wrong announced size is caught the same way.
+    let (files, entries) = single(&data);
+    let server = Server::start(files).await;
+    server.set(|b| b.announce_size = Some(1));
+    let fx = fixture(&server, 1);
+    let id = fx
+        .manager
+        .start("acme/tiny-GGUF", &quant(), entries)
+        .await
+        .unwrap();
+    wait_state(&fx.manager, &id, is_failed).await;
+    assert!(server.body_requests().is_empty());
+}
+
+#[tokio::test]
+async fn an_expired_signed_url_is_resolved_again_and_resumes_with_range() {
+    let data = gguf_bytes(400_000, 39);
+    let (files, entries) = single(&data);
+    let server = Server::start(files).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let models_dir = tmp.path().join("models");
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let m = manager_for(
+        &server,
+        db,
+        &models_dir,
+        1,
+        plenty_of_space(),
+        Some("hf_secret_token"),
+    );
+    server.set(|b| b.chunk_delay = Some(Duration::from_millis(4)));
+    let id = m.start("acme/tiny-GGUF", &quant(), entries).await.unwrap();
+    wait_for(&m, &id, "progress", |j| {
+        matches!(&j.state, DownloadState::Downloading { downloaded, .. } if *downloaded > 50_000)
+    })
+    .await;
+    m.pause(&id).await.unwrap();
+    let DownloadState::Paused { downloaded, .. } = wait_state(&m, &id, is_paused).await.state
+    else {
+        unreachable!()
+    };
+    server.set(|b| {
+        b.chunk_delay = None;
+        b.cdn_status_once = Some(403);
+    });
+    let resolves_before = server.resolve_requests().len();
+
+    m.resume(&id).await.unwrap();
+    wait_state(&m, &id, is_completed).await;
+    let range = Some(format!("bytes={downloaded}-"));
+    let cdn = server.body_requests();
+    let last_two = &cdn[cdn.len() - 2..];
+    assert_eq!(last_two[0].range, range, "the refused request");
+    assert_eq!(last_two[1].range, range, "the retry keeps Range");
+    assert_eq!(
+        server.resolve_requests().len() - resolves_before,
+        2,
+        "a fresh signed URL after the 403"
+    );
+    assert!(
+        cdn.iter().all(|r| r.auth.is_none()),
+        "the token never reaches the CDN origin"
+    );
+    assert!(server
+        .resolve_requests()
+        .iter()
+        .all(|r| r.auth.as_deref() == Some("Bearer hf_secret_token")));
+    assert_eq!(
+        std::fs::read(models_dir.join("acme/tiny-GGUF/m-Q4_K_M.gguf")).unwrap(),
+        data
+    );
+}
+
+#[tokio::test]
+async fn a_complete_part_is_verified_instead_of_restarted() {
+    let data = gguf_bytes(400_000, 40);
+    let (files, entries) = single(&data);
+    let server = Server::start(files).await;
+    let fx = fixture(&server, 1);
+    let (id, _) = pause_midway(&fx, &server, entries).await;
+    let part = job_path(&fx, &id).join("m-Q4_K_M.gguf.part");
+    std::fs::write(&part, &data).unwrap();
+    let before = server.body_requests().len();
+
+    fx.manager.resume(&id).await.unwrap();
+    wait_state(&fx.manager, &id, is_completed).await;
+    assert_eq!(
+        server.body_requests().len(),
+        before,
+        "nothing downloaded again"
+    );
+    assert_eq!(
+        std::fs::read(fx.models_dir.join("acme/tiny-GGUF/m-Q4_K_M.gguf")).unwrap(),
+        data
+    );
+}
+
+#[tokio::test]
+async fn a_complete_but_corrupted_part_is_reported_as_corruption() {
+    let data = gguf_bytes(400_000, 41);
+    let (files, entries) = single(&data);
+    let server = Server::start(files).await;
+    let fx = fixture(&server, 1);
+    let (id, _) = pause_midway(&fx, &server, entries).await;
+    let part = job_path(&fx, &id).join("m-Q4_K_M.gguf.part");
+    std::fs::write(&part, vec![0x55u8; data.len()]).unwrap();
+
+    fx.manager.resume(&id).await.unwrap();
+    let job = wait_state(&fx.manager, &id, is_failed).await;
+    assert_eq!(failed_code(&job), ErrorCode::ChecksumMismatch);
+    assert!(!part.exists());
+}
+
+#[tokio::test]
+async fn resolver_calls_feed_the_resolvers_bucket() {
+    let data = gguf_bytes(20_000, 42);
+    let (files, entries) = single(&data);
+    let server = Server::start(files).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let hf = HfClient::with_base_url(&server.base_url, None).unwrap();
+    let limits = hf.rate_limits();
+    let m = DownloadManager::with_config(
+        Arc::new(Database::open_in_memory().unwrap()),
+        hf,
+        tmp.path().join("models"),
+        1,
+        test_config(),
+        plenty_of_space(),
+    )
+    .unwrap();
+    let id = m.start("acme/tiny-GGUF", &quant(), entries).await.unwrap();
+    wait_state(&m, &id, is_completed).await;
+    let bucket = limits.bucket("resolvers").expect("resolvers observed");
+    assert_eq!(bucket.remaining, Some(2999));
+    assert_eq!(bucket.quota, Some(3000));
 }
