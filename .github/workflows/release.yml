@@ -26,11 +26,15 @@ jobs:
       - name: Check the tag matches the app version
         run: |
           tag="${GITHUB_REF_NAME#v}"
-          version="$(node -p "require('./package.json').version")"
-          if [ "$tag" != "$version" ]; then
-            echo "::error::tag v$tag does not match package.json version $version"
-            exit 1
-          fi
+          pkg="$(node -p "require('./package.json').version")"
+          tauri="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          cargo="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p;}' Cargo.toml)"
+          for v in "$pkg" "$tauri" "$cargo"; do
+            if [ "$tag" != "$v" ]; then
+              echo "::error::tag v$tag does not match versions (package.json=$pkg, tauri.conf.json=$tauri, Cargo.toml=$cargo)"
+              exit 1
+            fi
+          done
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -60,7 +64,7 @@ jobs:
       - name: Checksums
         run: |
           mkdir dist
-          cp target/release/bundle/dmg/*.dmg dist/
+          cp target/release/bundle/dmg/Nido_*_aarch64.dmg dist/
           cd dist
           shasum -a 256 ./*.dmg | tee SHA256SUMS.txt
 
