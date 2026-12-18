@@ -36,3 +36,21 @@ pub async fn read_third_party_notices(app: tauri::AppHandle) -> Result<String, A
         AppError::new(ErrorCode::Io, "File operation failed").with_details(e.to_string())
     })
 }
+
+/// Enables or disables the chat commands of the native menu to match the app state.
+#[tauri::command]
+pub fn set_menu_state<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    chat_open: bool,
+    generating: bool,
+    has_response: bool,
+    model_loaded: bool,
+) {
+    let state = crate::menu::MenuState {
+        chat_open,
+        generating,
+        has_response,
+        model_loaded,
+    };
+    crate::menu::apply_state(&app, &state);
+}

@@ -97,7 +97,9 @@ pub fn run() {
                 secrets,
                 log_dir,
             });
-            app.set_menu(menu::build(app.handle())?)?;
+            let (app_menu, menu_handles) = menu::build(app.handle())?;
+            app.set_menu(app_menu)?;
+            app.manage(menu_handles);
             Ok(())
         })
         .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()))
@@ -149,6 +151,7 @@ pub fn run() {
             commands::chats::save_chat_markdown,
             commands::chats::search_chats,
             commands::system::open_logs_folder,
+            commands::system::set_menu_state,
             commands::system::read_third_party_notices,
             commands::settings::get_settings,
             commands::settings::update_settings,
