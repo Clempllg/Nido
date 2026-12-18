@@ -3,7 +3,10 @@ import type { Settings } from '#lib/api';
 /** Mirrors the appearance-related settings onto <html> data attributes that app.css reads. */
 export const APPEARANCE_CACHE_KEY = 'nido.appearance';
 
-export function applyAppearance(root: HTMLElement, settings: Settings, reducedMotion: boolean,
+export function applyAppearance(
+  root: HTMLElement,
+  settings: Settings,
+  reducedMotion: boolean,
   reducedTransparency = false
 ) {
   root.dataset.theme = settings.appearance.theme;

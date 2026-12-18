@@ -690,7 +690,8 @@
     "good": "Good",
     "fair": "Fair",
     "poor": "Poor",
-    "wontFit": "Won't fit"
+    "wontFit": "Won't fit",
+    "estimateHint": "Estimated from the model size. Open the model for exact figures."
   },
   "errors": {
     "settingsLoad": "Settings could not be loaded. Defaults are in use.",

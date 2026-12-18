@@ -65,7 +65,12 @@
         </span>
       {/if}
       {#if speed}
-        <span class="ml-auto text-xs font-medium text-fg tabular-nums">{speed}</span>
+        <span
+          class="ml-auto text-xs font-medium text-fg tabular-nums"
+          title={estimate.isApproximate ? t('rating.estimateHint') : undefined}
+        >
+          {speed}
+        </span>
       {/if}
     {:else if shown?.noVariants}
       <span class="text-xs text-fg-secondary">{t('marketplace.card.noVariants')}</span>

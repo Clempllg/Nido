@@ -15,9 +15,10 @@
 
   const tone = { good: 'good', fair: 'fair', poor: 'poor', wontFit: 'wont' } as const;
   const label = $derived(t(`rating.${rating}`));
+  const hint = t('rating.estimateHint');
 </script>
 
-<span use:pop class="inline-flex">
+<span use:pop class="inline-flex" title={approximate ? hint : undefined}>
   <Badge tone={tone[rating]} class={className}>
     <span
       aria-hidden="true"
@@ -30,5 +31,6 @@
             : 'bg-wont'}"
     ></span>
     {approximate ? '~' : ''}{label}
+    {#if approximate}<span class="sr-only">. {hint}</span>{/if}
   </Badge>
 </span>
