@@ -124,7 +124,27 @@
     <SidebarSearch />
   </div>
 
-  <div class="mt-2 min-h-0 flex-1 overflow-y-auto px-3 pb-2">
+  <div class="mt-1 flex flex-col gap-0.5 border-b border-border px-3 pb-2">
+    <SidebarItem href="/marketplace/recommended" active={inMarketplace} {pill}>
+      {#snippet icon()}<Store class="size-4" aria-hidden="true" />{/snippet}
+      {t('sidebar.marketplace')}
+      {#snippet trailing()}<Kbd>{formatShortcut(shortcuts.marketplace[0])}</Kbd>{/snippet}
+    </SidebarItem>
+    {#if downloads.activeCount > 0}
+      <SidebarDownloads />
+    {/if}
+    <button
+      type="button"
+      onclick={openPicker}
+      aria-label="{statusText}. {t('sidebar.runtime.open')}"
+      class="flex items-center gap-2 rounded-md px-2 py-(--row-py) text-sm text-fg-secondary transition-colors duration-(--dur-fast) ease-standard hover:bg-surface hover:text-fg"
+    >
+      <StatusDot status={runtime.state.kind} progress={runtime.progress} />
+      <span class="min-w-0 flex-1 truncate text-left">{statusText}</span>
+    </button>
+  </div>
+
+  <div class="min-h-0 flex-1 overflow-y-auto px-3 pb-2">
     {#if search.open}
       <SearchResults />
     {:else if !chats.loaded}
@@ -167,27 +187,7 @@
     {/if}
   </div>
 
-  <div class="flex flex-col gap-0.5 border-t border-border px-3 py-2">
-    <SidebarItem href="/marketplace/recommended" active={inMarketplace} {pill}>
-      {#snippet icon()}<Store class="size-4" aria-hidden="true" />{/snippet}
-      {t('sidebar.marketplace')}
-      {#snippet trailing()}<Kbd>{formatShortcut(shortcuts.marketplace[0])}</Kbd>{/snippet}
-    </SidebarItem>
-    {#if downloads.activeCount > 0}
-      <SidebarDownloads />
-    {/if}
-  </div>
-
-  <div class="flex flex-col gap-1 border-t border-border px-3 py-2">
-    <button
-      type="button"
-      onclick={openPicker}
-      aria-label="{statusText}. {t('sidebar.runtime.open')}"
-      class="flex items-center gap-2 rounded-md px-2 py-(--row-py) text-sm text-fg-secondary transition-colors duration-(--dur-fast) ease-standard hover:bg-surface hover:text-fg"
-    >
-      <StatusDot status={runtime.state.kind} progress={runtime.progress} />
-      <span class="min-w-0 flex-1 truncate text-left">{statusText}</span>
-    </button>
+  <div class="border-t border-border px-3 py-2">
     <button
       type="button"
       onclick={() => ui.openSettings()}

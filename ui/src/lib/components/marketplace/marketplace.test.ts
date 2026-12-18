@@ -46,6 +46,13 @@ describe('RatingBadge', () => {
     rerender({ rating: 'poor' });
     expect(screen.getByText('Poor')).toBeInTheDocument();
   });
+
+  it('explains the estimate with a tooltip and an accessible description', () => {
+    render(RatingBadge, { rating: 'good', approximate: true });
+    const hint = 'Estimated from the model size. Open the model for exact figures.';
+    expect(screen.getByText(`. ${hint}`)).toHaveClass('sr-only');
+    expect(screen.getByText('~Good').closest('[title]')).toHaveAttribute('title', hint);
+  });
 });
 
 describe('ModelCard', () => {

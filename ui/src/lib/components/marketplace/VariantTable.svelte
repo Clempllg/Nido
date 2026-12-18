@@ -103,6 +103,7 @@
               'px-2 py-2 text-right whitespace-nowrap tabular-nums',
               isSelected ? 'text-fg' : 'text-fg-secondary'
             )}
+            title={estimate?.estimate.isApproximate ? t('rating.estimateHint') : undefined}
           >
             {#if estimate}
               {formatSpeed(estimate.estimate.tokensPerSecond, estimate.estimate.isApproximate) ??

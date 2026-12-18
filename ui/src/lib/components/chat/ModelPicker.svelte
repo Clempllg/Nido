@@ -27,7 +27,7 @@
   import { cn } from '#lib/utils/cn';
   import { formatBytes, formatSpeed } from '#lib/utils/format';
   import { formatShortcut, shortcuts } from '#lib/utils/keyboard';
-  import { dotStatus, logoKind } from '#lib/utils/providers';
+  import { dotStatus, logoKind, statusKey } from '#lib/utils/providers';
   import RatingBadge from '../marketplace/RatingBadge.svelte';
   import { ProviderLogo } from '../providers';
   import { Button, ConfirmDialog, Kbd, Popover, Skeleton, StatusDot, Switch } from '../ui';
@@ -493,6 +493,13 @@
               <StatusDot
                 status={provider ? dotStatus(provider.status) : runtime.isReady ? 'ready' : 'idle'}
               />
+              <span class="sr-only">
+                {provider
+                  ? t(statusKey(provider.status))
+                  : runtime.isReady
+                    ? t('picker.nidoReady')
+                    : t('picker.nidoIdle')}
+              </span>
               {#if selected}<Check class="size-3.5 text-accent-text" aria-hidden="true" />{/if}
             </button>
           </li>

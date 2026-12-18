@@ -12,6 +12,7 @@
   import { AppShell } from '#lib/components/layout';
   import { Toaster } from '#lib/components/ui';
   import { applyAppearance } from '#lib/stores/appearance';
+  import { reducedTransparency } from '#lib/stores/transparency.svelte';
   import { chats } from '#lib/stores/chats.svelte';
   import { runtime } from '#lib/stores/runtime.svelte';
   import { downloads } from '#lib/stores/downloads.svelte';
@@ -34,7 +35,12 @@
 
   // Appearance and motion follow the settings live.
   $effect(() => {
-    applyAppearance(document.documentElement, settings.value, reduced.current);
+    applyAppearance(
+      document.documentElement,
+      settings.value,
+      reduced.current,
+      reducedTransparency.current
+    );
   });
 
   $effect(() => {

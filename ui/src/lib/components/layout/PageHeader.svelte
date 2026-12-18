@@ -4,6 +4,7 @@
   import { t } from '#lib/i18n/t';
   import { ui } from '#lib/stores/ui.svelte';
   import { cn } from '#lib/utils/cn';
+  import { titleWhenTruncated } from '#lib/utils/truncation';
   import { IconButton } from '../ui';
   import TitlebarDragRegion from './TitlebarDragRegion.svelte';
 
@@ -35,6 +36,7 @@
     <div class="min-w-0 flex-1">{@render titleContent()}</div>
   {:else if title}
     <h1
+      use:titleWhenTruncated
       class="min-w-0 flex-1 truncate text-base font-semibold text-fg"
       data-tauri-drag-region
       ondblclick={ontitledblclick}

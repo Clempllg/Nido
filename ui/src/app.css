@@ -11,6 +11,7 @@
  *   data-contrast     normal | more
  *   data-text-size    s | m | l | xl
  *   data-reduce-motion true | false
+ *   data-reduce-transparency true | false   (mirrors the macOS Reduce transparency preference)
  *   data-focus-ring   auto | always
  */
 
@@ -86,6 +87,9 @@
   --sidebar-width: 260px;
   --control-h: 2rem;
   --control-h-sm: 1.5rem;
+  /* Minimum pointer hit area of any control (macOS default control size, 28px). Small controls
+     keep their visual size and reach it through .nido-hit. */
+  --hit-min: 1.75rem;
   --row-py: 0.375rem;
   --section-gap: 1.25rem;
 
@@ -504,6 +508,21 @@ html[data-reduce-motion='true'] .nido-shimmer {
   animation: nido-spin 0.9s linear infinite;
 }
 
+/* Invisible hit-area expansion: the visual size is unchanged, the clickable area grows to at least
+   --hit-min in both axes. Neighboring controls need a gap of (--hit-min - size) to not overlap. */
+.nido-hit {
+  position: relative;
+}
+.nido-hit::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-min));
+  height: max(100%, var(--hit-min));
+  transform: translate(-50%, -50%);
+}
+
 /* Hover lift is a transform, so it is dropped when motion is reduced. */
 html[data-reduce-motion='true'] .nido-lift:hover {
   transform: none;
@@ -515,6 +534,28 @@ html[data-reduce-motion='true'] .nido-lift:hover {
 }
 html[data-native='true'] .sidebar-surface {
   background: transparent;
+}
+
+/* Reduce transparency. Native vs CSS: the sidebar's vibrancy material is drawn by macOS behind
+   the transparent webview and follows the system setting on its own. Everything below is the
+   CSS side only: the webview's transparent sidebar background and the blurred, dimmed scrims
+   become opaque tokens. Popovers, menus and dialogs already use opaque tokens. The media query
+   covers the first paint; the data attribute mirrors it like the other OS flags. */
+@media (prefers-reduced-transparency: reduce) {
+  html[data-native='true'] .sidebar-surface {
+    background: var(--surface);
+  }
+  .bg-overlay {
+    background-color: var(--surface);
+    backdrop-filter: none;
+  }
+}
+html[data-reduce-transparency='true'][data-native='true'] .sidebar-surface {
+  background: var(--surface);
+}
+html[data-reduce-transparency='true'] .bg-overlay {
+  background-color: var(--surface);
+  backdrop-filter: none;
 }
 
 /* ---------- Rendered Markdown (model cards) ---------- */

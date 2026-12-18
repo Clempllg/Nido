@@ -11,7 +11,7 @@
 <div
   role="group"
   aria-label={t('chat.find.label')}
-  class="mx-auto mt-2 flex w-full max-w-[760px] items-center gap-1 rounded-lg border border-border bg-surface px-3 py-1"
+  class="mx-auto mt-2 flex w-full max-w-[760px] items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1"
 >
   <p role="status" aria-live="polite" class="min-w-0 flex-1 truncate text-sm text-fg-secondary">
     {#if total > 0}

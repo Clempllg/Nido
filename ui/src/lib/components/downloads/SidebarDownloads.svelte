@@ -8,7 +8,7 @@
   let open = $state(false);
 </script>
 
-<Popover bind:open side="right" align="end" label={t('downloads.popover.label')} class="w-80 p-0">
+<Popover bind:open side="right" align="start" label={t('downloads.popover.label')} class="w-80 p-0">
   {#snippet trigger({ props })}
     <button
       type="button"
