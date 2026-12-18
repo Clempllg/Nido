@@ -1,9 +1,12 @@
 //! SQLite storage (SPEC §4.8). All SQL in the code base lives in this module.
 
 pub mod catalog_cache_repo;
+pub mod chats_repo;
 pub mod downloads_repo;
 pub mod installed_models_repo;
+pub mod messages_repo;
 mod migrations;
+pub mod model_defaults_repo;
 pub mod settings_repo;
 
 use std::path::Path;
