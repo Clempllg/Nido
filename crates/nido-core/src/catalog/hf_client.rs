@@ -1,8 +1,10 @@
 //! Hugging Face HTTP client and response parsing (SPEC §4.4).
 //!
 //! Response shapes were verified against the real API; recorded responses live in
-//! `tests/fixtures/`. At most [`MAX_CONCURRENT_REQUESTS`] requests are in flight and `429`
-//! responses are retried with exponential backoff and jitter.
+//! `tests/fixtures/`. At most [`MAX_CONCURRENT_REQUESTS`] requests are in flight. A `429`
+//! blocks its rate-limit bucket until the advertised reset (`t` + 1 s + jitter, else
+//! `retry-after`) and the retry waits for that; a success reporting `r=0` blocks the bucket
+//! the same way. Exponential backoff with jitter only applies to `5xx` answers.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -175,12 +177,15 @@ impl HfError {
     }
 }
 
-/// Backoff policy for `429` and `5xx` answers.
+/// Retry policy for `429` and `5xx` answers.
+///
+/// A `429` waits for its bucket's advertised reset; the exponential delay below applies to
+/// `5xx` answers (and is the fallback when a `429` advertises no reset).
 #[derive(Debug, Clone, Copy)]
 pub struct RetryPolicy {
     /// Retries after the first attempt.
     pub max_retries: u32,
-    /// Delay before the first retry; doubled each time, plus up to 50 % jitter.
+    /// Delay before the first `5xx` retry; doubled each time, plus up to 50 % jitter.
     pub base_delay: Duration,
 }
 
