@@ -162,12 +162,12 @@ class ChatsStore {
   }
 
   /** Sends a message in the open chat. The answer streams into `streams`. */
-  async send(content: string): Promise<boolean> {
+  async send(content: string, images?: string[]): Promise<boolean> {
     const chat = this.current?.chat;
     const text = content.trim();
     if (
       !chat ||
-      !text ||
+      (!text && !images?.length) ||
       this.#deleting.has(chat.id) ||
       this.generating ||
       (!chat.providerId && this.localGenerating)
@@ -180,6 +180,7 @@ class ChatsStore {
       chatId: chat.id,
       role: 'user',
       content: text,
+      ...(images?.length ? { images } : {}),
       reasoning: null,
       modelId: null,
       optionsSnapshot: null,
@@ -193,7 +194,9 @@ class ChatsStore {
     };
     this.current!.messages = [...this.current!.messages, optimistic];
     try {
-      await sendMessage(chat.id, text, (event) => this.#onEvent(chat.id, chat.modelId, event));
+      const onEvent = (event: GenerationEvent) => this.#onEvent(chat.id, chat.modelId, event);
+      if (images?.length) await sendMessage(chat.id, text, onEvent, images);
+      else await sendMessage(chat.id, text, onEvent);
       this.#readyToStop(chat.id);
       void this.refreshList();
       return true;

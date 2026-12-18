@@ -36,6 +36,8 @@ pub struct Endpoint {
 pub struct LaunchSpec {
     /// First part of the GGUF.
     pub model_path: PathBuf,
+    /// Optional local multimodal projector.
+    pub mmproj_path: Option<PathBuf>,
     /// Load options.
     pub load_options: LoadOptions,
 }
@@ -168,6 +170,9 @@ impl ProcessLauncher {
             "--api-key".into(),
             api_key.to_string(),
         ];
+        if let Some(path) = &spec.mmproj_path {
+            args.extend(["--mmproj".into(), path.to_string_lossy().into_owned()]);
+        }
         args.extend(spec.load_options.to_args(self.performance_cores));
         args.push("--jinja".into());
         args.push("--no-webui".into());
@@ -311,6 +316,7 @@ mod tests {
         let launcher = ProcessLauncher::new(PathBuf::from("/x/llama-server"), Some(6));
         let spec = LaunchSpec {
             model_path: PathBuf::from("/m/a.gguf"),
+            mmproj_path: None,
             load_options: LoadOptions::default(),
         };
         let args = launcher.args(&spec, 5555, "k");
@@ -319,6 +325,20 @@ mod tests {
             "-m /m/a.gguf --host 127.0.0.1 --port 5555 --api-key k -c 8192 -ngl all -fa auto \
              -t 6 --jinja --no-webui"
         );
+    }
+
+    #[test]
+    fn adds_the_projector_as_a_single_path_argument() {
+        let launcher = ProcessLauncher::new(PathBuf::from("/x/llama-server"), None);
+        let spec = LaunchSpec {
+            model_path: "/m/a.gguf".into(),
+            mmproj_path: Some("/m/a model.mmproj.gguf".into()),
+            load_options: LoadOptions::default(),
+        };
+        let args = launcher.args(&spec, 5555, "k");
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--mmproj", "/m/a model.mmproj.gguf"]));
     }
 
     #[test]
@@ -341,6 +361,7 @@ mod tests {
         let launcher = ProcessLauncher::new(PathBuf::from("/nonexistent/llama-server"), None);
         let spec = LaunchSpec {
             model_path: PathBuf::from("/m/a.gguf"),
+            mmproj_path: None,
             load_options: LoadOptions::default(),
         };
         assert!(matches!(

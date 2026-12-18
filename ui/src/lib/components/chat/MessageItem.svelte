@@ -103,6 +103,13 @@
         matched && 'nido-match'
       )}
     >
+      {#each message.images ?? [] as image}
+        <img
+          src={image}
+          alt={t('chat.composer.attachedImage')}
+          class="mb-1 max-h-60 max-w-full rounded-md object-contain"
+        />
+      {/each}
       <span class="sr-only">{t('chat.messages.you')}: </span>{message.content}
     </div>
   </div>

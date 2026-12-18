@@ -22,6 +22,10 @@ fn from_row(r: &Row<'_>) -> Result<Message, rusqlite::Error> {
         chat_id: r.get(1)?,
         role: MessageRole::parse(&role).ok_or_else(|| conv_err(2, "unknown role"))?,
         content: r.get(3)?,
+        images: r
+            .get::<_, Option<String>>(14)?
+            .map(|s| serde_json::from_str(&s).map_err(|e| conv_err(14, &e.to_string())))
+            .transpose()?,
         reasoning: r.get(4)?,
         model_id: r.get(5)?,
         options_snapshot: snapshot
@@ -51,7 +55,7 @@ fn from_row(r: &Row<'_>) -> Result<Message, rusqlite::Error> {
 
 const COLUMNS: &str = "id, chat_id, role, content, reasoning, model_id, options_snapshot, \
                        tokens_per_second, token_count, created_at, status, reasoning_ms, \
-                       prompt_token_count, generated_token_count";
+                       prompt_token_count, generated_token_count, images";
 
 /// Inserts a message.
 pub fn insert(db: &Database, m: &Message) -> Result<(), StorageError> {
@@ -60,9 +64,10 @@ pub fn insert(db: &Database, m: &Message) -> Result<(), StorageError> {
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
+    let images = m.images.as_ref().map(serde_json::to_string).transpose()?;
     db.lock()?.execute(
         &format!(
-            "INSERT INTO messages ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
+            "INSERT INTO messages ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"
         ),
         params![
             m.id,
@@ -79,6 +84,7 @@ pub fn insert(db: &Database, m: &Message) -> Result<(), StorageError> {
             m.reasoning_ms.map(i64::from),
             m.prompt_token_count,
             m.generated_token_count,
+            images,
         ],
     )?;
     Ok(())
@@ -94,6 +100,20 @@ pub fn list(db: &Database, chat_id: &str) -> Result<Vec<Message>, StorageError> 
         .query_map([chat_id], from_row)?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
+}
+
+/// Whether the chat history, optionally truncated before a message, contains images.
+pub fn has_images_before(
+    db: &Database,
+    chat_id: &str,
+    before: Option<&str>,
+) -> Result<bool, StorageError> {
+    Ok(db.lock()?.query_row(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE chat_id = ?1 AND images IS NOT NULL
+         AND (?2 IS NULL OR rowid < (SELECT rowid FROM messages WHERE id = ?2 AND chat_id = ?1)))",
+        params![chat_id, before],
+        |r| r.get(0),
+    )?)
 }
 
 /// Reads one message.

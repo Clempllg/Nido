@@ -17,6 +17,8 @@ pub struct ChatMessage {
     pub role: String,
     /// Text.
     pub content: String,
+    /// Local image data URLs.
+    pub images: Option<Vec<String>>,
 }
 
 /// A chat completion request.
@@ -40,7 +42,22 @@ impl ChatRequest {
             messages.push(json!({"role": "system", "content": sys}));
         }
         for m in &self.messages {
-            messages.push(json!({"role": m.role, "content": m.content}));
+            let content = match &m.images {
+                Some(images) if !images.is_empty() => {
+                    let mut parts = Vec::new();
+                    if !m.content.is_empty() {
+                        parts.push(json!({"type": "text", "text": m.content}));
+                    }
+                    parts.extend(
+                        images
+                            .iter()
+                            .map(|url| json!({"type": "image_url", "image_url": {"url": url}})),
+                    );
+                    json!(parts)
+                }
+                _ => json!(m.content),
+            };
+            messages.push(json!({"role": m.role, "content": content}));
         }
         let mut body = json!({
             "messages": messages,
@@ -100,6 +117,7 @@ pub struct ChatStream {
     parser: SseParser,
     queue: VecDeque<StreamItem>,
     finished: bool,
+    has_images: bool,
     deltas: u32,
     first_delta: Option<Instant>,
     last_timings: Option<super::sse::Timings>,
@@ -115,6 +133,10 @@ impl ChatStream {
         endpoint: &Endpoint,
         request: &ChatRequest,
     ) -> Result<Self, RuntimeError> {
+        let has_images = request
+            .messages
+            .iter()
+            .any(|message| message.images.is_some());
         let mut post = client
             .post(format!("{}/v1/chat/completions", endpoint.base_url))
             .json(&request.body());
@@ -136,6 +158,11 @@ impl ChatStream {
         }
         if !response.status().is_success() {
             let status = response.status();
+            if has_images {
+                return Err(RuntimeError::Generation(format!(
+                    "HTTP {status}: image request rejected"
+                )));
+            }
             let body = response.text().await.unwrap_or_default();
             let snippet: String = body.chars().take(300).collect();
             return Err(RuntimeError::Generation(format!(
@@ -147,6 +174,7 @@ impl ChatStream {
             parser: SseParser::default(),
             queue: VecDeque::new(),
             finished: false,
+            has_images,
             deltas: 0,
             first_delta: None,
             last_timings: None,
@@ -190,7 +218,14 @@ impl ChatStream {
             Payload::Done => {
                 self.finish();
             }
-            Payload::Error(msg) => return Err(RuntimeError::Generation(msg)),
+            Payload::Error(msg) => {
+                let message = if self.has_images {
+                    "Image generation failed".into()
+                } else {
+                    msg
+                };
+                return Err(RuntimeError::Generation(message));
+            }
             Payload::Chunk(ChunkInfo {
                 content,
                 reasoning,
@@ -272,6 +307,7 @@ mod tests {
             messages: vec![ChatMessage {
                 role: "user".into(),
                 content: "hi".into(),
+                images: None,
             }],
             options,
             model: None,

@@ -67,6 +67,19 @@ otherwise.
 - **Accessible**: light and dark themes, accent colors, density, text size, high contrast and
   reduced motion.
 
+### Images in local chats
+
+Use a vision-capable GGUF model and obtain its matching multimodal projector GGUF from the
+model publisher. Put the projector beside the model's first GGUF file and give it the same
+base name with `.mmproj.gguf` at the end. For example, pair `Vision-Q4_K_M.gguf` with
+`Vision-Q4_K_M.mmproj.gguf`. Use the model's **Reveal in Finder** action to locate the
+folder, then unload and reload the model in Nido after adding the projector.
+
+Click **Attach images** or paste an image into the composer. You can send up to four PNG or
+JPEG files per message, up to 5 MiB each, with optional text. Images are stored with the
+conversation on this Mac and included in later turns. Image conversations require a
+compatible model served by Nido. Markdown export includes a marker for each attachment.
+
 ## Requirements
 
 - Apple Silicon Mac (M1 or later)
