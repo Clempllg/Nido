@@ -54,7 +54,9 @@ pub fn render(
 
 /// An excerpt of `text` around the first (ASCII case-insensitive) occurrence of `needle`.
 pub fn snippet(text: &str, needle: &str) -> String {
-    let flat: Vec<char> = text
+    // Markdown punctuation is noise in a one-line excerpt.
+    let plain = text.replace(['*', '`', '#', '>'], "");
+    let flat: Vec<char> = plain
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -149,5 +151,6 @@ mod tests {
         assert!(s.starts_with('…') && s.ends_with('…'));
         assert!(s.chars().count() < 160);
         assert_eq!(snippet("short text", "zzz"), "short text");
+        assert_eq!(snippet("**Bold** `code`", "bold"), "Bold code");
     }
 }

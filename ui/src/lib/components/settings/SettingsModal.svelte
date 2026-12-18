@@ -12,6 +12,7 @@
   } from '@lucide/svelte';
   import { fadeSlide } from '#lib/motion';
   import { t, type MessageKey } from '#lib/i18n/t';
+  import { settings } from '#lib/stores/settings.svelte';
   import { ui } from '#lib/stores/ui.svelte';
   import { cn } from '#lib/utils/cn';
   import { Dialog } from '../ui';
@@ -42,6 +43,17 @@
     )
   );
   const Active = $derived(sections[activeIndex].body);
+
+  // The indicator follows the measured button, so labels that wrap (large text sizes) keep
+  // it aligned.
+  let buttons = $state<HTMLButtonElement[]>([]);
+  let pill = $state({ top: 0, height: 0 });
+  $effect(() => {
+    void settings.value.accessibility.textSize;
+    void ui.settingsOpen;
+    const button = buttons[activeIndex];
+    if (button) pill = { top: button.offsetTop, height: button.offsetHeight };
+  });
 </script>
 
 <Dialog
@@ -60,17 +72,19 @@
       <div class="relative flex flex-col gap-0.5">
         <span
           aria-hidden="true"
-          class="absolute top-0 left-0 w-full rounded-md bg-accent-subtle transition-transform duration-(--dur-base) ease-emphasized"
-          style="height: var(--control-h); transform: translateY(calc({activeIndex} * (var(--control-h) + 0.125rem)))"
+          class="absolute left-0 w-full rounded-md bg-accent-subtle transition-[top,height] duration-(--dur-base) ease-emphasized"
+          style:top="{pill.top}px"
+          style:height="{pill.height}px"
         ></span>
         {#each sections as section, i (section.id)}
           {@const Icon = section.icon}
           <button
+            bind:this={buttons[i]}
             type="button"
             aria-current={i === activeIndex ? 'page' : undefined}
             onclick={() => ui.setSettingsSection(section.id)}
             class={cn(
-              'relative flex h-(--control-h) items-center gap-2 rounded-md px-2 text-sm',
+              'relative flex min-h-(--control-h) items-center gap-2 rounded-md px-2 py-1 text-left text-sm',
               'transition-colors duration-(--dur-fast) ease-standard',
               i === activeIndex ? 'font-medium text-fg' : 'text-fg-secondary hover:text-fg'
             )}

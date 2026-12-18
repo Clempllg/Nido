@@ -465,7 +465,9 @@ function stream(chat: Chat, prompt: string, onEvent: (event: GenerationEvent) =>
     let reasoning = '';
     let reasoningMs: number | null = null;
     const thinkStart = Date.now();
-    if (resolved.options.thinking) {
+    // Like a Qwen3-style template: thinking is on unless the user turned it off.
+    const supports = mockListInstalled().find((m) => m.id === chat.modelId)?.supportsThinking;
+    if (resolved.options.thinking ?? supports) {
       for (const word of 'Let me think about this step by step. '.split(/(?<= )/)) {
         if (stopped) break;
         reasoning += word;
@@ -514,7 +516,7 @@ function stream(chat: Chat, prompt: string, onEvent: (event: GenerationEvent) =>
 const SNIPPET_RADIUS = 60;
 
 function snippet(text: string, needle: string): string {
-  const flat = text.replace(/\s+/g, ' ');
+  const flat = text.replace(/[*`#>]+/g, '').replace(/\s+/g, ' ');
   const at = Math.max(0, flat.toLowerCase().indexOf(needle.toLowerCase()));
   const from = Math.max(0, at - SNIPPET_RADIUS);
   const to = Math.min(flat.length, at + needle.length + SNIPPET_RADIUS);

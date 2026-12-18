@@ -70,11 +70,14 @@
   <div
     use:appear
     data-message-id={message.id}
-    class={cn('group nido-message my-4 flex justify-end', matched && 'nido-match')}
+    class="group nido-message my-4 flex justify-end"
     aria-current={matched ? 'location' : undefined}
   >
     <div
-      class="max-w-[85%] rounded-lg bg-surface px-4 py-2 text-base break-words whitespace-pre-wrap text-fg"
+      class={cn(
+        'max-w-[85%] rounded-lg bg-surface px-4 py-2 text-base break-words whitespace-pre-wrap text-fg',
+        matched && 'nido-match'
+      )}
     >
       <span class="sr-only">{t('chat.messages.you')}: </span>{message.content}
     </div>
