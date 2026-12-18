@@ -3,7 +3,7 @@
 
 mod approx;
 mod cache;
-mod hf_client;
+pub mod hf_client;
 mod models;
 mod recommend;
 
@@ -83,6 +83,34 @@ impl From<CatalogError> for AppError {
             CatalogError::Hf(HfError::RateLimited) => {
                 (ErrorCode::HfRateLimited, "Hugging Face rate limit reached")
             }
+            CatalogError::Hf(HfError::Response(reason)) => match reason {
+                hf_client::HfResponseError::Gated => {
+                    (ErrorCode::HfGated, "This repository requires access")
+                }
+                hf_client::HfResponseError::Unavailable => (
+                    ErrorCode::HfUnavailable,
+                    "Repository unavailable or private",
+                ),
+                hf_client::HfResponseError::NotFound => {
+                    (ErrorCode::NotFound, "Requested item not found")
+                }
+                hf_client::HfResponseError::Disabled => {
+                    (ErrorCode::HfDisabled, "Repository is disabled")
+                }
+                hf_client::HfResponseError::Egress => {
+                    (ErrorCode::HfEgressLimit, "Repository egress limit reached")
+                }
+                hf_client::HfResponseError::Unauthorized => {
+                    (ErrorCode::HfUnauthorized, "Hugging Face denied access")
+                }
+                hf_client::HfResponseError::RateLimited => {
+                    (ErrorCode::HfRateLimited, "Hugging Face rate limit reached")
+                }
+                hf_client::HfResponseError::Status(_) => (
+                    ErrorCode::NetworkUnavailable,
+                    "Unexpected Hugging Face response",
+                ),
+            },
             CatalogError::Hf(HfError::Unauthorized(_)) => (
                 ErrorCode::HfUnauthorized,
                 "Hugging Face denied access to this repository",

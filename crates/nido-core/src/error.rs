@@ -18,6 +18,12 @@ pub enum ErrorCode {
     HfRateLimited,
     /// Hugging Face rejected the credentials.
     HfUnauthorized,
+    /// The repository is unavailable or private.
+    HfUnavailable,
+    /// The repository is disabled.
+    HfDisabled,
+    /// The repository egress limit has been reached.
+    HfEgressLimit,
     /// The repository is gated.
     HfGated,
     /// The requested item does not exist.

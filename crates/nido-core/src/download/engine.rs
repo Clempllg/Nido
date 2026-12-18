@@ -341,7 +341,9 @@ impl Inner {
             req = req.header(RANGE, format!("bytes={}-", *offset));
         }
         // reqwest drops `Authorization` when a redirect leaves the original host.
-        if let Some(token) = self.hf.token() {
+        let token = self.hf.token();
+        let authenticated = token.is_some();
+        if let Some(token) = token {
             req = req.bearer_auth(token);
         }
         let mut resp = tokio::select! {
@@ -367,8 +369,17 @@ impl Inner {
                 tokio::fs::remove_file(part).await.ok();
                 return Err(DownloadError::RestartFile);
             }
-            400 if size >= 50_000_000_000 => return Err(DownloadError::LargeFileRejected),
-            s => return Err(DownloadError::Http(s)),
+            s => {
+                use crate::catalog::hf_client::HfResponseError;
+                match crate::catalog::hf_client::classify_response(s, resp.headers(), authenticated)
+                {
+                    HfResponseError::Status(400) if size >= 50_000_000_000 => {
+                        return Err(DownloadError::LargeFileRejected)
+                    }
+                    HfResponseError::Status(status) => return Err(DownloadError::Http(status)),
+                    reason => return Err(reason.into()),
+                }
+            }
         }
         if status == 206 {
             let start = resp

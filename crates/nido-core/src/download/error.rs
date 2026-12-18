@@ -24,6 +24,9 @@ pub enum DownloadError {
     /// Unexpected HTTP status.
     #[error("unexpected HTTP status {0}")]
     Http(u16),
+    /// A classified Hugging Face response.
+    #[error(transparent)]
+    Hf(#[from] crate::catalog::hf_client::HfResponseError),
     /// A large file request was rejected by the server.
     #[error("large_file_rejected")]
     LargeFileRejected,
@@ -72,6 +75,10 @@ impl DownloadError {
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Network(_) | Self::Truncated { .. } | Self::RestartFile => true,
+            Self::Hf(
+                crate::catalog::hf_client::HfResponseError::RateLimited
+                | crate::catalog::hf_client::HfResponseError::Status(500..=599),
+            ) => true,
             Self::Http(s) => *s == 429 || *s >= 500,
             _ => false,
         }
@@ -97,6 +104,22 @@ impl From<DownloadError> for AppError {
                 ErrorCode::ChecksumMismatch,
                 "The downloaded file is corrupted",
             ),
+            DownloadError::Hf(reason) => {
+                use crate::catalog::hf_client::HfResponseError as H;
+                match reason {
+                    H::Gated => (ErrorCode::HfGated, "Repository requires access"),
+                    H::Unavailable => (
+                        ErrorCode::HfUnavailable,
+                        "Repository unavailable or private",
+                    ),
+                    H::NotFound => (ErrorCode::NotFound, "File not found"),
+                    H::Disabled => (ErrorCode::HfDisabled, "Repository is disabled"),
+                    H::Egress => (ErrorCode::HfEgressLimit, "Repository egress limit reached"),
+                    H::Unauthorized => (ErrorCode::HfUnauthorized, "Hugging Face denied access"),
+                    H::RateLimited => (ErrorCode::HfRateLimited, "Hugging Face rate limit reached"),
+                    H::Status(_) => (ErrorCode::DownloadFailed, "The download failed"),
+                }
+            }
             DownloadError::Http(401) => (
                 ErrorCode::HfUnauthorized,
                 "Hugging Face denied access to this file",
