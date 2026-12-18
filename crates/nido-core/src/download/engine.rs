@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use reqwest::header::{CONTENT_RANGE, RANGE, USER_AGENT};
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_RANGE, RANGE, USER_AGENT};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt, BufWriter};
 use tokio::sync::watch;
@@ -332,7 +332,11 @@ impl Inner {
         ctl: &mut watch::Receiver<Control>,
         progress: &mut Progress,
     ) -> Result<Option<Flow>, DownloadError> {
-        let mut req = self.http.get(url).header(USER_AGENT, self.hf.user_agent());
+        let mut req = self
+            .http
+            .get(url)
+            .header(ACCEPT_ENCODING, "identity")
+            .header(USER_AGENT, self.hf.user_agent());
         if *offset > 0 {
             req = req.header(RANGE, format!("bytes={}-", *offset));
         }

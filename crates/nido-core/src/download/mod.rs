@@ -175,6 +175,7 @@ impl DownloadManager {
     ) -> Result<Self, DownloadError> {
         // No overall timeout: files are large. A stalled connection is caught by `read_timeout`.
         let http = reqwest::Client::builder()
+            .no_gzip()
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(30))
             .build()?;

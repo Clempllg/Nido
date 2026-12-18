@@ -22,6 +22,7 @@ struct Recorded {
     path: String,
     range: Option<String>,
     auth: Option<String>,
+    encoding: Option<String>,
 }
 
 #[derive(Default)]
@@ -135,6 +136,7 @@ async fn handle(
         path: path.clone(),
         range: range.clone(),
         auth: header("authorization"),
+        encoding: header("accept-encoding"),
     });
 
     let (status, redirect, ignore_range, chunk_delay) = {
@@ -419,6 +421,9 @@ async fn resumes_with_range_after_connection_drop() {
 
     let reqs = server.body_requests();
     assert_eq!(reqs.len(), 2, "{reqs:?}");
+    assert!(reqs
+        .iter()
+        .all(|r| r.encoding.as_deref() == Some("identity")));
     assert_eq!(reqs[0].range, None);
     let range = reqs[1].range.clone().expect("second request uses Range");
     let from: usize = range
@@ -429,7 +434,9 @@ async fn resumes_with_range_after_connection_drop() {
         .unwrap();
     assert!((90_000..=110_000).contains(&from), "resumed at {from}");
     let dest = fx.models_dir.join("acme/tiny-GGUF/m-Q4_K_M.gguf");
-    assert_eq!(std::fs::read(dest).unwrap(), data, "content is intact");
+    let downloaded = std::fs::read(dest).unwrap();
+    assert_eq!(sha(&downloaded), sha(&data));
+    assert_eq!(downloaded, data, "content is intact");
 }
 
 #[tokio::test]
