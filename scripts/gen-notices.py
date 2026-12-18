@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Generates THIRD_PARTY_NOTICES.md (name, version, SPDX license of every shipped dependency).
+"""Generates THIRD_PARTY_NOTICES.md: every shipped dependency (name, version, SPDX license)
+plus the full license and notice texts found in each package's source.
 
-Uses only `cargo tree` and `pnpm licenses` (no extra tools). The llama.cpp license text is
-fetched from the pinned tag. Re-run before each release:
+Uses only `cargo tree`, `cargo metadata` and `pnpm licenses` (no extra tool; run
+`pnpm install` and `cargo fetch` first so the sources are on disk). The llama.cpp license text
+is fetched from the pinned tag. Identical texts are listed once with the packages they cover.
+Re-run before each release:
 
     python3 scripts/gen-notices.py
 """
 import json
+import re
 import subprocess
 import sys
 import urllib.request
@@ -52,6 +56,58 @@ def js_deps():
     return sorted(rows)
 
 
+LICENSE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|UNLICENSE|NOTICE)([-_.].*)?$", re.I)
+
+
+def license_files(directory):
+    """License and NOTICE files at the top level of a package directory (sorted, no dirs)."""
+    return [f for f in sorted(Path(directory).iterdir())
+            if f.is_file() and LICENSE_FILE.match(f.name)]
+
+
+def rust_dirs():
+    """Map (name, version) to the crate source directory using `cargo metadata`."""
+    meta = json.loads(run("cargo", "metadata", "--format-version", "1", "--locked",
+                          "--filter-platform", "aarch64-apple-darwin"))
+    return {(p["name"], p["version"]): Path(p["manifest_path"]).parent for p in meta["packages"]}
+
+
+def js_dirs():
+    data = json.loads(run("pnpm", "-C", "ui", "licenses", "list", "--json"))
+    out = {}
+    for pkgs in data.values():
+        for p in pkgs:
+            for v, path in zip(p["versions"], p["paths"]):
+                out[(p["name"], v)] = Path(path)
+    return out
+
+
+def collect_texts(rows, dirs, by_body, missing):
+    for name, version, _lic in rows:
+        d = dirs.get((name, version))
+        files = license_files(d) if d and d.exists() else []
+        if not files:
+            missing.append(f"{name} {version}")
+        for f in files:
+            body = f.read_text(errors="replace").strip()
+            by_body.setdefault(body, []).append(f"{name} {version}")
+
+
+def license_texts(rust, js):
+    by_body, missing = {}, []
+    collect_texts(rust, rust_dirs(), by_body, missing)
+    collect_texts(js, js_dirs(), by_body, missing)
+    parts = []
+    for body, pkgs in sorted(by_body.items(), key=lambda kv: (-len(kv[1]), sorted(kv[1])[0])):
+        parts.append("### " + ", ".join(sorted(set(pkgs))) + "\n\n````text\n" + body + "\n````")
+    note = ""
+    if missing:
+        note = ("\nThese packages ship no license file in their published source; their license "
+                "is the SPDX expression listed in the tables above: "
+                + ", ".join(sorted(set(missing))) + ".\n")
+    return "\n\n".join(parts) + "\n" + note
+
+
 def table(rows):
     lines = ["| Package | Version | License |", "|---|---|---|"]
     lines += [f"| {n} | {v} | {l} |" for n, v, l in rows]
@@ -81,8 +137,8 @@ OpenSSL disabled. llama.cpp is licensed under the MIT License:
 
 Production dependencies of the desktop app for `aarch64-apple-darwin`, generated with
 `cargo tree` by `scripts/gen-notices.py`. The license of each crate applies; where a crate
-offers several licenses ("A OR B") you may choose either. The full license texts ship in each
-crate's source repository. Crates under MPL-2.0 (for example `selectors`, `cssparser`) are
+offers several licenses ("A OR B") you may choose either. The full license texts and
+copyright notices are reproduced in "License texts" below. Crates under MPL-2.0 (for example `selectors`, `cssparser`) are
 used unmodified; their source is available from crates.io.
 
 {table(rust)}
@@ -93,7 +149,13 @@ Runtime dependencies compiled into the user interface bundle, generated with `pn
 by `scripts/gen-notices.py`.
 
 {table(js)}
-"""
+
+## License texts
+
+The license and notice files of the packages above, verbatim. Each text lists the packages it
+applies to.
+
+{license_texts(rust, js)}"""
     (ROOT / "THIRD_PARTY_NOTICES.md").write_text(doc)
     print(f"wrote THIRD_PARTY_NOTICES.md: {len(rust)} crates, {len(js)} npm packages")
 

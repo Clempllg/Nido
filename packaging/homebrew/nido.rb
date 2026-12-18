@@ -1,9 +1,9 @@
 # Copy of the cask published in the tap repository (homebrew-nido, Casks/nido.rb).
-# The tap is the source of truth; this file is kept for reference and release automation.
+# The tap is the source of truth; this file is kept for reference.
 # Install: brew install --cask Clempllg/nido/nido
 cask "nido" do
   version "1.0.0"
-  sha256 "TODO_REPLACE_WITH_SHA256_OF_THE_DMG" # updated by scripts/update-cask.sh on each release
+  sha256 "TODO_REPLACE_WITH_SHA256_OF_THE_DMG" # set to the SHA256SUMS.txt value of each release
 
   url "https://github.com/Clempllg/Nido/releases/download/v#{version}/Nido_#{version}_aarch64.dmg",
       verified: "github.com/Clempllg/Nido/"
@@ -23,9 +23,9 @@ cask "nido" do
 
   # Nido is not signed or notarized yet: clear the quarantine flag so macOS opens it.
   # Remove this block once releases are notarized.
-  postflight_steps do
-    run "/usr/bin/xattr",
-        args: ["-dr", "com.apple.quarantine", "{{appdir}}/Nido.app"]
+  postflight do
+    system_command "/usr/bin/xattr",
+                   args: ["-dr", "com.apple.quarantine", "#{appdir}/Nido.app"]
   end
 
   zap trash: [
