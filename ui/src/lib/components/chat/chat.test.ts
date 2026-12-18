@@ -208,6 +208,20 @@ describe('ModelOptions', () => {
     return userEvent.setup();
   }
 
+  it('dismisses on a press outside the panel but not inside it', async () => {
+    const id = (await chats.create('a/Alpha:Q4_K_M'))!;
+    await chats.open(id);
+    await runtime.init();
+    await runtime.load('a/Alpha:Q4_K_M');
+    const ondismiss = vi.fn();
+    render(Host, { component: ModelOptions, childProps: { onclose: vi.fn(), ondismiss } });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('radio', { name: 'Creative' }));
+    expect(ondismiss).not.toHaveBeenCalled();
+    await user.click(document.body);
+    expect(ondismiss).toHaveBeenCalledTimes(1);
+  });
+
   it('applies presets instantly and shows Custom after an edit', async () => {
     const user = await setup();
     await user.click(screen.getByRole('radio', { name: 'Creative' }));
