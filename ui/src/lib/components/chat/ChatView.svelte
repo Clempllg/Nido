@@ -222,6 +222,8 @@
   }
 
   async function finishRename(save: boolean) {
+    // Enter/Escape unmount the field, which can fire a blur: handle the first event only.
+    if (!renaming) return;
     renaming = false;
     if (save && chat && draftTitle.trim() && draftTitle.trim() !== chat.title) {
       await chats.rename(chat.id, draftTitle);

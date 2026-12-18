@@ -120,10 +120,13 @@
     const id = chats.modelId;
     if (!id) return;
     applying = true;
-    const next = { ...draft };
-    if (scope === 'model') await chats.saveLoadDefaults(id, next);
-    await runtime.load(id, next);
-    applying = false;
+    try {
+      const next = { ...draft };
+      if (scope === 'model') await chats.saveLoadDefaults(id, next);
+      await runtime.load(id, next);
+    } finally {
+      applying = false;
+    }
   }
 
   /** Moves focus to the first control when the panel opens. */

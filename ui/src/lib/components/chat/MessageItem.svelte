@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { Check, ChevronDown, Copy, Info, RefreshCw } from '@lucide/svelte';
   import { readSnippetMessage } from '#lib/markdown/snippets';
   import { t } from '#lib/i18n/t';
@@ -68,6 +69,8 @@
       ? alternatives
       : [{ label: t('chat.regenerateNoModels'), disabled: true, onselect: () => {} }]
   );
+
+  onDestroy(() => clearTimeout(timer));
 
   async function copy() {
     try {
