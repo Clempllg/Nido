@@ -1,6 +1,8 @@
 //! SQLite storage (SPEC §4.8). All SQL in the code base lives in this module.
 
 pub mod catalog_cache_repo;
+pub mod downloads_repo;
+pub mod installed_models_repo;
 mod migrations;
 pub mod settings_repo;
 

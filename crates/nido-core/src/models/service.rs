@@ -1,0 +1,384 @@
+//! Installed-model operations: listing with ratings, deletion, reconciliation, disk usage.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use super::{DiskUsage, InstalledModel, InstalledRecord};
+use crate::error::{AppError, ErrorCode};
+use crate::estimate::{estimate, EstimateEnv, EstimateInput, KvCacheType};
+use crate::storage::{installed_models_repo, Database, StorageError};
+
+/// Name of the folder holding in-flight downloads, inside the models folder.
+pub const INCOMPLETE_DIR: &str = ".downloads";
+
+/// Free and total bytes of the volume holding a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskSpace {
+    /// Bytes available to the user.
+    pub free: u64,
+    /// Capacity of the volume.
+    pub total: u64,
+}
+
+/// Returns the disk space around a path (injected so tests can fake it).
+pub type DiskSpaceFn = Arc<dyn Fn(&Path) -> Option<DiskSpace> + Send + Sync>;
+
+/// Disk space of the volume holding `path`, using the longest matching mount point.
+pub fn system_disk_space(path: &Path) -> Option<DiskSpace> {
+    // The folder may not exist yet: walk up to the nearest existing ancestor.
+    let mut probe = path.to_path_buf();
+    let resolved = loop {
+        if let Ok(p) = probe.canonicalize() {
+            break p;
+        }
+        if !probe.pop() {
+            return None;
+        }
+    };
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    disks
+        .list()
+        .iter()
+        .filter(|d| resolved.starts_with(d.mount_point()))
+        .max_by_key(|d| d.mount_point().as_os_str().len())
+        .map(|d| DiskSpace {
+            free: d.available_space(),
+            total: d.total_space(),
+        })
+}
+
+/// Errors raised by [`ModelsService`].
+#[derive(Debug, thiserror::Error)]
+pub enum ModelsError {
+    /// The model is not installed.
+    #[error("model `{0}` is not installed")]
+    NotFound(String),
+    /// Database failure.
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+    /// File system failure.
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    /// A background task failed.
+    #[error("task failed: {0}")]
+    Task(String),
+}
+
+impl From<ModelsError> for AppError {
+    fn from(err: ModelsError) -> Self {
+        let details = err.to_string();
+        match err {
+            ModelsError::NotFound(_) => AppError::new(ErrorCode::NotFound, "Model not found"),
+            ModelsError::Storage(e) => AppError::from(e),
+            ModelsError::Io(_) => AppError::new(ErrorCode::Io, "File operation failed"),
+            ModelsError::Task(_) => AppError::new(ErrorCode::Unknown, "Background task failed"),
+        }
+        .with_details(details)
+    }
+}
+
+/// Installed-model service. Cheap to clone.
+#[derive(Clone)]
+pub struct ModelsService {
+    db: Arc<Database>,
+    disk_space: DiskSpaceFn,
+}
+
+impl ModelsService {
+    /// Creates the service with the real disk-space probe.
+    pub fn new(db: Arc<Database>) -> Self {
+        Self::with_disk_space(db, Arc::new(system_disk_space))
+    }
+
+    /// Creates the service with a custom disk-space probe (tests).
+    pub fn with_disk_space(db: Arc<Database>, disk_space: DiskSpaceFn) -> Self {
+        Self { db, disk_space }
+    }
+
+    async fn blocking<T, F>(&self, f: F) -> Result<T, ModelsError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Database) -> Result<T, ModelsError> + Send + 'static,
+    {
+        let db = Arc::clone(&self.db);
+        tokio::task::spawn_blocking(move || f(&db))
+            .await
+            .map_err(|e| ModelsError::Task(e.to_string()))?
+    }
+
+    /// Lists installed models, rated against `env` at `context_length` when `env` is known.
+    pub async fn list(
+        &self,
+        env: Option<EstimateEnv>,
+        context_length: u32,
+    ) -> Result<Vec<InstalledModel>, ModelsError> {
+        let records = self
+            .blocking(|db| Ok(installed_models_repo::list(db)?))
+            .await?;
+        Ok(records
+            .into_iter()
+            .map(|r| to_dto(r, env.as_ref(), context_length))
+            .collect())
+    }
+
+    /// Reads one installed model record.
+    pub async fn get(&self, id: &str) -> Result<InstalledRecord, ModelsError> {
+        let key = id.to_string();
+        self.blocking(move |db| {
+            installed_models_repo::get(db, &key)?.ok_or(ModelsError::NotFound(key))
+        })
+        .await
+    }
+
+    /// Path of the first file of a model (what "Reveal in Finder" selects).
+    pub async fn first_file_path(&self, id: &str) -> Result<PathBuf, ModelsError> {
+        let record = self.get(id).await?;
+        record
+            .files
+            .first()
+            .map(|f| PathBuf::from(&f.path))
+            .ok_or_else(|| ModelsError::NotFound(id.to_string()))
+    }
+
+    /// Deletes a model: its files, then its row. Empty parent folders are removed up to (not
+    /// including) `models_dir`. Missing files are ignored.
+    pub async fn delete(&self, id: &str, models_dir: &Path) -> Result<(), ModelsError> {
+        let record = self.get(id).await?;
+        let models_dir = models_dir.to_path_buf();
+        let key = id.to_string();
+        self.blocking(move |db| {
+            for f in &record.files {
+                let path = Path::new(&f.path);
+                match std::fs::remove_file(path) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+                prune_empty_parents(path, &models_dir);
+            }
+            installed_models_repo::delete(db, &key)?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Reconciles the table with the disk: models whose files are missing or have a different
+    /// size are flagged unavailable (and back to available when they reappear). Never deletes
+    /// user files. Returns the number of unavailable models.
+    pub async fn reconcile(&self) -> Result<usize, ModelsError> {
+        self.blocking(|db| {
+            let mut missing = 0;
+            for r in installed_models_repo::list(db)? {
+                let ok = r
+                    .files
+                    .iter()
+                    .all(|f| std::fs::metadata(&f.path).is_ok_and(|m| m.len() == f.size));
+                if ok != r.available {
+                    installed_models_repo::set_available(db, &r.id, ok)?;
+                }
+                if !ok {
+                    missing += 1;
+                }
+            }
+            Ok(missing)
+        })
+        .await
+    }
+
+    /// Disk usage of the models folder.
+    pub async fn disk_usage(&self, models_dir: &Path) -> Result<DiskUsage, ModelsError> {
+        let records = self
+            .blocking(|db| Ok(installed_models_repo::list(db)?))
+            .await?;
+        let models_bytes = records
+            .iter()
+            .filter(|r| r.available)
+            .map(|r| r.total_bytes)
+            .sum();
+        let dir = models_dir.to_path_buf();
+        let incomplete_dir = dir.join(INCOMPLETE_DIR);
+        let incomplete_bytes = tokio::task::spawn_blocking(move || dir_size(&incomplete_dir))
+            .await
+            .map_err(|e| ModelsError::Task(e.to_string()))?;
+        let space = (self.disk_space)(models_dir);
+        Ok(DiskUsage {
+            directory: models_dir.to_string_lossy().into_owned(),
+            models_bytes,
+            incomplete_bytes,
+            free_bytes: space.map_or(0, |s| s.free),
+            total_bytes: space.map_or(0, |s| s.total),
+        })
+    }
+}
+
+fn to_dto(r: InstalledRecord, env: Option<&EstimateEnv>, context_length: u32) -> InstalledModel {
+    let rating = env.and_then(|env| {
+        estimate(
+            &EstimateInput {
+                metadata: &r.metadata,
+                weights_bytes: r.total_bytes,
+                context_length,
+                kv_cache_type: KvCacheType::F16,
+                is_approximate: false,
+            },
+            env,
+        )
+        .ok()
+        .map(|e| e.rating)
+    });
+    InstalledModel {
+        id: r.id,
+        repo_id: r.repo_id,
+        quant: r.quant,
+        display_name: r.display_name,
+        files: r.files,
+        total_bytes: r.total_bytes,
+        architecture: r.metadata.architecture,
+        size_label: r.metadata.size_label,
+        context_length: r.metadata.context_length,
+        available: r.available,
+        installed_at: r.installed_at,
+        last_used_at: r.last_used_at,
+        rating,
+    }
+}
+
+/// Removes empty directories from `file`'s parent upwards, stopping at `root`.
+fn prune_empty_parents(file: &Path, root: &Path) {
+    let mut dir = file.parent();
+    while let Some(d) = dir {
+        if d == root || !d.starts_with(root) {
+            break;
+        }
+        // `remove_dir` only succeeds on empty directories.
+        if std::fs::remove_dir(d).is_err() {
+            break;
+        }
+        dir = d.parent();
+    }
+}
+
+/// Total size of the regular files below `path` (0 if it does not exist).
+pub fn dir_size(path: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => dir_size(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map_or(0, |m| m.len()),
+            _ => 0,
+        })
+        .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::installed_models_repo::tests::record;
+
+    fn service() -> (ModelsService, Arc<Database>) {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let fake: DiskSpaceFn = Arc::new(|_| {
+            Some(DiskSpace {
+                free: 1000,
+                total: 5000,
+            })
+        });
+        (ModelsService::with_disk_space(Arc::clone(&db), fake), db)
+    }
+
+    fn write_model(dir: &Path, id: &str, size: usize) -> InstalledRecord {
+        let mut r = record(id, 1);
+        let path = dir.join("a").join("b").join("x.gguf");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, vec![0u8; size]).unwrap();
+        r.files[0].path = path.to_string_lossy().into_owned();
+        r.files[0].size = size as u64;
+        r.total_bytes = size as u64;
+        r
+    }
+
+    #[tokio::test]
+    async fn delete_removes_files_and_empty_parents_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (svc, db) = service();
+        let r = write_model(tmp.path(), "a/b:Q4_K_M", 10);
+        installed_models_repo::upsert(&db, &r).unwrap();
+        std::fs::create_dir_all(tmp.path().join("keep")).unwrap();
+        svc.delete("a/b:Q4_K_M", tmp.path()).await.unwrap();
+        assert!(!tmp.path().join("a").exists(), "empty parents are pruned");
+        assert!(tmp.path().join("keep").exists());
+        assert!(tmp.path().exists());
+        assert!(matches!(
+            svc.get("a/b:Q4_K_M").await,
+            Err(ModelsError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn delete_keeps_folders_with_other_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (svc, db) = service();
+        let r = write_model(tmp.path(), "a/b:Q4_K_M", 10);
+        installed_models_repo::upsert(&db, &r).unwrap();
+        std::fs::write(tmp.path().join("a/b/notes.txt"), "mine").unwrap();
+        svc.delete("a/b:Q4_K_M", tmp.path()).await.unwrap();
+        assert!(tmp.path().join("a/b/notes.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn reconcile_flags_missing_files_without_deleting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (svc, db) = service();
+        let r = write_model(tmp.path(), "a/b:Q4_K_M", 10);
+        installed_models_repo::upsert(&db, &r).unwrap();
+        assert_eq!(svc.reconcile().await.unwrap(), 0);
+        std::fs::remove_file(&r.files[0].path).unwrap();
+        assert_eq!(svc.reconcile().await.unwrap(), 1);
+        assert!(!svc.get(&r.id).await.unwrap().available);
+        std::fs::write(&r.files[0].path, vec![0u8; 10]).unwrap();
+        assert_eq!(svc.reconcile().await.unwrap(), 0);
+        assert!(svc.get(&r.id).await.unwrap().available);
+        // A truncated file counts as missing.
+        std::fs::write(&r.files[0].path, vec![0u8; 3]).unwrap();
+        assert_eq!(svc.reconcile().await.unwrap(), 1);
+        assert!(std::path::Path::new(&r.files[0].path).exists());
+    }
+
+    #[tokio::test]
+    async fn disk_usage_counts_models_and_incomplete() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (svc, db) = service();
+        installed_models_repo::upsert(&db, &write_model(tmp.path(), "a/b:Q4_K_M", 10)).unwrap();
+        std::fs::create_dir_all(tmp.path().join(INCOMPLETE_DIR).join("j1")).unwrap();
+        std::fs::write(tmp.path().join(INCOMPLETE_DIR).join("j1/x.part"), [0u8; 7]).unwrap();
+        let u = svc.disk_usage(tmp.path()).await.unwrap();
+        assert_eq!(u.models_bytes, 10);
+        assert_eq!(u.incomplete_bytes, 7);
+        assert_eq!((u.free_bytes, u.total_bytes), (1000, 5000));
+    }
+
+    #[tokio::test]
+    async fn list_rates_models_when_env_is_known() {
+        let (svc, db) = service();
+        installed_models_repo::upsert(&db, &record("a/b:Q4_K_M", 1)).unwrap();
+        let none = svc.list(None, 8192).await.unwrap();
+        assert_eq!(none[0].rating, None);
+        let env = EstimateEnv {
+            budget_bytes: 8 << 30,
+            bandwidth_gbps: Some(100.0),
+        };
+        let rated = svc.list(Some(env), 8192).await.unwrap();
+        assert!(rated[0].rating.is_some());
+        assert_eq!(rated[0].architecture, "llama");
+    }
+
+    #[test]
+    fn system_disk_space_finds_a_volume() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = system_disk_space(&tmp.path().join("not/yet/created")).unwrap();
+        assert!(s.total >= s.free && s.total > 0);
+    }
+}

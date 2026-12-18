@@ -21,6 +21,32 @@ pub fn migrations() -> Migrations<'static> {
                 fetched_at INTEGER NOT NULL
             );",
         ),
+        // v3 (M4): downloads queue and installed models (SPEC §7). `downloads.models_dir` is an
+        // addition: it pins the folder holding the `.part` files when the setting changes.
+        M::up(
+            "CREATE TABLE installed_models (
+                id           TEXT PRIMARY KEY,
+                repo_id      TEXT NOT NULL,
+                quant        TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                files        TEXT NOT NULL,
+                total_bytes  INTEGER NOT NULL,
+                metadata     TEXT NOT NULL,
+                available    INTEGER NOT NULL DEFAULT 1,
+                installed_at INTEGER NOT NULL,
+                last_used_at INTEGER
+            );
+            CREATE TABLE downloads (
+                id         TEXT PRIMARY KEY,
+                repo_id    TEXT NOT NULL,
+                quant      TEXT NOT NULL,
+                files      TEXT NOT NULL,
+                state      TEXT NOT NULL,
+                models_dir TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );",
+        ),
     ])
 }
 

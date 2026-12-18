@@ -336,12 +336,7 @@ impl CatalogService {
             .acquire()
             .await
             .map_err(|e| CatalogError::Task(e.to_string()))?;
-        let meta = inspect_url(
-            url,
-            hf.user_agent().to_string(),
-            hf.token(),
-        )
-        .await?;
+        let meta = inspect_url(url, hf.user_agent().to_string(), hf.token()).await?;
         drop(_permit);
         let _ = self.cache().put(&key, &meta).await;
         Ok(meta)
