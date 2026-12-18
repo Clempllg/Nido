@@ -246,3 +246,24 @@ async fn load_options_reach_the_launcher() {
         RuntimeState::Ready { load_options, .. } if load_options.context_length == 4096
     ));
 }
+
+#[tokio::test]
+async fn a_port_bind_failure_is_retried_with_a_new_launch() {
+    let fake = FakeLauncher::default();
+    *fake.script.fail_stderr.lock().unwrap() = "srv main: couldn't bind HTTP server socket".into();
+    fake.script.fail_next_launches.store(2, Ordering::SeqCst);
+    let rt = runtime(&fake);
+    rt.load_model(req("a:Q4")).await.unwrap();
+    assert_eq!(fake.script.launches.lock().unwrap().len(), 3);
+    assert!(matches!(rt.state(), RuntimeState::Ready { .. }));
+}
+
+#[tokio::test]
+async fn bind_failures_are_retried_a_bounded_number_of_times() {
+    let fake = FakeLauncher::default();
+    *fake.script.fail_stderr.lock().unwrap() = "couldn't bind HTTP server socket".into();
+    fake.script.fail_next_launches.store(100, Ordering::SeqCst);
+    let rt = runtime(&fake);
+    assert!(rt.load_model(req("a:Q4")).await.is_err());
+    assert_eq!(fake.script.launches.lock().unwrap().len(), 4);
+}
