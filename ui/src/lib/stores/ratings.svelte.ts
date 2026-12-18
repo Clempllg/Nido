@@ -1,5 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { quickRating, type AppError, type QuickRating } from '#lib/api';
+import { quickRating, type AppError, type QuickRating, type ModelSummary } from '#lib/api';
 
 /** Maximum number of quick ratings computed at the same time (SPEC 6.7). */
 export const MAX_CONCURRENT_RATINGS = 4;
@@ -12,7 +12,7 @@ export type RatingState =
 /** Lazily computed quick ratings for repositories shown as cards. */
 class RatingsStore {
   #entries = new SvelteMap<string, RatingState>();
-  #queue: string[] = [];
+  #queue: ModelSummary[] = [];
   #running = 0;
 
   get(repoId: string): RatingState | undefined {
@@ -31,18 +31,20 @@ class RatingsStore {
   }
 
   /** Queues a rating (no-op when already requested). */
-  request(repoId: string): void {
+  request(summary: ModelSummary): void {
+    const repoId = summary.repoId;
     if (this.#entries.has(repoId)) return;
     this.#entries.set(repoId, { status: 'pending' });
-    this.#queue.push(repoId);
+    this.#queue.push(summary);
     this.#pump();
   }
 
   /** Retries a failed rating. */
-  retry(repoId: string): void {
+  retry(summary: ModelSummary): void {
+    const repoId = summary.repoId;
     if (this.#entries.get(repoId)?.status !== 'error') return;
     this.#entries.delete(repoId);
-    this.request(repoId);
+    this.request(summary);
   }
 
   /** Forgets everything (tests). */
@@ -53,10 +55,11 @@ class RatingsStore {
 
   #pump(): void {
     while (this.#running < MAX_CONCURRENT_RATINGS && this.#queue.length > 0) {
-      const repoId = this.#queue.shift();
-      if (repoId === undefined) break;
+      const summary = this.#queue.shift();
+      if (summary === undefined) break;
+      const repoId = summary.repoId;
       this.#running++;
-      quickRating(repoId)
+      quickRating(summary)
         .then((rating) => this.#entries.set(repoId, { status: 'done', rating }))
         .catch((error: AppError) => this.#entries.set(repoId, { status: 'error', error }))
         .finally(() => {

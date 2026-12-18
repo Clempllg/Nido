@@ -147,7 +147,7 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
         optionalNumber(args?.contextLength)
       ) as T;
     case 'quick_rating':
-      return mockQuickRating(String(args?.repoId)) as T;
+      return mockQuickRating(String((args?.summary as { repoId: string })?.repoId)) as T;
     case 'get_recommendations':
       return mockRecommendations() as T;
     case 'start_download':

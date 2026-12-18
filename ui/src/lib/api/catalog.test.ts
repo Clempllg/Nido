@@ -47,7 +47,8 @@ describe('catalog commands (mock backend)', () => {
   });
 
   it('quick ratings are approximate and recommendations are sectioned', async () => {
-    const quick = await quickRating('Qwen/Qwen3-4B-GGUF');
+    const page = await searchModels({ query: 'Qwen3-4B' });
+    const quick = await quickRating(page.items[0]);
     expect(quick.estimate?.isApproximate).toBe(true);
     const sections = await getRecommendations();
     expect(sections.map((s) => s.id)).toContain('bestForThisMac');

@@ -569,3 +569,110 @@ async fn unknown_repository_maps_to_an_app_error() {
     let err = svc.details("nope/nope").await.unwrap_err();
     assert_eq!(AppError::from(err).code, ErrorCode::NotFound);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn detail_and_quick_rating_share_tree_fetch() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let (detail, quick) = tokio::join!(svc.details(REPO), svc.quick_rating(REPO, 8192));
+    detail.unwrap();
+    quick.unwrap();
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.url.path().ends_with("/tree/main"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn search_card_ratings_do_not_fetch_trees() {
+    let server = MockServer::start().await;
+    mount_search(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let page = svc.search(&qwen_query()).await.unwrap();
+    for summary in &page.items {
+        let rating = svc.quick_rating_card(summary, 8192).await.unwrap();
+        if summary.size_billions.is_some() {
+            assert!(rating.estimate.unwrap().is_approximate);
+            assert!(rating.quant.is_none());
+        }
+    }
+    assert!(server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .all(|r| !r.url.path().contains("/tree/")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_tree_misses_share_a_single_fetch() {
+    let server = MockServer::start().await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let mut tasks = Vec::new();
+    for i in 0..8 {
+        let svc = svc.clone();
+        tasks.push(tokio::spawn(async move {
+            if i % 2 == 0 {
+                svc.details(REPO).await.map(|_| ())
+            } else {
+                svc.quick_rating(REPO, 8192).await.map(|_| ())
+            }
+        }));
+    }
+    for t in tasks {
+        t.await.unwrap().unwrap();
+    }
+    let trees = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path().ends_with("/tree/main"))
+        .count();
+    assert_eq!(trees, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn card_without_known_size_or_cache_has_no_estimate() {
+    let server = MockServer::start().await;
+    mount_search(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let page = svc.search(&qwen_query()).await.unwrap();
+    let mut summary = page.items[0].clone();
+    summary.size_billions = None;
+    let rating = svc.quick_rating_card(&summary, 8192).await.unwrap();
+    assert!(rating.estimate.is_none());
+    assert!(rating.quant.is_none());
+    assert!(!rating.no_variants);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn card_rating_uses_cached_exact_tree_with_quant_label() {
+    let server = MockServer::start().await;
+    mount_search(&server).await;
+    mount_repo(&server).await;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let svc = service_for(&server.uri(), &db);
+    let page = svc.search(&qwen_query()).await.unwrap();
+    svc.details(REPO).await.unwrap();
+    let summary = page
+        .items
+        .iter()
+        .find(|m| m.repo_id == REPO)
+        .unwrap_or(&page.items[0])
+        .clone();
+    let mut summary = summary;
+    summary.repo_id = REPO.to_string();
+    let rating = svc.quick_rating_card(&summary, 8192).await.unwrap();
+    assert!(rating.quant.is_some(), "verified variant keeps its label");
+}
