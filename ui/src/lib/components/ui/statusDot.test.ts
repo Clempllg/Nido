@@ -53,3 +53,20 @@ describe('StatusDot fluidity', () => {
     expect(screen.getByRole('progressbar').getAttribute('class')).not.toContain('nido-spin');
   });
 });
+
+describe('StatusDot catch-up', () => {
+  it('takes longer to complete the ring the further it was from 100 %', async () => {
+    const fill = async (from: number) => {
+      const view = render(StatusDot, { status: 'loading', progress: from, label: 'Loading' });
+      await view.rerender({ status: 'ready', progress: null, label: 'Loading' });
+      const arc = screen.getByRole('progressbar').querySelectorAll('circle')[1]!;
+      const ms = parseFloat(/stroke-dashoffset (\d+)ms/.exec(arc.getAttribute('style') ?? '')![1]!);
+      view.unmount();
+      return ms;
+    };
+    vi.useFakeTimers();
+    const near = await fill(90);
+    const far = await fill(30);
+    expect(far).toBeGreaterThan(near);
+  });
+});

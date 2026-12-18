@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { duration, scaleFade } from '#lib/motion';
+  import { duration, reduced, scaleFade } from '#lib/motion';
   import { cn } from '#lib/utils/cn';
   import ProgressRing from './ProgressRing.svelte';
 
@@ -24,17 +24,28 @@
   let spinningRing = $state(false);
   let previous: Props['status'] | undefined;
   let indeterminate = false;
+  let lastProgress = 0;
+  // How long the arc takes to catch up to 100 %: the further it has to go, the longer, so a model
+  // that loads fast speeds the ring up instead of making it jump.
+  let fillMs = $state<number | undefined>(undefined);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   // `pre`: the state is settled before the DOM is patched, so the ring is never swapped for the
   // dot for one frame (a flash) between "ready" arriving and the finishing phase starting.
   $effect.pre(() => {
     const current = status;
-    if (current === 'loading') indeterminate = progress === null;
+    if (current === 'loading') {
+      indeterminate = progress === null;
+      lastProgress = progress ?? 0;
+    }
     if (previous === 'loading' && current === 'ready') {
       spinningRing = indeterminate;
+      const remaining = indeterminate ? 0 : Math.max(0, 100 - lastProgress);
+      fillMs = reduced.current
+        ? duration.instant
+        : Math.round(duration.base + (remaining / 100) * duration.slow * 2);
       finishing = true;
-      timer = setTimeout(() => (finishing = false), duration.base + duration.fast);
+      timer = setTimeout(() => (finishing = false), fillMs + duration.fast);
     } else if (current !== 'ready') {
       finishing = false;
       clearTimeout(timer);
@@ -61,6 +72,7 @@
       <ProgressRing
         value={finishing ? 100 : progress}
         spinning={finishing ? spinningRing : undefined}
+        fillMs={finishing ? fillMs : undefined}
         tone={finishing ? tone : 'accent'}
         size={14}
         {label}

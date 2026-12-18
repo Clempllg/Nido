@@ -11,6 +11,8 @@
     tone?: 'accent' | 'good';
     /** Keep rotating even with a known value (the arc of an indeterminate ring completing). */
     spinning?: boolean;
+    /** Duration of the arc fill, in ms (default: the base duration token). */
+    fillMs?: number;
     class?: string;
   }
 
@@ -20,6 +22,7 @@
     label = t('ui.progress'),
     tone = 'accent',
     spinning,
+    fillMs,
     class: className
   }: Props = $props();
 
@@ -59,6 +62,10 @@
     stroke-dashoffset={offset}
     style="stroke: {tone === 'good'
       ? 'var(--good)'
-      : 'var(--accent-text)'}; transition: stroke-dashoffset var(--dur-base) var(--ease-standard), stroke var(--dur-base) var(--ease-standard)"
+      : 'var(--accent-text)'}; transition: stroke-dashoffset {fillMs === undefined
+      ? 'var(--dur-base)'
+      : `${fillMs}ms`} var(--ease-standard), stroke {fillMs === undefined
+      ? 'var(--dur-base)'
+      : `${fillMs}ms`} var(--ease-standard)"
   />
 </svg>
