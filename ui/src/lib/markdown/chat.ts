@@ -1,37 +1,8 @@
-import DOMPurify from 'dompurify';
 import { marked, type Token, type Tokens } from 'marked';
+import { sanitizeHtml } from './sanitize';
 
 /** A piece of an answer: sanitized HTML or a fenced code block shown by `CodeBlock`. */
 export type Block = { kind: 'html'; html: string } | { kind: 'code'; lang: string; code: string };
-
-const FORBIDDEN_TAGS = [
-  'img',
-  'picture',
-  'source',
-  'video',
-  'audio',
-  'svg',
-  'math',
-  'style',
-  'link',
-  'form',
-  'input',
-  'button',
-  'textarea',
-  'select',
-  'iframe',
-  'object',
-  'embed'
-];
-const ALLOWED_URI = /^(?:https:|#)/i;
-
-function sanitize(html: string): string {
-  return DOMPurify.sanitize(html, {
-    FORBID_TAGS: FORBIDDEN_TAGS,
-    FORBID_ATTR: ['style', 'srcset', 'src', 'target'],
-    ALLOWED_URI_REGEXP: ALLOWED_URI
-  });
-}
 
 /**
  * Sanitized HTML by raw Markdown source. While an answer streams only its last run of tokens
@@ -46,7 +17,7 @@ function render(tokens: Token[]): string {
   const hit = renderCache.get(key);
   if (hit !== undefined) return hit;
   const list = Object.assign([...tokens], { links: {} });
-  const html = sanitize(marked.parser(list as Token[] & { links: Record<string, never> }));
+  const html = sanitizeHtml(marked.parser(list as Token[] & { links: Record<string, never> }));
   if (renderCache.size >= RENDER_CACHE_MAX) {
     const oldest = renderCache.keys().next().value;
     if (oldest !== undefined) renderCache.delete(oldest);
