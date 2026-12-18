@@ -40,7 +40,9 @@
       "rename": "Rename",
       "renameLabel": "Chat title",
       "delete": "Delete",
-      "untitled": "New chat"
+      "untitled": "New chat",
+      "generating": "Generating a reply",
+      "finished": "New reply"
     },
     "loading": "Loading chats",
     "noChatsHint": "Start a conversation with a model installed on your Mac.",

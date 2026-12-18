@@ -5,7 +5,9 @@
   import ProgressRing from './ProgressRing.svelte';
 
   interface Props {
-    status: 'loading' | 'ready' | 'error' | 'idle';
+    status: 'loading' | 'ready' | 'error' | 'idle' | 'none';
+    /** Colour of the ready dot (and of the ring as it completes). */
+    tone?: 'good' | 'accent';
     /** Load progress, 0 to 100, shown on the ring while `status` is `loading`. */
     progress?: number | null;
     /** Accessible name of the ring while loading. */
@@ -13,7 +15,7 @@
     class?: string;
   }
 
-  let { status, progress = null, label, class: className }: Props = $props();
+  let { status, progress = null, label, tone = 'good', class: className }: Props = $props();
 
   // When a load finishes the ring first completes (and turns green), then it is swapped for the
   // status dot with a short scale-fade, so the end of the loop reads as "now ready".
@@ -36,7 +38,13 @@
   onDestroy(() => clearTimeout(timer));
 
   const dotColor = $derived(
-    status === 'ready' ? 'bg-good' : status === 'error' ? 'bg-poor' : 'bg-wont'
+    status === 'ready'
+      ? tone === 'accent'
+        ? 'bg-accent'
+        : 'bg-good'
+      : status === 'error'
+        ? 'bg-poor'
+        : 'bg-wont'
   );
 </script>
 
@@ -45,16 +53,17 @@
     <span class="col-start-1 row-start-1" out:scaleFade={{ start: 0.5 }}>
       <ProgressRing
         value={finishing ? 100 : progress}
-        tone={finishing ? 'good' : 'accent'}
+        tone={finishing ? tone : 'accent'}
         size={14}
         {label}
       />
     </span>
-  {:else}
+  {:else if status !== 'none'}
     <span
       aria-hidden="true"
       class={cn('col-start-1 row-start-1 size-2 rounded-full', dotColor)}
       in:scaleFade={{ start: 0.3 }}
+      out:scaleFade={{ start: 0.3 }}
     ></span>
   {/if}
 </span>
