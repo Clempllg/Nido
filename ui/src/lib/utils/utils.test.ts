@@ -71,13 +71,19 @@ describe('keyboard shortcuts', () => {
       'deleteChat'
     );
     expect(findShortcut(key({ key: 'f', metaKey: true }), false)).toBe('find');
-    // Cmd+F is not owned by the native menu: the web layer handles it inside Tauri too.
-    expect(findShortcut(key({ key: 'f', metaKey: true }), true)).toBe('find');
+    // Inside Tauri the native menu owns Cmd+F too.
+    expect(findShortcut(key({ key: 'f', metaKey: true }), true)).toBeNull();
   });
 
   it('leaves menu-owned shortcuts to the native menu inside Tauri', () => {
     expect(findShortcut(key({ key: 'n', metaKey: true }), true)).toBeNull();
-    expect(findShortcut(key({ key: '/', metaKey: true }), true)).toBe('modelPicker');
+    expect(findShortcut(key({ key: '/', metaKey: true }), true)).toBeNull();
+    expect(findShortcut(key({ key: '.', metaKey: true }), true)).toBeNull();
+    expect(findShortcut(key({ key: 'Backspace', metaKey: true, shiftKey: true }), true)).toBeNull();
+  });
+
+  it('keeps Esc for stopping generation inside Tauri', () => {
+    expect(findShortcut(key({ key: 'Escape' }), true)).toBe('stopGeneration');
   });
 
   it('formats glyphs', () => {

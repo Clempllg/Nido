@@ -17,7 +17,12 @@ export type ShortcutId =
   | 'stopGeneration'
   | 'toggleSidebar'
   | 'deleteChat'
-  | 'find';
+  | 'find'
+  | 'exportChat'
+  | 'renameChat'
+  | 'regenerate'
+  | 'modelOptions'
+  | 'unloadModel';
 
 export const shortcuts: Record<ShortcutId, Shortcut[]> = {
   newChat: [{ key: 'n', meta: true }],
@@ -27,11 +32,34 @@ export const shortcuts: Record<ShortcutId, Shortcut[]> = {
   stopGeneration: [{ key: '.', meta: true }, { key: 'escape' }],
   toggleSidebar: [{ key: 's', meta: true, ctrl: true }],
   deleteChat: [{ key: 'backspace', meta: true, shift: true }],
-  find: [{ key: 'f', meta: true }]
+  find: [{ key: 'f', meta: true }],
+  // Menu-only commands: no keyboard shortcut.
+  exportChat: [],
+  renameChat: [],
+  regenerate: [],
+  modelOptions: [],
+  unloadModel: []
 };
 
-/** Shortcuts owned by the native menu: inside Tauri the menu fires them, so JS must not. */
-export const menuOwned: ShortcutId[] = ['newChat', 'marketplace', 'settings', 'toggleSidebar'];
+/**
+ * Shortcuts owned by the native menu: inside Tauri the menu fires them, so JS must not. Keys
+ * without a modifier (Esc) cannot be menu accelerators, so JS keeps handling those.
+ */
+export const menuOwned: ShortcutId[] = [
+  'newChat',
+  'marketplace',
+  'settings',
+  'toggleSidebar',
+  'find',
+  'deleteChat',
+  'modelPicker',
+  'stopGeneration'
+];
+
+/** True when the shortcut can be a native menu accelerator (it has a command modifier). */
+function isAccelerator(shortcut: Shortcut): boolean {
+  return !!(shortcut.meta || shortcut.ctrl || shortcut.alt);
+}
 
 export function matches(event: KeyboardEvent, shortcut: Shortcut): boolean {
   return (
@@ -46,8 +74,8 @@ export function matches(event: KeyboardEvent, shortcut: Shortcut): boolean {
 /** Returns the id of the shortcut triggered by the event, if any. */
 export function findShortcut(event: KeyboardEvent, native: boolean): ShortcutId | null {
   for (const [id, list] of Object.entries(shortcuts) as [ShortcutId, Shortcut[]][]) {
-    if (native && menuOwned.includes(id)) continue;
-    if (list.some((s) => matches(event, s))) return id;
+    const owned = native && menuOwned.includes(id);
+    if (list.some((s) => (!owned || !isAccelerator(s)) && matches(event, s))) return id;
   }
   return null;
 }

@@ -1,7 +1,20 @@
 import { isTauri } from './client';
 
 /** Actions emitted by the native menu (ids mirror `src-tauri/src/menu.rs`). */
-export type MenuAction = 'settings' | 'new_chat' | 'marketplace' | 'toggle_sidebar';
+export type MenuAction =
+  | 'settings'
+  | 'new_chat'
+  | 'export_chat'
+  | 'rename_chat'
+  | 'delete_chat'
+  | 'find'
+  | 'marketplace'
+  | 'toggle_sidebar'
+  | 'stop_generation'
+  | 'regenerate'
+  | 'model_picker'
+  | 'model_options'
+  | 'unload_model';
 
 const MENU_EVENT = 'menu-action';
 

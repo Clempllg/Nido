@@ -65,7 +65,13 @@ export {
 } from './chats';
 export { onMenuAction } from './events';
 export type { MenuAction } from './events';
-export { setNativeTheme, openExternal, openLogsFolder, readThirdPartyNotices } from './system';
+export {
+  setNativeTheme,
+  setMenuState,
+  openExternal,
+  openLogsFolder,
+  readThirdPartyNotices
+} from './system';
 
 export type { AppError } from './types/AppError';
 export type { ErrorCode } from './types/ErrorCode';

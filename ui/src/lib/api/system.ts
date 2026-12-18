@@ -7,6 +7,20 @@ export async function setNativeTheme(theme: 'light' | 'dark' | null): Promise<vo
   await getCurrentWindow().setTheme(theme);
 }
 
+/** What the native menu needs to enable or disable the chat commands. */
+export interface MenuState {
+  chatOpen: boolean;
+  generating: boolean;
+  hasResponse: boolean;
+  modelLoaded: boolean;
+}
+
+/** Enables or disables the native menu's chat commands (no-op outside Tauri). */
+export async function setMenuState(state: MenuState): Promise<void> {
+  if (!isTauri()) return;
+  await call<void>('set_menu_state', { ...state });
+}
+
 /** Opens an https URL in the default browser. */
 export async function openExternal(url: string): Promise<void> {
   if (!url.startsWith('https://')) return;
