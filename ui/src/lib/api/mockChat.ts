@@ -407,21 +407,27 @@ function answerFor(prompt: string): string {
 export async function mockSendMessage(
   chatId: string,
   content: string,
-  onEvent: (event: GenerationEvent) => void
+  onEvent: (event: GenerationEvent) => void,
+  images: string[] = []
 ): Promise<string> {
   const chat = mustChat(chatId);
   const text = content.trim();
-  if (!text) throw appError('InvalidInput', 'Empty message');
+  if (!text && !images.length) throw appError('InvalidInput', 'Empty message');
+  if (images.length && chat.providerId)
+    throw appError('VisionUnavailable', 'Select a local vision model');
   if (!chat.providerId) assertReady(chat);
   if (stops.has(chatId)) throw appError('InvalidInput', 'This chat is already generating');
   const history = (read().messages[chatId] ??= []);
   const now = Date.now();
-  if (!history.some((m) => m.role === 'user')) chat.title = text.replace(/\s+/g, ' ').slice(0, 50);
+  if (!history.some((m) => m.role === 'user')) {
+    chat.title = text.replace(/\s+/g, ' ').slice(0, 50) || 'Image chat';
+  }
   history.push({
     id: newId(),
     chatId,
     role: 'user',
     content: text,
+    ...(images.length ? { images } : {}),
     reasoning: null,
     modelId: null,
     optionsSnapshot: null,

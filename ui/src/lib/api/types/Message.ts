@@ -24,6 +24,10 @@ role: MessageRole,
  */
 content: string, 
 /**
+ * Local image attachments, encoded as data URLs.
+ */
+images?: Array<string>,
+/**
  * Reasoning ("thinking") text.
  */
 reasoning: string | null, 

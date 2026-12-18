@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetMockChats } from '#lib/api/mockChat';
@@ -108,6 +108,21 @@ describe('Composer', () => {
     });
     return { onsend, onstop, user: userEvent.setup() };
   };
+
+  it('previews a pasted image and retains it after a rejected send', async () => {
+    const onsend = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const { user } = setup({ allowImages: true, onsend });
+    const file = new File(['image'], 'clipboard.png', { type: 'image/png' });
+    await fireEvent.paste(screen.getByRole('textbox'), {
+      clipboardData: { files: [file], getData: () => '' }
+    });
+    expect(await screen.findByRole('img', { name: 'Attached image' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    expect(onsend).toHaveBeenCalledWith('', ['data:image/png;base64,aW1hZ2U=']);
+    expect(screen.getByRole('img', { name: 'Attached image' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    expect(screen.queryByRole('img', { name: 'Attached image' })).toBeNull();
+  });
 
   it('sends on Enter and keeps Shift+Enter for new lines', async () => {
     const { onsend, user } = setup();

@@ -222,9 +222,9 @@
     }
   }
 
-  async function send(text: string) {
+  async function send(text: string, images?: string[]) {
     stick = true;
-    await chats.send(text);
+    return images?.length ? chats.send(text, images) : chats.send(text);
   }
 
   async function select(modelId: string) {
@@ -331,6 +331,7 @@
           ? t('chat.composer.placeholder', { model: modelName })
           : t('chat.composer.placeholderNoModel')}
         generating={chats.generating}
+        allowImages={!chat?.providerId}
         onsend={send}
         onstop={() => chats.stop()}
       >

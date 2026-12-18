@@ -983,3 +983,71 @@ async fn an_unreachable_provider_fails_the_generation_with_a_clear_code() {
     };
     assert_eq!(error.code, crate::error::ErrorCode::ProviderUnreachable);
 }
+
+#[tokio::test]
+async fn local_images_are_rejected_without_vision_then_stored_and_replayed_with_vision() {
+    const IMAGE: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLpQAAAAASUVORK5CYII=";
+    let f = fixture();
+    let model = "a/b:Q4_K_M";
+    let chat = f
+        .service
+        .create_chat(Some(model.into()), None)
+        .await
+        .unwrap();
+    f.service.load_model(model, None).await.unwrap();
+    let error = f
+        .service
+        .send_message_with_images(&chat.id, "", vec![IMAGE.into()], Events::default().sink())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::VisionUnavailable);
+    assert!(f
+        .service
+        .get_chat(&chat.id)
+        .await
+        .unwrap()
+        .messages
+        .is_empty());
+    assert!(f.fake.script.requests.lock().unwrap().is_empty());
+
+    f.fake.script.vision.store(true, Ordering::SeqCst);
+    let events = Events::default();
+    let answer = f
+        .service
+        .send_message_with_images(&chat.id, "", vec![IMAGE.into()], events.sink())
+        .await
+        .unwrap();
+    events.wait_end().await;
+    let loaded = f.service.get_chat(&chat.id).await.unwrap();
+    assert_eq!(loaded.chat.title, "Image chat");
+    assert_eq!(loaded.messages[0].images, Some(vec![IMAGE.into()]));
+
+    f.fake.script.vision.store(false, Ordering::SeqCst);
+    let error = f
+        .service
+        .regenerate(&answer, None, None, Events::default().sink())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::VisionUnavailable);
+    assert_eq!(
+        f.service.get_chat(&chat.id).await.unwrap().messages[1].id,
+        answer
+    );
+
+    f.fake.script.vision.store(true, Ordering::SeqCst);
+    let events = Events::default();
+    f.service
+        .send_message(&chat.id, "What color is it?", events.sink())
+        .await
+        .unwrap();
+    events.wait_end().await;
+    let requests = f.fake.script.requests.lock().unwrap();
+    for request in requests.iter() {
+        let content = &request["messages"][0]["content"];
+        assert_eq!(
+            content,
+            &serde_json::json!([{"type":"image_url", "image_url":{"url":IMAGE}}])
+        );
+    }
+    assert_eq!(requests[1]["messages"][2]["content"], "What color is it?");
+}

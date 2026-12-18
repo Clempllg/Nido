@@ -8,6 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+base64 = "0.22.1"
 keyring = "4.2.0"
 objc2-metal = "0.3.2"
 regex = "1.13.2"

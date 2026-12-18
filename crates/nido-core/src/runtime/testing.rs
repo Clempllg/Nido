@@ -1,7 +1,7 @@
 //! A fake llama-server for tests: an in-process HTTP server speaking just enough of the
 //! llama-server API (`/health`, `/v1/chat/completions` with SSE) plus failure injection.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -30,6 +30,8 @@ pub struct FakeScript {
     pub fail_next_launches: AtomicUsize,
     /// Stderr line printed by failing launches.
     pub fail_stderr: Mutex<String>,
+    /// Whether the local model accepts images.
+    pub vision: AtomicBool,
     /// JSON bodies of received completion requests.
     pub requests: Mutex<Vec<Value>>,
     /// Number of streams the client abandoned.
@@ -52,6 +54,7 @@ impl Default for FakeScript {
             health_delay: Mutex::new(Duration::ZERO),
             fail_next_launches: AtomicUsize::new(0),
             fail_stderr: Mutex::new("fatal: model load failed".into()),
+            vision: AtomicBool::new(false),
             requests: Mutex::new(vec![]),
             disconnects: AtomicUsize::new(0),
             launches: Mutex::new(vec![]),
@@ -220,6 +223,14 @@ async fn serve(
                 b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
             )
             .await;
+        return;
+    }
+    if method == "GET" && path == "/props" {
+        let properties = json!({"modalities": {"vision": script.vision.load(Ordering::SeqCst)}});
+        let body = properties.to_string();
+        let _ = sock.write_all(format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()
+        ).as_bytes()).await;
         return;
     }
     if method != "POST" || path != "/v1/chat/completions" {

@@ -65,6 +65,8 @@ pub struct LoadRequest {
     pub model_id: String,
     /// First GGUF part.
     pub model_path: PathBuf,
+    /// Optional local multimodal projector.
+    pub mmproj_path: Option<PathBuf>,
     /// Total weight bytes (used for the load-time estimate).
     pub weights_bytes: u64,
     /// Load options.
@@ -150,6 +152,33 @@ impl Runtime {
         let running = self.inner.running.lock().ok()?;
         let r = running.as_ref()?;
         Some((model_id, r.handle.endpoint.clone()))
+    }
+
+    /// Checks the loaded server's actual vision capability for this model.
+    pub(crate) async fn supports_vision(&self, model: &str) -> bool {
+        let Some((id, endpoint)) = self.ready_endpoint().filter(|(id, _)| id == model) else {
+            return false;
+        };
+        let request = self
+            .inner
+            .http
+            .get(format!("{}/props", endpoint.base_url))
+            .timeout(std::time::Duration::from_secs(3));
+        let Ok(response) = request.bearer_auth(&endpoint.api_key).send().await else {
+            return false;
+        };
+        let Ok(response) = response.error_for_status() else {
+            return false;
+        };
+        let Ok(props) = response.json::<serde_json::Value>().await else {
+            return false;
+        };
+        props["modalities"]["vision"].as_bool() == Some(true)
+            && self.ready_endpoint().is_some_and(|(current, active)| {
+                current == id
+                    && active.base_url == endpoint.base_url
+                    && active.api_key == endpoint.api_key
+            })
     }
 
     /// Opens a streaming chat completion on the ready server.
@@ -271,6 +300,7 @@ impl Runtime {
                 .launcher
                 .launch(LaunchSpec {
                     model_path: request.model_path.clone(),
+                    mmproj_path: request.mmproj_path.clone(),
                     load_options: request.options.clone(),
                 })
                 .await?,

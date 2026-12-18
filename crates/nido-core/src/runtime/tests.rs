@@ -23,6 +23,7 @@ fn req(id: &str) -> LoadRequest {
     LoadRequest {
         model_id: id.into(),
         model_path: format!("/m/{id}.gguf").into(),
+        mmproj_path: None,
         weights_bytes: 100,
         options: LoadOptions::default(),
     }
@@ -33,6 +34,7 @@ fn chat_request(text: &str) -> ChatRequest {
         messages: vec![ChatMessage {
             role: "user".into(),
             content: text.into(),
+            images: None,
         }],
         options: GenerationOptions::default(),
         model: None,

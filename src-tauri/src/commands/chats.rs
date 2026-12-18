@@ -112,12 +112,16 @@ pub async fn send_message(
     state: State<'_, AppState>,
     chat_id: String,
     content: String,
+    images: Option<Vec<String>>,
     channel: Channel<GenerationEvent>,
 ) -> Result<String, AppError> {
     let sink: GenerationSink = Arc::new(move |event| {
         let _ = channel.send(event);
     });
-    state.chats.send_message(&chat_id, &content, sink).await
+    state
+        .chats
+        .send_message_with_images(&chat_id, &content, images.unwrap_or_default(), sink)
+        .await
 }
 
 /// Stops the generation of a chat, keeping the partial answer.

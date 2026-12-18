@@ -172,6 +172,7 @@ mod tests {
             chat_id: chat_id.into(),
             role: MessageRole::User,
             content: "hi".into(),
+            images: None,
             reasoning: None,
             model_id: None,
             options_snapshot: None,

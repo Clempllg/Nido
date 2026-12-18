@@ -100,6 +100,8 @@ pub fn migrations() -> Migrations<'static> {
             );
             ALTER TABLE chats ADD COLUMN provider_id TEXT;",
         ),
+        // Local image attachments share the lifetime of their message.
+        M::up("ALTER TABLE messages ADD COLUMN images TEXT;"),
     ])
 }
 

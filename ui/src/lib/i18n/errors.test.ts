@@ -25,6 +25,7 @@ const codes = {
   InvalidInput: true,
   ProviderUnreachable: true,
   ProviderUnauthorized: true,
+  VisionUnavailable: true,
   Unknown: true
 } satisfies Record<ErrorCode, true>;
 

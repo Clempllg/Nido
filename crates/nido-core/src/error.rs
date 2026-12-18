@@ -50,6 +50,8 @@ pub enum ErrorCode {
     ProviderUnreachable,
     /// A model provider rejected the credentials.
     ProviderUnauthorized,
+    /// Image attachments require a compatible local vision model.
+    VisionUnavailable,
     /// Unclassified failure (addition to the SPEC §9 list).
     Unknown,
 }

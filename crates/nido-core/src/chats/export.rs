@@ -22,6 +22,11 @@ pub fn render(
         match m.role {
             MessageRole::User => {
                 out.push_str("## You\n\n");
+                if let Some(images) = &m.images {
+                    for _ in images {
+                        out.push_str("*Image attachment*\n\n");
+                    }
+                }
                 out.push_str(m.content.trim_end());
                 out.push('\n');
             }
@@ -91,6 +96,7 @@ mod tests {
             chat_id: "c".into(),
             role,
             content: content.into(),
+            images: None,
             reasoning: None,
             model_id: Some("a/b:Q4_K_M".into()),
             options_snapshot: None,
