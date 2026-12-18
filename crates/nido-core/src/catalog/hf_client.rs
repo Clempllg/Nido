@@ -1052,11 +1052,20 @@ struct RawModel {
     last_modified: Option<String>,
     #[serde(rename = "createdAt")]
     created_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_empty")]
     tags: Vec<String>,
     pipeline_tag: Option<String>,
     #[serde(default)]
     gated: Value,
+}
+
+/// Maps an explicit JSON `null` to the default value (`#[serde(default)]` only covers absence).
+fn null_as_empty<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 impl RawModel {
@@ -1127,14 +1136,18 @@ struct RawInfo {
     #[serde(rename = "cardData")]
     card_data: Option<Value>,
     sha: Option<String>,
-    gguf: Option<RawGguf>,
+    /// Read leniently: a field of an unexpected type is ignored, not fatal.
+    gguf: Option<Value>,
 }
 
-#[derive(Deserialize)]
-struct RawGguf {
-    total: Option<u64>,
-    architecture: Option<String>,
-    context_length: Option<u32>,
+/// A non-negative integer, accepting integral or fractional floats (truncated).
+fn lenient_u64(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        value
+            .as_f64()
+            .filter(|f| f.is_finite() && *f >= 0.0 && *f < u64::MAX as f64)
+            .map(|f| f as u64)
+    })
 }
 
 /// Parses the JSON of `GET /api/models/{repo_id}`.
@@ -1163,10 +1176,16 @@ pub fn parse_model_info(json: &str) -> Result<RepoInfo, HfError> {
                 .map(str::to_string)
         }),
     };
-    let (parameter_count, architecture, context_length) = match raw.gguf {
-        Some(g) => (g.total, g.architecture, g.context_length),
-        None => (None, None, None),
-    };
+    let gguf = raw.gguf.as_ref();
+    let parameter_count = gguf.and_then(|g| g.get("total")).and_then(lenient_u64);
+    let architecture = gguf
+        .and_then(|g| g.get("architecture"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let context_length = gguf
+        .and_then(|g| g.get("context_length"))
+        .and_then(lenient_u64)
+        .and_then(|n| u32::try_from(n).ok());
     Ok(RepoInfo {
         summary,
         commit: raw
@@ -1513,6 +1532,32 @@ mod tests {
             .unwrap()
             .blocked_until
             .is_none());
+    }
+
+    #[test]
+    fn model_info_tolerates_null_tags() {
+        let info = parse_model_info(r#"{"id":"o/n","tags":null,"sha":null}"#).unwrap();
+        assert_eq!(info.summary.repo_id, "o/n");
+        assert!(info.license.is_none());
+    }
+
+    #[test]
+    fn model_info_ignores_gguf_fields_of_unexpected_types() {
+        let info = parse_model_info(
+            r#"{"id":"o/n","gguf":{"total":7.5e9,"architecture":3,"context_length":9999999999}}"#,
+        )
+        .unwrap();
+        assert_eq!(info.parameter_count, Some(7_500_000_000));
+        assert_eq!(info.architecture, None);
+        assert_eq!(info.context_length, None);
+        let info = parse_model_info(
+            r#"{"id":"o/n","gguf":{"total":"x","architecture":"llama","context_length":4096.0}}"#,
+        )
+        .unwrap();
+        assert_eq!(info.parameter_count, None);
+        assert_eq!(info.architecture.as_deref(), Some("llama"));
+        assert_eq!(info.context_length, Some(4096));
+        assert!(parse_model_info(r#"{"id":"o/n","gguf":"oops"}"#).is_ok());
     }
 
     #[test]
