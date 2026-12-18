@@ -1,7 +1,8 @@
 # Nido
 
-Discover, download, and chat with local LLMs on your Mac. Nido tells you how well every
-model will run on your machine (**Good / Fair / Poor / Won't fit**) before you download it.
+Nido is a simple way to discover local LLMs and use them: find a model, download it, and chat
+with it on your Mac. Nido tells you how well every model will run on your machine
+(**Good / Fair / Poor / Won't fit**) before you download it.
 
 Nido is an open-source macOS app for Apple Silicon. Models come from Hugging Face (GGUF), and
 chats run entirely on your Mac through a bundled [llama.cpp](https://github.com/ggml-org/llama.cpp)
@@ -99,8 +100,7 @@ Nido 1.0 covers discovering, rating, downloading and chatting. Ideas for later r
 - Demo GIFs and more chat features
 - More chips and refined speed estimates (see `docs/chip-table.md`)
 
-See [docs/SPEC.md](docs/SPEC.md) for the full design and [CHANGELOG.md](CHANGELOG.md) for
-what changed.
+See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## Contributing
 
