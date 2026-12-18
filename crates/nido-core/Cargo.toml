@@ -1,0 +1,10 @@
+[package]
+name = "nido-core"
+description = "Core library of Nido: hardware detection, model catalog, downloads and inference runtime."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]

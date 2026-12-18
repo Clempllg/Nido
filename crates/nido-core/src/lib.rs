@@ -1,0 +1,18 @@
+//! Core library of Nido.
+//!
+//! This crate must never depend on Tauri; `src-tauri` is a thin adapter on top of it.
+
+/// Returns the version of the `nido-core` crate.
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_is_not_empty() {
+        assert!(!version().is_empty());
+    }
+}
