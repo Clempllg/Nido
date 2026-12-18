@@ -128,3 +128,13 @@ describe('hardware store', () => {
     expect(hardware.error).toBeNull();
   });
 });
+
+describe('applyAppearance reduce transparency', () => {
+  it('mirrors the OS flag', () => {
+    const root = document.createElement('html');
+    applyAppearance(root, api.defaultSettings, false, true);
+    expect(root.dataset.reduceTransparency).toBe('true');
+    applyAppearance(root, api.defaultSettings, false);
+    expect(root.dataset.reduceTransparency).toBe('false');
+  });
+});
