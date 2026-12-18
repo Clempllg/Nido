@@ -4,6 +4,7 @@
 //! `tests/fixtures/`. At most [`MAX_CONCURRENT_REQUESTS`] requests are in flight and `429`
 //! responses are retried with exponential backoff and jitter.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -28,8 +29,8 @@ pub const MAX_PAGE_SIZE: u32 = 100;
 pub const MAX_README_BYTES: usize = 256 * 1024;
 /// Largest JSON/README response accepted; larger bodies are aborted while streaming.
 pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
-/// Maximum number of pages followed when listing a repository tree.
-const MAX_TREE_PAGES: usize = 5;
+/// Maximum tree pages accepted before returning an error.
+const MAX_TREE_PAGES: usize = 256;
 
 /// Errors raised by the Hugging Face client.
 #[derive(Debug, thiserror::Error)]
@@ -321,7 +322,14 @@ impl HfClient {
             self.base_url
         );
         let mut entries: Vec<Value> = Vec::new();
-        for _ in 0..MAX_TREE_PAGES {
+        let mut visited = HashSet::new();
+        loop {
+            if visited.len() == MAX_TREE_PAGES {
+                return Err(HfError::Parse("tree pagination exceeds page limit".into()));
+            }
+            if !visited.insert(url.clone()) {
+                return Err(HfError::Parse("cyclic tree pagination".into()));
+            }
             let (status, fetched) = self.get(&url, &[]).await?;
             match status {
                 200 => {}
@@ -565,10 +573,10 @@ struct RawModel {
     #[serde(rename = "modelId")]
     model_id: Option<String>,
     author: Option<String>,
-    #[serde(default)]
-    downloads: u64,
-    #[serde(default)]
-    likes: u64,
+    downloads: Option<u64>,
+    likes: Option<u64>,
+    #[serde(rename = "trendingScore")]
+    _trending_score: Option<f64>,
     #[serde(rename = "lastModified")]
     last_modified: Option<String>,
     #[serde(rename = "createdAt")]
@@ -592,8 +600,8 @@ impl RawModel {
             author: self.author.unwrap_or(author_part),
             name,
             repo_id,
-            downloads: self.downloads,
-            likes: self.likes,
+            downloads: self.downloads.unwrap_or_default(),
+            likes: self.likes.unwrap_or_default(),
             last_modified: self.last_modified.or(self.created_at).unwrap_or_default(),
             tags: self.tags,
             pipeline_tag: self.pipeline_tag,
@@ -614,9 +622,12 @@ fn is_gated(v: &Value) -> bool {
 
 /// Parses the JSON of `GET /api/models?...` (a list of repositories).
 pub fn parse_search(json: &str) -> Result<Vec<ModelSummary>, HfError> {
-    let raw: Vec<RawModel> =
-        serde_json::from_str(json).map_err(|e| HfError::Parse(e.to_string()))?;
-    Ok(raw.into_iter().filter_map(RawModel::into_summary).collect())
+    let raw: Vec<Value> = serde_json::from_str(json).map_err(|e| HfError::Parse(e.to_string()))?;
+    Ok(raw
+        .into_iter()
+        .filter_map(|value| serde_json::from_value::<RawModel>(value).ok())
+        .filter_map(RawModel::into_summary)
+        .collect())
 }
 
 /// Repository information from `GET /api/models/{repo_id}`.
@@ -624,6 +635,8 @@ pub fn parse_search(json: &str) -> Result<Vec<ModelSummary>, HfError> {
 pub struct RepoInfo {
     /// List-level information.
     pub summary: ModelSummary,
+    /// Repository commit, when supplied as a 40- or 64-digit hexadecimal ID.
+    pub commit: Option<String>,
     /// License from the model card (or the `license:` tag).
     pub license: Option<String>,
     /// First base model.
@@ -642,6 +655,7 @@ struct RawInfo {
     model: RawModel,
     #[serde(rename = "cardData")]
     card_data: Option<Value>,
+    sha: Option<String>,
     gguf: Option<RawGguf>,
 }
 
@@ -684,6 +698,9 @@ pub fn parse_model_info(json: &str) -> Result<RepoInfo, HfError> {
     };
     Ok(RepoInfo {
         summary,
+        commit: raw.sha.filter(|sha| {
+            matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
+        }),
         license,
         base_model,
         parameter_count,
@@ -716,7 +733,7 @@ fn parse_tree_entries(entries: Vec<Value>) -> Result<Vec<QuantVariant>, HfError>
     #[derive(Deserialize)]
     struct Entry {
         #[serde(rename = "type")]
-        kind: String,
+        kind: Option<String>,
         path: String,
         #[serde(default)]
         size: u64,
@@ -724,13 +741,17 @@ fn parse_tree_entries(entries: Vec<Value>) -> Result<Vec<QuantVariant>, HfError>
     }
     #[derive(Deserialize)]
     struct Lfs {
-        oid: String,
+        oid: Option<String>,
     }
 
     let mut groups: Vec<QuantVariant> = Vec::new();
     for value in entries {
-        let e: Entry = serde_json::from_value(value).map_err(|e| HfError::Parse(e.to_string()))?;
-        if e.kind != "file" || !e.path.to_ascii_lowercase().ends_with(".gguf") {
+        let Ok(e) = serde_json::from_value::<Entry>(value) else {
+            continue;
+        };
+        if e.kind.as_deref().is_some_and(|kind| kind != "file")
+            || !e.path.to_ascii_lowercase().ends_with(".gguf")
+        {
             continue;
         }
         if is_auxiliary(&e.path) {
@@ -742,7 +763,7 @@ fn parse_tree_entries(entries: Vec<Value>) -> Result<Vec<QuantVariant>, HfError>
         };
         let file = GgufFile {
             split: parse_split(file_name),
-            sha256: e.lfs.map(|l| l.oid),
+            sha256: e.lfs.and_then(|l| l.oid),
             size: e.size,
             path: e.path,
         };
@@ -975,6 +996,137 @@ mod tests {
         assert_eq!(strip_front_matter("---\na: b\n---\n# Title\n"), "# Title\n");
         assert_eq!(strip_front_matter("# Title"), "# Title");
         assert_eq!(strip_front_matter("---\nunterminated"), "---\nunterminated");
+    }
+
+    #[test]
+    fn audit_search_and_tolerant_items() {
+        let fixture = include_str!("../../tests/fixtures/hf/api/b8_top_trending.body");
+        assert!(!parse_search(fixture).unwrap().is_empty());
+        let models = parse_search(r#"[{"id":"a/one","downloads":null,"likes":null,"trendingScore":1.5,"gated":"auto"},{"id":12},{"id":"a/two","gated":false}]"#).unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].downloads, 0);
+        assert_eq!(models[0].likes, 0);
+        assert!(models[0].gated);
+    }
+
+    #[test]
+    fn audit_tree_and_tolerant_entries() {
+        let fixture = include_str!("../../tests/fixtures/hf/api/b6_kimi_page1.body");
+        parse_tree(fixture).unwrap();
+        let variants = parse_tree(r#"[{"path":"Q4_K_M/model-Q4_K_M.gguf","size":42,"lfs":{}},{"type":"file","path":"model-Q8_0.gguf","size":20},{"type":"directory","path":"skip-Q5_K_M.gguf"},{"path":42}]"#).unwrap();
+        assert_eq!(variants.len(), 2);
+        assert!(variants.iter().all(|v| v.files[0].sha256.is_none()));
+        assert!(variants
+            .iter()
+            .any(|v| v.files[0].path.starts_with("Q4_K_M/")));
+    }
+
+    #[test]
+    fn model_info_handles_base_model_shapes_and_commit_lengths() {
+        for sha in ["a".repeat(40), "b".repeat(64)] {
+            for base in [
+                serde_json::json!("org/base"),
+                serde_json::json!(["org/base", "org/other"]),
+            ] {
+                let value =
+                    serde_json::json!({"id":"a/b","sha":sha,"cardData":{"base_model":base}});
+                let info = parse_model_info(&value.to_string()).unwrap();
+                assert_eq!(info.base_model.as_deref(), Some("org/base"));
+                assert_eq!(info.commit.as_deref(), Some(sha.as_str()));
+            }
+        }
+        let invalid = parse_model_info(r#"{"id":"a/b","sha":"invalid"}"#).unwrap();
+        assert_eq!(invalid.commit, None);
+        let fixture = include_str!("../../tests/fixtures/hf/api/a1_model_info.body");
+        parse_model_info(fixture).unwrap();
+    }
+
+    #[tokio::test]
+    async fn tree_follows_more_than_five_pages_and_rejects_cycles() {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let tree_path = "/api/models/a/b/tree/main";
+        for page in 0..7 {
+            let mut response = ResponseTemplate::new(200).set_body_string(if page == 6 {
+                r#"[{"type":"file","path":"Q4_K_M/model-Q4_K_M.gguf","size":42}]"#
+            } else {
+                "[]"
+            });
+            if page < 6 {
+                response = response.insert_header(
+                    "Link",
+                    format!(
+                        "<{}/api/models/a/b/tree/main?page={}>; rel=\"next\"",
+                        server.uri(),
+                        page + 1
+                    )
+                    .as_str(),
+                );
+            }
+            let mock = Mock::given(method("GET")).and(path(tree_path));
+            if page == 0 {
+                mock.and(query_param("recursive", "true"))
+                    .respond_with(response)
+                    .mount(&server)
+                    .await;
+            } else {
+                mock.and(query_param("page", page.to_string()))
+                    .respond_with(response)
+                    .mount(&server)
+                    .await;
+            }
+        }
+        let client = HfClient::with_base_url(&server.uri(), None).unwrap();
+        let variants = client.list_quants("a/b").await.unwrap();
+        assert_eq!(variants.len(), 1);
+        assert_eq!(server.received_requests().await.unwrap().len(), 7);
+
+        let cyclic = MockServer::start().await;
+        let link = format!(
+            "<{}/api/models/a/b/tree/main?recursive=true>; rel=\"next\"",
+            cyclic.uri()
+        );
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string("[]")
+                    .insert_header("Link", link.as_str()),
+            )
+            .mount(&cyclic)
+            .await;
+        let client = HfClient::with_base_url(&cyclic.uri(), None).unwrap();
+        assert!(matches!(
+            client.list_quants("a/b").await,
+            Err(HfError::Parse(_))
+        ));
+        assert_eq!(cyclic.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn tree_reports_page_limit_instead_of_truncating() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let base = server.uri();
+        let count = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::clone(&count);
+        Mock::given(method("GET"))
+            .respond_with(move |_: &wiremock::Request| {
+                let page = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                let link = format!("<{base}/api/models/a/b/tree/main?page={page}>; rel=\"next\"");
+                ResponseTemplate::new(200)
+                    .set_body_string("[]")
+                    .insert_header("Link", link.as_str())
+            })
+            .mount(&server)
+            .await;
+        let client = HfClient::with_base_url(&server.uri(), None).unwrap();
+        assert!(
+            matches!(client.list_quants("a/b").await, Err(HfError::Parse(message)) if message.contains("page limit"))
+        );
+        assert_eq!(count.load(Ordering::SeqCst), MAX_TREE_PAGES);
     }
 
     #[test]
