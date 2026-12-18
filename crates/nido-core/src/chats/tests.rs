@@ -1098,3 +1098,39 @@ async fn local_images_are_rejected_without_vision_then_stored_and_replayed_with_
     }
     assert_eq!(requests[1]["messages"][2]["content"], "What color is it?");
 }
+
+#[tokio::test]
+async fn deleting_a_generating_chat_ends_quietly() {
+    let f = fixture();
+    let chat = f
+        .service
+        .create_chat(Some("a/b:Q4_K_M".into()), None)
+        .await
+        .unwrap();
+    f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
+    *f.fake.script.hang_after_tokens.lock().unwrap() = true;
+    let events = Events::default();
+    f.service
+        .send_message(&chat.id, "go", events.sink())
+        .await
+        .unwrap();
+    for _ in 0..200 {
+        if events
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, GenerationEvent::ContentDelta { .. }))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    f.service.delete_chat(&chat.id).await.unwrap();
+    let seen = events.wait_end().await;
+    assert!(!seen
+        .iter()
+        .any(|e| matches!(e, GenerationEvent::Error { .. })));
+    assert!(!f.service.is_generating(&chat.id));
+    assert!(f.service.get_chat(&chat.id).await.is_err());
+}

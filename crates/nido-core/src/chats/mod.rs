@@ -243,6 +243,14 @@ impl ChatService {
     pub async fn delete_chat(&self, id: &str) -> Result<(), AppError> {
         let _setup = self.inner.setup.lock().await;
         self.stop_generation(id);
+        // Let the generation task persist its last message first, so it does not hit a
+        // missing chat. Bounded: a stuck task must not block the deletion.
+        for _ in 0..150 {
+            if !self.is_generating(id) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
         let key = id.to_string();
         self.db(move |db| chats_repo::delete(db, &key)).await?;
         Ok(())
@@ -1060,6 +1068,17 @@ impl Generation {
             })
             .await;
         self.service.finish_active(&self.chat_id);
+        // The chat may have been deleted while the answer was streaming: nothing to report.
+        let chat_gone = if saved.is_err() {
+            let key = self.chat_id.clone();
+            matches!(
+                self.service.db(move |db| chats_repo::get(db, &key)).await,
+                Ok(None)
+            )
+        } else {
+            false
+        };
+        let saved = if chat_gone { Ok(()) } else { saved };
         // Never log the conversation itself: only ids, status and counters.
         tracing::info!(
             chat = %self.chat_id,
