@@ -102,7 +102,9 @@ pub struct DownloadJob {
 impl DownloadJob {
     /// Sum of the file sizes.
     pub fn total_bytes(&self) -> u64 {
-        self.files.iter().map(|f| f.size).sum()
+        self.files
+            .iter()
+            .fold(0, |t, f| u64::saturating_add(t, f.size))
     }
 
     /// Id of the installed model this job produces (`<repo_id>:<quant>`).

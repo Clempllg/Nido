@@ -22,9 +22,9 @@ pub use cache::{
     CatalogCache, Clock, Entry, DETAILS_TTL_MS, FOREVER_MS, RECOMMENDATIONS_TTL_MS, SEARCH_TTL_MS,
 };
 pub use hf_client::{
-    extract_cursor, parse_link_next, parse_model_info, parse_search, parse_size_from_name,
-    parse_tree, strip_front_matter, HfClient, HfError, RepoInfo, RetryPolicy, HF_BASE_URL,
-    MAX_CONCURRENT_REQUESTS,
+    extract_cursor, is_valid_repo_id, parse_link_next, parse_model_info, parse_search,
+    parse_size_from_name, parse_tree, strip_front_matter, HfClient, HfError, RepoInfo, RetryPolicy,
+    HF_BASE_URL, MAX_CONCURRENT_REQUESTS,
 };
 pub use models::{
     GgufFile, ModelDetails, ModelSummary, Page, QuantVariant, QuickRating, RecommendationSection,
