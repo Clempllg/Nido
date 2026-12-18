@@ -17,6 +17,8 @@ pub struct ChatMessage {
     pub role: String,
     /// Text.
     pub content: String,
+    /// Local image data URLs.
+    pub images: Option<Vec<String>>,
 }
 
 /// A chat completion request.
@@ -40,11 +42,27 @@ impl ChatRequest {
             messages.push(json!({"role": "system", "content": sys}));
         }
         for m in &self.messages {
-            messages.push(json!({"role": m.role, "content": m.content}));
+            let content = match &m.images {
+                Some(images) if !images.is_empty() => {
+                    let mut parts = Vec::new();
+                    if !m.content.is_empty() {
+                        parts.push(json!({"type": "text", "text": m.content}));
+                    }
+                    parts.extend(
+                        images
+                            .iter()
+                            .map(|url| json!({"type": "image_url", "image_url": {"url": url}})),
+                    );
+                    json!(parts)
+                }
+                _ => json!(m.content),
+            };
+            messages.push(json!({"role": m.role, "content": content}));
         }
         let mut body = json!({
             "messages": messages,
             "stream": true,
+            "stream_options": { "include_usage": true },
             "temperature": o.temperature,
             "top_p": o.top_p,
             "top_k": o.top_k,
@@ -64,10 +82,9 @@ impl ChatRequest {
                 }
             }
             Some(model) => {
-                // External servers: name the model and ask for token usage in the last chunk.
+                // External servers require the model name.
                 // Load-time options and the thinking switch belong to Nido's runtime only.
                 body["model"] = json!(model);
-                body["stream_options"] = json!({ "include_usage": true });
             }
         }
         body
@@ -87,6 +104,10 @@ pub enum StreamItem {
         tokens_per_second: Option<f32>,
         /// Server-reported (or counted) tokens.
         token_count: Option<u32>,
+        /// Full prompt tokens reported by the server.
+        prompt_token_count: Option<u32>,
+        /// Generated tokens reported by the server.
+        generated_token_count: Option<u32>,
     },
 }
 
@@ -96,10 +117,12 @@ pub struct ChatStream {
     parser: SseParser,
     queue: VecDeque<StreamItem>,
     finished: bool,
+    has_images: bool,
     deltas: u32,
     first_delta: Option<Instant>,
     last_timings: Option<super::sse::Timings>,
     completion_tokens: Option<u32>,
+    prompt_tokens: Option<u32>,
     last_delta: Option<Instant>,
 }
 
@@ -110,6 +133,10 @@ impl ChatStream {
         endpoint: &Endpoint,
         request: &ChatRequest,
     ) -> Result<Self, RuntimeError> {
+        let has_images = request
+            .messages
+            .iter()
+            .any(|message| message.images.is_some());
         let mut post = client
             .post(format!("{}/v1/chat/completions", endpoint.base_url))
             .json(&request.body());
@@ -131,6 +158,11 @@ impl ChatStream {
         }
         if !response.status().is_success() {
             let status = response.status();
+            if has_images {
+                return Err(RuntimeError::Generation(format!(
+                    "HTTP {status}: image request rejected"
+                )));
+            }
             let body = response.text().await.unwrap_or_default();
             let snippet: String = body.chars().take(300).collect();
             return Err(RuntimeError::Generation(format!(
@@ -142,10 +174,12 @@ impl ChatStream {
             parser: SseParser::default(),
             queue: VecDeque::new(),
             finished: false,
+            has_images,
             deltas: 0,
             first_delta: None,
             last_timings: None,
             completion_tokens: None,
+            prompt_tokens: None,
             last_delta: None,
         })
     }
@@ -184,12 +218,20 @@ impl ChatStream {
             Payload::Done => {
                 self.finish();
             }
-            Payload::Error(msg) => return Err(RuntimeError::Generation(msg)),
+            Payload::Error(msg) => {
+                let message = if self.has_images {
+                    "Image generation failed".into()
+                } else {
+                    msg
+                };
+                return Err(RuntimeError::Generation(message));
+            }
             Payload::Chunk(ChunkInfo {
                 content,
                 reasoning,
                 timings,
                 completion_tokens,
+                prompt_tokens,
                 ..
             }) => {
                 if let Some(t) = timings {
@@ -198,6 +240,7 @@ impl ChatStream {
                 if completion_tokens.is_some() {
                     self.completion_tokens = completion_tokens;
                 }
+                self.prompt_tokens = prompt_tokens.or(self.prompt_tokens);
                 for (text, is_reasoning) in [(reasoning, true), (content, false)] {
                     if let Some(text) = text {
                         let now = Instant::now();
@@ -223,6 +266,9 @@ impl ChatStream {
             .and_then(|t| t.predicted_n)
             .or(self.completion_tokens)
             .or(Some(self.deltas));
+        let generated_token_count = self
+            .completion_tokens
+            .or_else(|| timings.and_then(|t| t.predicted_n));
         let tps = timings
             .and_then(|t| t.predicted_per_second)
             .map(|v| v as f32)
@@ -238,6 +284,8 @@ impl ChatStream {
         self.queue.push_back(StreamItem::Done {
             tokens_per_second: tps,
             token_count,
+            prompt_token_count: self.prompt_tokens,
+            generated_token_count,
         });
     }
 }
@@ -259,12 +307,14 @@ mod tests {
             messages: vec![ChatMessage {
                 role: "user".into(),
                 content: "hi".into(),
+                images: None,
             }],
             options,
             model: None,
         };
         let b = req.body();
         assert_eq!(b["stream"], true);
+        assert_eq!(b["stream_options"]["include_usage"], true);
         assert_eq!(b["messages"][0]["role"], "system");
         assert_eq!(b["messages"][1]["content"], "hi");
         assert_eq!(b["top_k"], 40);

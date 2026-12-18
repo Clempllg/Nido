@@ -164,6 +164,39 @@ async fn history_is_sent_with_the_next_request() {
 }
 
 #[tokio::test]
+async fn the_local_runtime_rejects_an_overlapping_reply_before_writing_history() {
+    let f = fixture();
+    f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
+    let first = f.service.create_chat(None, None).await.unwrap();
+    *f.fake.script.hang_after_tokens.lock().unwrap() = true;
+    let events = Events::default();
+    f.service
+        .send_message(&first.id, "First", events.sink())
+        .await
+        .unwrap();
+    let second = f.service.create_chat(None, None).await.unwrap();
+    let error = f
+        .service
+        .send_message(&second.id, "Second", Events::default().sink())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert!(f
+        .service
+        .get_chat(&second.id)
+        .await
+        .unwrap()
+        .messages
+        .is_empty());
+    assert!(f.service.is_generating(&first.id));
+    f.service.stop_generation(&first.id);
+    assert!(matches!(
+        events.wait_end().await.last(),
+        Some(GenerationEvent::Finished { stopped: true, .. })
+    ));
+}
+
+#[tokio::test]
 async fn stopping_keeps_the_partial_answer() {
     let f = fixture();
     let chat = f
@@ -834,6 +867,8 @@ async fn a_chat_on_an_external_provider_streams_and_remembers_provider_and_model
     }));
     let GenerationEvent::Finished {
         token_count,
+        prompt_token_count,
+        generated_token_count,
         stopped,
         ..
     } = seen.last().unwrap().clone()
@@ -842,11 +877,15 @@ async fn a_chat_on_an_external_provider_streams_and_remembers_provider_and_model
     };
     assert!(!stopped);
     assert_eq!(token_count, Some(9), "usage.completion_tokens is used");
+    assert_eq!(prompt_token_count, Some(12));
+    assert_eq!(generated_token_count, Some(9));
 
     let loaded = f.service.get_chat(&chat.id).await.unwrap();
     assert_eq!(loaded.chat.provider_id.as_deref(), Some(provider.as_str()));
     let answer = &loaded.messages[1];
     assert_eq!(answer.content, "Hello there!");
+    assert_eq!(answer.prompt_token_count, Some(12));
+    assert_eq!(answer.generated_token_count, Some(9));
     assert_eq!(answer.reasoning.as_deref(), Some("Okay, greet."));
     assert_eq!(answer.model_id.as_deref(), Some("qwen3:0.6b"));
     let body = server.body.lock().unwrap().clone().unwrap();
@@ -982,4 +1021,72 @@ async fn an_unreachable_provider_fails_the_generation_with_a_clear_code() {
         panic!("expected an error: {seen:?}");
     };
     assert_eq!(error.code, crate::error::ErrorCode::ProviderUnreachable);
+}
+
+#[tokio::test]
+async fn local_images_are_rejected_without_vision_then_stored_and_replayed_with_vision() {
+    const IMAGE: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLpQAAAAASUVORK5CYII=";
+    let f = fixture();
+    let model = "a/b:Q4_K_M";
+    let chat = f
+        .service
+        .create_chat(Some(model.into()), None)
+        .await
+        .unwrap();
+    f.service.load_model(model, None).await.unwrap();
+    let error = f
+        .service
+        .send_message_with_images(&chat.id, "", vec![IMAGE.into()], Events::default().sink())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::VisionUnavailable);
+    assert!(f
+        .service
+        .get_chat(&chat.id)
+        .await
+        .unwrap()
+        .messages
+        .is_empty());
+    assert!(f.fake.script.requests.lock().unwrap().is_empty());
+
+    f.fake.script.vision.store(true, Ordering::SeqCst);
+    let events = Events::default();
+    let answer = f
+        .service
+        .send_message_with_images(&chat.id, "", vec![IMAGE.into()], events.sink())
+        .await
+        .unwrap();
+    events.wait_end().await;
+    let loaded = f.service.get_chat(&chat.id).await.unwrap();
+    assert_eq!(loaded.chat.title, "Image chat");
+    assert_eq!(loaded.messages[0].images, Some(vec![IMAGE.into()]));
+
+    f.fake.script.vision.store(false, Ordering::SeqCst);
+    let error = f
+        .service
+        .regenerate(&answer, None, None, Events::default().sink())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::VisionUnavailable);
+    assert_eq!(
+        f.service.get_chat(&chat.id).await.unwrap().messages[1].id,
+        answer
+    );
+
+    f.fake.script.vision.store(true, Ordering::SeqCst);
+    let events = Events::default();
+    f.service
+        .send_message(&chat.id, "What color is it?", events.sink())
+        .await
+        .unwrap();
+    events.wait_end().await;
+    let requests = f.fake.script.requests.lock().unwrap();
+    for request in requests.iter() {
+        let content = &request["messages"][0]["content"];
+        assert_eq!(
+            content,
+            &serde_json::json!([{"type":"image_url", "image_url":{"url":IMAGE}}])
+        );
+    }
+    assert_eq!(requests[1]["messages"][2]["content"], "What color is it?");
 }

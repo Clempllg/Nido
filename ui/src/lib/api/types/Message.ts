@@ -24,6 +24,10 @@ role: MessageRole,
  */
 content: string, 
 /**
+ * Local image attachments, encoded as data URLs.
+ */
+images?: Array<string>, 
+/**
  * Reasoning ("thinking") text.
  */
 reasoning: string | null, 
@@ -40,9 +44,17 @@ optionsSnapshot: GenerationOptions | null,
  */
 tokensPerSecond: number | null, 
 /**
- * Generated tokens.
+ * Legacy generation count, which may be estimated from stream deltas.
  */
 tokenCount: number | null, 
+/**
+ * Full prompt token count reported by the server.
+ */
+promptTokenCount: number | null, 
+/**
+ * Generated token count reported by the server.
+ */
+generatedTokenCount: number | null, 
 /**
  * How the message ended.
  */

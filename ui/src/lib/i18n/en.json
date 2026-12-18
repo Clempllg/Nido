@@ -72,6 +72,7 @@
   },
   "chat": {
     "untitled": "New chat",
+    "localGenerationBusy": "Another chat is using the local model. You can send a message when it finishes.",
     "greeting": "What can I help you with?",
     "noModels": {
       "title": "No models installed yet",
@@ -79,12 +80,23 @@
       "cta": "Browse the Marketplace",
       "connect": "Connect a provider"
     },
+    "snippets": {
+      "attach": "Attach source files",
+      "fileError": "Choose a non-empty UTF-8 source file up to 256 KB.",
+      "pasted": "Pasted code",
+      "remove": "Remove {name}"
+    },
     "composer": {
       "disabledReason": "Load a model to start chatting",
       "label": "Message",
       "placeholder": "Message {model}",
       "placeholderNoModel": "Message",
       "send": "Send",
+      "attachImage": "Attach images",
+      "attachedImage": "Attached image",
+      "removeImage": "Remove image",
+      "invalidImage": "Choose PNG or JPEG images up to 5 MiB.",
+      "imageLimit": "You can attach up to four images per message.",
       "stop": "Stop generating",
       "loading": "Loading {model}…",
       "reload": "Reload {model}",
@@ -114,6 +126,9 @@
     "copied": "Copied",
     "copyCode": "Copy code",
     "info": "{model} · {quant} · {preset} · {speed} tok/s",
+    "tokenUsage": "Token usage",
+    "promptTokens": "Prompt tokens: {count}",
+    "generatedTokens": "Generated tokens: {count}",
     "infoNoSpeed": "{model} · {quant} · {preset}",
     "stopped": "Stopped",
     "failed": "This answer could not be completed.",
@@ -421,6 +436,8 @@
         "lastUsed": "Last used model",
         "default": "Default model"
       },
+      "continueGenerationInBackground": "Continue generation in background",
+      "continueGenerationInBackgroundHint": "Keep generating when you leave a chat.",
       "launchAtLogin": "Launch at login",
       "launchAtLoginHint": "Open Nido automatically when you log in to your Mac.",
       "defaultModelNoneInstalled": "No installed model"
@@ -713,6 +730,7 @@
     "Io": "A file operation failed. Check that the folder exists and is writable.",
     "Cancelled": "Cancelled.",
     "InvalidInput": "That value is not valid.",
+    "VisionUnavailable": "Load a compatible local vision model with its matching multimodal projector to send images in this chat.",
     "Unknown": "Something went wrong.",
     "retryable": "Try again",
     "code": "Error code: {code}",

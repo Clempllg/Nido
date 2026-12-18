@@ -21,4 +21,8 @@ newChatModel: NewChatModel,
 /**
  * Start Nido at login.
  */
-launchAtLogin: boolean, };
+launchAtLogin: boolean, 
+/**
+ * Keep generating when the user leaves a chat.
+ */
+continueGenerationInBackground: boolean, };

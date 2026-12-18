@@ -77,16 +77,22 @@ export function patchModelDefaults(
 export async function sendMessage(
   chatId: string,
   content: string,
-  onEvent: (event: GenerationEvent) => void
+  onEvent: (event: GenerationEvent) => void,
+  images?: string[]
 ): Promise<string> {
   if (!isTauri()) {
     const { mockSendMessage } = await import('./mockChat');
-    return mockSendMessage(chatId, content, onEvent);
+    return mockSendMessage(chatId, content, onEvent, images);
   }
   const { Channel } = await import('@tauri-apps/api/core');
   const channel = new Channel<GenerationEvent>();
   channel.onmessage = onEvent;
-  return call<string>('send_message', { chatId, content, channel });
+  return call<string>('send_message', {
+    chatId,
+    content,
+    channel,
+    ...(images?.length ? { images } : {})
+  });
 }
 
 /**

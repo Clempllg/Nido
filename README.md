@@ -54,12 +54,34 @@ otherwise.
   supported.
 - **Downloads**: resumable and pausable, with checksum verification.
 - **Local chat**: streaming answers, Markdown and code blocks, reasoning blocks, per-model
-  options, chat history and search.
+  options, chat history and search. Completed answers show token usage when reported by the
+  server. Prompt tokens cover the full submitted conversation context, including cached tokens
+  and template formatting. Generated tokens include reasoning when the model produces it.
+- **Background generation**: Answers keep generating when you switch chats by default.
+  Change this in **Settings → General → Continue generation in background**. While a local
+  answer is running, another chat waits to use the local runtime and can still use an external
+  provider.
+- **Code snippets**: Long code pastes become reviewable snippets. Use **Attach
+  source files** to add UTF-8 files up to 256 KB each. Open a snippet to inspect, highlight or
+  copy the code before sending and from chat history.
 - **Private by design**: no telemetry; your Hugging Face token (optional, for gated models)
   and any provider API key are stored in the macOS Keychain only. Connections to providers
   are off until you add one, and Nido warns when a provider is not on your Mac.
 - **Accessible**: light and dark themes, accent colors, density, text size, high contrast and
   reduced motion.
+
+### Images in local chats
+
+Use a vision-capable GGUF model and obtain its matching multimodal projector GGUF from the
+model publisher. Put the projector beside the model's first GGUF file and give it the same
+base name with `.mmproj.gguf` at the end. For example, pair `Vision-Q4_K_M.gguf` with
+`Vision-Q4_K_M.mmproj.gguf`. Use the model's **Reveal in Finder** action to locate the
+folder, then unload and reload the model in Nido after adding the projector.
+
+Click **Attach images** or paste an image into the composer. You can send up to four PNG or
+JPEG files per message, up to 5 MiB each, with optional text. Images are stored with the
+conversation on this Mac and included in later turns. Image conversations require a
+compatible model served by Nido. Markdown export includes a marker for each attachment.
 
 ## Requirements
 

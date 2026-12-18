@@ -148,6 +148,8 @@ pub struct GeneralSettings {
     pub new_chat_model: NewChatModel,
     /// Start Nido at login.
     pub launch_at_login: bool,
+    /// Keep generating when the user leaves a chat.
+    pub continue_generation_in_background: bool,
 }
 
 impl Default for GeneralSettings {
@@ -157,6 +159,7 @@ impl Default for GeneralSettings {
             default_preset: DefaultPreset::Balanced,
             new_chat_model: NewChatModel::LastUsed,
             launch_at_login: false,
+            continue_generation_in_background: true,
         }
     }
 }
@@ -540,6 +543,24 @@ mod tests {
         assert_eq!(v["engine"]["gpuLayers"], "all");
         assert_eq!(v["engine"]["threads"], "auto");
         assert_eq!(v["engine"]["batchSize"], Value::Null);
+    }
+
+    #[test]
+    fn background_generation_defaults_on_and_retains_an_explicit_opt_out() {
+        let defaults = defaults();
+        let legacy = json!({"general": {"launchAtLogin": true}});
+        let settings = Settings::from_stored(&legacy, &defaults);
+        assert!(settings.general.continue_generation_in_background);
+        let disabled = settings
+            .apply_patch(
+                &json!({"general": {"continueGenerationInBackground": false}}),
+                &defaults,
+            )
+            .unwrap();
+        let saved = serde_json::to_value(disabled).unwrap();
+        let restored = Settings::from_stored(&saved, &defaults);
+        assert!(!restored.general.continue_generation_in_background);
+        assert!(restored.general.launch_at_login);
     }
 
     #[test]

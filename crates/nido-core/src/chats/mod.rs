@@ -9,7 +9,7 @@ mod types;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::watch;
+use tokio::sync::{watch, Mutex as AsyncMutex};
 
 pub use types::{
     Chat, ChatSearchHit, ChatSummary, ChatWithMessages, GenerationEvent, Message, MessageRole,
@@ -45,7 +45,14 @@ struct Inner {
     settings: Arc<SettingsService>,
     providers: ProviderService,
     /// Stop signals of in-flight generations, by chat id.
-    active: Mutex<HashMap<String, watch::Sender<bool>>>,
+    active: Mutex<HashMap<String, ActiveGeneration>>,
+    /// Serialize generation setup with chat mutations that would invalidate its history.
+    setup: AsyncMutex<()>,
+}
+
+struct ActiveGeneration {
+    stop: watch::Sender<bool>,
+    local: bool,
 }
 
 /// Chat operations. Cheap to clone.
@@ -60,6 +67,13 @@ fn task_error(e: impl std::fmt::Display) -> AppError {
 
 /// Title of a chat created from its first user message.
 pub fn title_from(content: &str) -> String {
+    if content
+        .lines()
+        .next()
+        .is_some_and(|line| line.starts_with("```") && line.contains(" nido-snippet="))
+    {
+        return "Code snippet".into();
+    }
     let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed.chars().take(TITLE_MAX_CHARS).collect()
 }
@@ -81,6 +95,7 @@ impl ChatService {
                 settings,
                 providers,
                 active: Mutex::new(HashMap::new()),
+                setup: AsyncMutex::new(()),
             }),
         }
     }
@@ -126,7 +141,6 @@ impl ChatService {
         model_id: Option<String>,
         provider_id: Option<String>,
     ) -> Result<Chat, AppError> {
-        self.prune_empty().await?;
         if let Some(provider) = &provider_id {
             self.inner.providers.get(provider).await?;
         }
@@ -227,6 +241,7 @@ impl ChatService {
 
     /// Deletes a chat and its messages, stopping its generation first.
     pub async fn delete_chat(&self, id: &str) -> Result<(), AppError> {
+        let _setup = self.inner.setup.lock().await;
         self.stop_generation(id);
         let key = id.to_string();
         self.db(move |db| chats_repo::delete(db, &key)).await?;
@@ -237,6 +252,16 @@ impl ChatService {
     /// divider message inserted into the history (none when the chat has no messages yet or
     /// neither the model nor the provider changed).
     pub async fn set_chat_model(
+        &self,
+        chat_id: &str,
+        model_id: &str,
+        provider_id: Option<String>,
+    ) -> Result<Option<Message>, AppError> {
+        let _setup = self.inner.setup.lock().await;
+        self.set_model(chat_id, model_id, provider_id).await
+    }
+
+    async fn set_model(
         &self,
         chat_id: &str,
         model_id: &str,
@@ -262,11 +287,14 @@ impl ChatService {
             chat_id: chat.id.clone(),
             role: MessageRole::Event,
             content: label,
+            images: None,
             reasoning: None,
             model_id: Some(model_id.to_string()),
             options_snapshot: None,
             tokens_per_second: None,
             token_count: None,
+            prompt_token_count: None,
+            generated_token_count: None,
             status: MessageStatus::Complete,
             created_at: now_ms(),
             reasoning_ms: None,
@@ -376,6 +404,14 @@ impl ChatService {
             .first()
             .map(|f| std::path::PathBuf::from(&f.path))
             .ok_or_else(|| AppError::new(ErrorCode::NotFound, "Model has no files"))?;
+        let mmproj_path = path.with_extension("mmproj.gguf");
+        let projector = tokio::fs::metadata(&mmproj_path)
+            .await
+            .ok()
+            .filter(|metadata| metadata.is_file());
+        let weights_bytes = record
+            .total_bytes
+            .saturating_add(projector.as_ref().map_or(0, std::fs::Metadata::len));
         let options = match options {
             Some(o) => o,
             None => match self.get_model_defaults(model_id).await?.load {
@@ -391,7 +427,8 @@ impl ChatService {
             .load_model(LoadRequest {
                 model_id: record.id,
                 model_path: path,
-                weights_bytes: record.total_bytes,
+                mmproj_path: projector.map(|_| mmproj_path),
+                weights_bytes,
                 options,
             })
             .await
@@ -406,8 +443,8 @@ impl ChatService {
     /// Stops the generation of a chat, if any. The partial answer is kept.
     pub fn stop_generation(&self, chat_id: &str) {
         if let Ok(active) = self.inner.active.lock() {
-            if let Some(stop) = active.get(chat_id) {
-                let _ = stop.send(true);
+            if let Some(generation) = active.get(chat_id) {
+                let _ = generation.stop.send(true);
             }
         }
     }
@@ -429,23 +466,38 @@ impl ChatService {
         content: &str,
         sink: GenerationSink,
     ) -> Result<String, AppError> {
+        self.send_message_with_images(chat_id, content, Vec::new(), sink)
+            .await
+    }
+
+    /// Stores and sends a user message with optional local images.
+    pub async fn send_message_with_images(
+        &self,
+        chat_id: &str,
+        content: &str,
+        images: Vec<String>,
+        sink: GenerationSink,
+    ) -> Result<String, AppError> {
+        validate_images(&images)?;
         let content = content.trim().to_string();
-        if content.is_empty() {
+        if content.is_empty() && images.is_empty() {
             return Err(AppError::new(ErrorCode::InvalidInput, "Empty message"));
         }
+        let _setup = self.inner.setup.lock().await;
         let chat = self.chat(chat_id).await?;
+        let epoch = self.inner.runtime.epoch();
         let model_id = chat
             .model_id
             .clone()
             .ok_or_else(|| AppError::new(ErrorCode::ModelLoadFailed, "No model selected"))?;
         if chat.provider_id.is_none() {
-            self.ensure_ready(&model_id)?;
+            self.ensure_local_available(&model_id)?;
         }
         let service = self.clone();
         let prepared = chat.clone();
         let model = model_id.clone();
-        self.start(chat, model_id, sink, async move {
-            service.prepare(&prepared, &content, &model).await
+        self.start(chat, model_id, sink, epoch, async move {
+            service.prepare(&prepared, &content, images, &model).await
         })
         .await
     }
@@ -461,6 +513,7 @@ impl ChatService {
         provider_id: Option<String>,
         sink: GenerationSink,
     ) -> Result<String, AppError> {
+        let _setup = self.inner.setup.lock().await;
         let key = message_id.to_string();
         let target = self
             .db(move |db| messages_repo::get(db, &key))
@@ -488,28 +541,66 @@ impl ChatService {
                 chat.provider_id.clone(),
             ),
         };
+        let epoch = self.inner.runtime.epoch();
         if provider_id.is_none() {
-            self.ensure_ready(&model_id)?;
+            self.ensure_local_available(&model_id)?;
         }
         let (chat_id, mid) = (chat.id.clone(), target.id.clone());
+        let query_id = chat_id.clone();
+        let query_mid = mid.clone();
+        let has_images = self
+            .db(move |db| messages_repo::has_images_before(db, &query_id, Some(&query_mid)))
+            .await?;
+        if has_images {
+            self.ensure_vision(&model_id, provider_id.as_deref())
+                .await?;
+        }
         self.db(move |db| messages_repo::delete_from(db, &chat_id, &mid))
             .await?;
         if chat.model_id.as_deref() != Some(model_id.as_str()) || chat.provider_id != provider_id {
-            self.set_chat_model(&chat.id, &model_id, provider_id)
-                .await?;
+            self.set_model(&chat.id, &model_id, provider_id).await?;
         }
         let chat = self.chat(&chat.id).await?;
         let service = self.clone();
         let prepared = chat.clone();
         let model = model_id.clone();
-        self.start(chat, model_id, sink, async move {
+        self.start(chat, model_id, sink, epoch, async move {
             service.prepare_regeneration(&prepared, &model).await
         })
         .await
     }
 
-    /// Fails unless `model_id` is the loaded, ready model.
-    fn ensure_ready(&self, model_id: &str) -> Result<(), AppError> {
+    async fn ensure_vision(
+        &self,
+        model_id: &str,
+        provider_id: Option<&str>,
+    ) -> Result<(), AppError> {
+        if provider_id.is_some() {
+            return Err(AppError::new(
+                ErrorCode::VisionUnavailable,
+                "Image attachments require a local vision model in Nido",
+            ));
+        }
+        if !self.inner.runtime.supports_vision(model_id).await {
+            return Err(AppError::new(ErrorCode::VisionUnavailable, "Image attachments require a compatible local vision model loaded with its matching multimodal projector"));
+        }
+        Ok(())
+    }
+
+    fn ensure_local_available(&self, model_id: &str) -> Result<(), AppError> {
+        if self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| task_error("lock poisoned"))?
+            .values()
+            .any(|generation| generation.local)
+        {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Another chat is using the local model",
+            ));
+        }
         let ready = matches!(
             self.inner.runtime.state(),
             RuntimeState::Ready { model_id: ref m, .. } if m == model_id
@@ -530,6 +621,7 @@ impl ChatService {
         chat: Chat,
         model_id: String,
         sink: GenerationSink,
+        epoch: watch::Receiver<u64>,
         prepare: F,
     ) -> Result<String, AppError>
     where
@@ -551,12 +643,16 @@ impl ChatService {
                     "This chat is already generating",
                 ));
             }
-            active.insert(chat_id.clone(), stop_tx);
+            active.insert(
+                chat_id.clone(),
+                ActiveGeneration {
+                    stop: stop_tx,
+                    local: chat.provider_id.is_none(),
+                },
+            );
         }
         match prepare.await {
             Ok((request, snapshot, assistant_id)) => {
-                let mut epoch = self.inner.runtime.epoch();
-                epoch.borrow_and_update();
                 sink(GenerationEvent::Started {
                     message_id: assistant_id.clone(),
                 });
@@ -628,25 +724,42 @@ impl ChatService {
         &self,
         chat: &Chat,
         content: &str,
+        images: Vec<String>,
         model_id: &str,
     ) -> Result<(ChatRequest, crate::options::GenerationOptions, String), AppError> {
         let resolved = self.resolve_options(chat).await?;
+        let key = chat.id.clone();
+        if !images.is_empty()
+            || self
+                .db(move |db| messages_repo::has_images_before(db, &key, None))
+                .await?
+        {
+            self.ensure_vision(model_id, chat.provider_id.as_deref())
+                .await?;
+        }
         let user = Message {
             id: uuid_v7(),
             chat_id: chat.id.clone(),
             role: MessageRole::User,
             content: content.to_string(),
+            images: (!images.is_empty()).then_some(images),
             reasoning: None,
             model_id: None,
             options_snapshot: None,
             tokens_per_second: None,
             token_count: None,
+            prompt_token_count: None,
+            generated_token_count: None,
             status: MessageStatus::Complete,
             created_at: now_ms(),
             reasoning_ms: None,
         };
         let chat_id = chat.id.clone();
-        let title = title_from(content);
+        let title = if content.is_empty() {
+            "Image chat".into()
+        } else {
+            title_from(content)
+        };
         let stored = user.clone();
         let model = model_id.to_string();
         let history = self
@@ -665,6 +778,7 @@ impl ChatService {
         messages.push(ChatMessage {
             role: "user".into(),
             content: content.to_string(),
+            images: user.images,
         });
         let snapshot = resolved.options.clone();
         Ok((
@@ -706,6 +820,39 @@ impl ChatService {
     }
 }
 
+fn validate_images(images: &[String]) -> Result<(), AppError> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+    if images.len() > 4 {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "Attach up to four images per message",
+        ));
+    }
+    for url in images {
+        let valid = url.split_once(',').is_some_and(|(header, data)| {
+            if data.len() > MAX_IMAGE_BYTES.div_ceil(3) * 4 {
+                return false;
+            }
+            STANDARD.decode(data).is_ok_and(|bytes| {
+                bytes.len() <= MAX_IMAGE_BYTES
+                    && match header {
+                        "data:image/png;base64" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+                        "data:image/jpeg;base64" => bytes.starts_with(b"\xff\xd8\xff"),
+                        _ => false,
+                    }
+            })
+        });
+        if !valid {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Only PNG and JPEG images up to 5 MiB are supported",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The part of a stored history that is sent to the model.
 fn history_messages(history: &[Message]) -> Vec<ChatMessage> {
     history
@@ -718,6 +865,7 @@ fn history_messages(history: &[Message]) -> Vec<ChatMessage> {
         .map(|m| ChatMessage {
             role: m.role.as_str().to_string(),
             content: m.content.clone(),
+            images: m.images.clone(),
         })
         .collect()
 }
@@ -767,6 +915,8 @@ enum Outcome {
     Complete {
         tokens_per_second: Option<f32>,
         token_count: Option<u32>,
+        prompt_token_count: Option<u32>,
+        generated_token_count: Option<u32>,
     },
     Stopped,
     Failed(AppError),
@@ -782,24 +932,32 @@ impl Generation {
         if self.provider_id.is_some() {
             epoch = own_epoch;
         }
-        let opened = match &self.provider_id {
-            None => self
-                .service
-                .inner
-                .runtime
-                .chat_stream(&self.request)
-                .await
-                .map_err(AppError::from),
-            Some(id) => {
-                self.service
+        let open = async {
+            match &self.provider_id {
+                None => self
+                    .service
                     .inner
-                    .providers
-                    .open_chat(id, &self.request)
+                    .runtime
+                    .chat_stream_for_model(&self.model_id, &self.request)
                     .await
+                    .map_err(AppError::from),
+                Some(id) => {
+                    self.service
+                        .inner
+                        .providers
+                        .open_chat(id, &self.request)
+                        .await
+                }
             }
         };
+        let opened = tokio::select! {
+            biased;
+            _ = stop.changed() => Err(Outcome::Stopped),
+            _ = epoch.changed() => Err(self.interrupted()),
+            result = open => result.map_err(Outcome::Failed),
+        };
         let outcome = match opened {
-            Err(e) => Outcome::Failed(e),
+            Err(outcome) => outcome,
             Ok(mut stream) => loop {
                 tokio::select! {
                     biased;
@@ -816,10 +974,10 @@ impl Generation {
                             reasoning.push_str(&text);
                             (self.sink)(GenerationEvent::ReasoningDelta { text });
                         }
-                        Ok(Some(StreamItem::Done { tokens_per_second, token_count })) => {
-                            break Outcome::Complete { tokens_per_second, token_count };
+                        Ok(Some(StreamItem::Done { tokens_per_second, token_count, prompt_token_count, generated_token_count })) => {
+                            break Outcome::Complete { tokens_per_second, token_count, prompt_token_count, generated_token_count };
                         }
-                        Ok(None) => break Outcome::Complete { tokens_per_second: None, token_count: None },
+                        Ok(None) => break Outcome::Complete { tokens_per_second: None, token_count: None, prompt_token_count: None, generated_token_count: None },
                         Err(e) => break self.failure(e),
                     }
                 }
@@ -857,13 +1015,21 @@ impl Generation {
         reasoning: String,
         reasoning_ms: Option<u32>,
     ) {
-        let (status, tps, count) = match &outcome {
+        let (status, tps, count, prompt_token_count, generated_token_count) = match &outcome {
             Outcome::Complete {
                 tokens_per_second,
                 token_count,
-            } => (MessageStatus::Complete, *tokens_per_second, *token_count),
-            Outcome::Stopped => (MessageStatus::Stopped, None, None),
-            Outcome::Failed(_) => (MessageStatus::Error, None, None),
+                prompt_token_count,
+                generated_token_count,
+            } => (
+                MessageStatus::Complete,
+                *tokens_per_second,
+                *token_count,
+                *prompt_token_count,
+                *generated_token_count,
+            ),
+            Outcome::Stopped => (MessageStatus::Stopped, None, None, None, None),
+            Outcome::Failed(_) => (MessageStatus::Error, None, None, None, None),
         };
         let message = Message {
             id: self.message_id.clone(),
@@ -871,11 +1037,14 @@ impl Generation {
             role: MessageRole::Assistant,
             content,
             reasoning_ms: reasoning_ms.filter(|_| !reasoning.is_empty()),
+            images: None,
             reasoning: (!reasoning.is_empty()).then_some(reasoning),
             model_id: Some(self.model_id.clone()),
             options_snapshot: Some(self.snapshot.clone()),
             tokens_per_second: tps,
             token_count: count,
+            prompt_token_count,
+            generated_token_count,
             status,
             created_at: now_ms(),
         };
@@ -903,11 +1072,15 @@ impl Generation {
             (Outcome::Stopped, _) => (self.sink)(GenerationEvent::Finished {
                 tokens_per_second: None,
                 token_count: None,
+                prompt_token_count: None,
+                generated_token_count: None,
                 stopped: true,
             }),
             (Outcome::Complete { .. }, _) => (self.sink)(GenerationEvent::Finished {
                 tokens_per_second: tps,
                 token_count: count,
+                prompt_token_count,
+                generated_token_count,
                 stopped: false,
             }),
         }

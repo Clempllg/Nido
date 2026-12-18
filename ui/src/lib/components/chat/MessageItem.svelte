@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Check, ChevronDown, Copy, Info, RefreshCw } from '@lucide/svelte';
+  import { readSnippetMessage } from '#lib/markdown/snippets';
   import { t } from '#lib/i18n/t';
   import { appear } from '#lib/motion';
   import { chats, type UiMessage } from '#lib/stores/chats.svelte';
@@ -11,6 +12,7 @@
   import MarkdownContent from './MarkdownContent.svelte';
   import ThinkingStatus from './ThinkingStatus.svelte';
   import ReasoningBlock from './ReasoningBlock.svelte';
+  import SnippetCard from './SnippetCard.svelte';
   import SwitchDivider from './SwitchDivider.svelte';
 
   interface Props {
@@ -24,6 +26,9 @@
   let copied = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
+  const userContent = $derived(
+    message.role === 'user' ? readSnippetMessage(message.content) : null
+  );
   const model = $derived(models.items.find((m) => m.id === message.modelId));
   const info = $derived.by(() => {
     if (message.role !== 'assistant' || !message.optionsSnapshot) return null;
@@ -46,6 +51,18 @@
     return message.tokensPerSecond
       ? t('chat.info', { ...params, speed: Math.round(message.tokensPerSecond) })
       : t('chat.infoNoSpeed', params);
+  });
+  const tokenUsage = $derived.by(() => {
+    const labels: string[] = [];
+    if (message.promptTokenCount != null) {
+      labels.push(t('chat.promptTokens', { count: message.promptTokenCount.toLocaleString('en') }));
+    }
+    if (message.generatedTokenCount != null) {
+      labels.push(
+        t('chat.generatedTokens', { count: message.generatedTokenCount.toLocaleString('en') })
+      );
+    }
+    return labels;
   });
   const thinking = $derived(!!message.streaming && !!message.reasoning && !message.content);
   const matched = $derived(search.activeMessageId === message.id);
@@ -87,11 +104,25 @@
   >
     <div
       class={cn(
-        'max-w-[85%] rounded-lg bg-surface px-4 py-2 text-base break-words whitespace-pre-wrap text-fg',
+        'min-w-0 max-w-[85%] rounded-lg bg-surface px-4 py-2 text-base break-words whitespace-pre-wrap text-fg',
         matched && 'nido-match'
       )}
     >
-      <span class="sr-only">{t('chat.messages.you')}: </span>{message.content}
+      {#each message.images ?? [] as image, index (index)}
+        <img
+          src={image}
+          alt={t('chat.composer.attachedImage')}
+          class="mb-1 max-h-60 max-w-full rounded-md object-contain"
+        />
+      {/each}
+      <span class="sr-only">{t('chat.messages.you')}: </span>{userContent?.text}
+      {#if userContent?.snippets.length}
+        <div class="grid min-w-0 gap-2" class:mt-2={!!userContent.text}>
+          {#each userContent.snippets as snippet, i (i)}
+            <SnippetCard {snippet} />
+          {/each}
+        </div>
+      {/if}
     </div>
   </div>
 {:else}
@@ -127,6 +158,16 @@
       <p class="mt-1 text-xs text-fg-secondary">{t('chat.stopped')}</p>
     {:else if message.status === 'error'}
       <p role="alert" class="mt-1 text-xs text-poor-text">{t('chat.failed')}</p>
+    {/if}
+    {#if !message.streaming && tokenUsage.length > 0}
+      <ul
+        class="mt-1 flex flex-wrap gap-x-3 text-xs text-fg-secondary"
+        aria-label={t('chat.tokenUsage')}
+      >
+        {#each tokenUsage as label (label)}
+          <li>{label}</li>
+        {/each}
+      </ul>
     {/if}
     {#if !message.streaming}
       <div

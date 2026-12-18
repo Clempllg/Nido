@@ -67,6 +67,8 @@ pub struct ChunkInfo {
     pub timings: Option<Timings>,
     /// `usage.completion_tokens`, sent by OpenAI-compatible servers (Ollama, LM Studio, ...).
     pub completion_tokens: Option<u32>,
+    /// Full tokenized prompt, including cached tokens.
+    pub prompt_tokens: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -77,8 +79,9 @@ struct RawChunk {
     usage: Option<RawUsage>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct RawUsage {
+    prompt_tokens: Option<u32>,
     completion_tokens: Option<u32>,
 }
 
@@ -123,9 +126,11 @@ pub fn parse_payload(data: &str) -> Result<Payload, serde_json::Error> {
         return Ok(Payload::Error(msg.to_string()));
     }
     let raw: RawChunk = serde_json::from_value(value)?;
+    let usage = raw.usage.unwrap_or_default();
     let mut info = ChunkInfo {
         timings: raw.timings,
-        completion_tokens: raw.usage.and_then(|u| u.completion_tokens),
+        completion_tokens: usage.completion_tokens,
+        prompt_tokens: usage.prompt_tokens,
         ..ChunkInfo::default()
     };
     if let Some(choice) = raw.choices.into_iter().next() {

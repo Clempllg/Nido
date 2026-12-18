@@ -132,6 +132,10 @@ pub struct Message {
     pub role: MessageRole,
     /// Text. For `event` messages: the display name of the model switched to.
     pub content: String,
+    /// Local image attachments, encoded as data URLs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub images: Option<Vec<String>>,
     /// Reasoning ("thinking") text.
     pub reasoning: Option<String>,
     /// Model that produced the message (or switched to, for events).
@@ -140,8 +144,12 @@ pub struct Message {
     pub options_snapshot: Option<GenerationOptions>,
     /// Generation speed.
     pub tokens_per_second: Option<f32>,
-    /// Generated tokens.
+    /// Legacy generation count, which may be estimated from stream deltas.
     pub token_count: Option<u32>,
+    /// Full prompt token count reported by the server.
+    pub prompt_token_count: Option<u32>,
+    /// Generated token count reported by the server.
+    pub generated_token_count: Option<u32>,
     /// How the message ended.
     pub status: MessageStatus,
     /// Creation time (unix ms).
@@ -215,8 +223,12 @@ pub enum GenerationEvent {
     Finished {
         /// Generation speed.
         tokens_per_second: Option<f32>,
-        /// Generated tokens.
+        /// Legacy generation count, which may be estimated from stream deltas.
         token_count: Option<u32>,
+        /// Full prompt token count reported by the server.
+        prompt_token_count: Option<u32>,
+        /// Generated token count reported by the server.
+        generated_token_count: Option<u32>,
         /// True when the user stopped it.
         stopped: bool,
     },

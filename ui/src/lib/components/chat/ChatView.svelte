@@ -57,6 +57,8 @@
   );
   const missing = $derived(!external && !!chat?.modelId && models.loaded && !model);
   const disabledReason = $derived.by(() => {
+    if (!external && chats.localGenerating && !chats.generating)
+      return t('chat.localGenerationBusy');
     if (ready) return null;
     if (providerGone) return t('chat.providerMissing');
     if (providerOff) return t('chat.providerDisabled');
@@ -76,7 +78,7 @@
     const id = chat?.id;
     const modelId = chat?.modelId;
     const available = !external && models.loaded && !!model?.available;
-    if (!id || !modelId || !available) return;
+    if (!id || !modelId || !available || chats.localGenerating) return;
     const key = `${id}:${modelId}`;
     if (key === autoLoadKey) return;
     untrack(() => {
@@ -222,9 +224,9 @@
     }
   }
 
-  async function send(text: string) {
+  async function send(text: string, images?: string[]) {
     stick = true;
-    await chats.send(text);
+    return images?.length ? chats.send(text, images) : chats.send(text);
   }
 
   async function select(modelId: string) {
@@ -331,6 +333,7 @@
           ? t('chat.composer.placeholder', { model: modelName })
           : t('chat.composer.placeholderNoModel')}
         generating={chats.generating}
+        allowImages={!chat?.providerId}
         onsend={send}
         onstop={() => chats.stop()}
       >
