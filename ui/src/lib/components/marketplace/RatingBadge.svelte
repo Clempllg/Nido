@@ -31,6 +31,6 @@
             : 'bg-wont'}"
     ></span>
     {approximate ? '~' : ''}{label}
-    {#if approximate}<span class="sr-only">. {hint}</span>{/if}
   </Badge>
+  {#if approximate}<span class="sr-only">. {hint}</span>{/if}
 </span>
