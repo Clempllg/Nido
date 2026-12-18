@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
+  import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { Download, Ellipsis, Pencil, SlidersHorizontal, Trash2 } from '@lucide/svelte';
   import { glideToBottom, reduced } from '#lib/motion';
+  import type { ChatDocument } from '#lib/api';
   import { t } from '#lib/i18n/t';
   import { chats } from '#lib/stores/chats.svelte';
   import { models } from '#lib/stores/models.svelte';
@@ -13,6 +15,7 @@
   import { ui } from '#lib/stores/ui.svelte';
   import { PageHeader } from '../layout';
   import { Button, ConfirmDialog, IconButton, Menu, type MenuItem } from '../ui';
+  import ChatFileDrop from './ChatFileDrop.svelte';
   import Composer from './Composer.svelte';
   import FindBar from './FindBar.svelte';
   import JumpToLatest from './JumpToLatest.svelte';
@@ -228,8 +231,9 @@
     }
   }
 
-  async function send(text: string, images?: string[]) {
+  async function send(text: string, images?: string[], documents?: ChatDocument[]) {
     stick = true;
+    if (documents?.length) return chats.send(text, images, documents);
     return images?.length ? chats.send(text, images) : chats.send(text);
   }
 
@@ -304,6 +308,17 @@
 <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcement}</div>
 
 <div class="relative flex min-h-0 flex-1 flex-col">
+  <ChatFileDrop
+    enabled={page.route.id === '/chat/[id]' &&
+      !!chat &&
+      chat.id === page.params.id &&
+      !!composer &&
+      !disabledReason &&
+      !chats.generating &&
+      !ui.settingsOpen &&
+      !confirmingDelete}
+    onfiles={(files) => void composer?.attachFiles(files)}
+  />
   <div
     bind:this={scroller}
     {onscroll}
@@ -345,6 +360,7 @@
           : t('chat.composer.placeholderNoModel')}
         generating={chats.generating}
         allowImages={!chat?.providerId}
+        allowDocuments={!external}
         onsend={send}
         onstop={() => chats.stop()}
       >

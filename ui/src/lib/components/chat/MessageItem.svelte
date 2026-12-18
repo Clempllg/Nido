@@ -96,6 +96,11 @@
         matched && 'nido-match'
       )}
     >
+      {#each message.documents ?? [] as document, index (index)}
+        <p class="mb-1 text-sm text-fg-secondary">
+          {t('chat.composer.attachedDocument', { name: document.name })}
+        </p>
+      {/each}
       {#each message.images ?? [] as image, index (index)}
         <img
           src={image}
@@ -146,6 +151,25 @@
       <p class="mt-1 text-xs text-fg-secondary">{t('chat.stopped')}</p>
     {:else if message.status === 'error'}
       <p role="alert" class="mt-1 text-xs text-poor-text">{t('chat.failed')}</p>
+    {/if}
+    {#if message.documents?.length}
+      <details class="mt-2 text-sm text-fg-secondary">
+        <summary class="cursor-pointer font-medium">{t('chat.documentSources.title')}</summary>
+        <ul class="mt-1 flex flex-col gap-2">
+          {#each message.documents as document, index (index)}
+            {#each document.sections as section, sectionIndex (sectionIndex)}
+              <li class="rounded-md bg-surface px-3 py-2">
+                <p class="font-medium break-words text-fg">
+                  {section.page === null
+                    ? document.name
+                    : t('chat.documentSources.page', { name: document.name, page: section.page })}
+                </p>
+                <p class="mt-1 break-words whitespace-pre-wrap">{section.text}</p>
+              </li>
+            {/each}
+          {/each}
+        </ul>
+      </details>
     {/if}
     {#if message.promptTokenCount != null || message.generatedTokenCount != null}
       <ul

@@ -86,6 +86,17 @@ JPEG files per message, up to 5 MiB each, with optional text. Images are stored 
 conversation on this Mac and included in later turns. Image conversations require a
 compatible model served by Nido. Markdown export includes a marker for each attachment.
 
+### Documents in local chats
+
+Drop files onto an open chat or paste them into the composer. Attach a PDF with selectable
+text or a UTF-8 document such as TXT, Markdown, or CSV, then ask a question about it. Nido
+extracts the text on your Mac and selects excerpts for the local model on each turn. The
+prompt asks the model to cite filenames and PDF page numbers. Expand **Selected sources**
+under a reply to inspect the passages supplied to the model.
+
+Conversations that contain documents use Nido's local runtime. Extracted text stays with the
+conversation on this Mac. Scanned PDFs require OCR before attachment.
+
 ## Requirements
 
 - Apple Silicon Mac (M1 or later)

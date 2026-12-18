@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultSettings } from '#lib/api';
 import { explore } from '#lib/stores/explore.svelte';
 import { hardware } from '#lib/stores/hardware.svelte';
@@ -114,13 +114,20 @@ describe('Recommended page', () => {
     expect(mlx).toHaveAttribute('aria-pressed', 'true');
     const suggestions = await screen.findByRole('region', { name: 'Popular MLX models' });
     expect(within(suggestions).getByText(/require a separate MLX runtime/)).toBeInTheDocument();
-    const link = await within(suggestions).findByRole('link', {
+    const link = await within(suggestions).findByRole('button', {
       name: 'View on Hugging Face: prism-ml/Ternary-Bonsai-27B-mlx-2bit'
     });
-    expect(link).toHaveAttribute(
-      'href',
-      'https://huggingface.co/prism-ml/Ternary-Bonsai-27B-mlx-2bit'
-    );
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    try {
+      await user.click(link);
+      expect(open).toHaveBeenCalledWith(
+        'https://huggingface.co/prism-ml/Ternary-Bonsai-27B-mlx-2bit',
+        '_blank',
+        'noopener,noreferrer'
+      );
+    } finally {
+      open.mockRestore();
+    }
     expect(within(suggestions).getByText('27B parameters')).toBeInTheDocument();
     expect(
       within(suggestions).queryByText(/^~?(Good|Fair|Poor|Won't fit)$/)

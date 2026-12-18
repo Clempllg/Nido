@@ -27,6 +27,9 @@ pub fn render(
                         out.push_str("*Image attachment*\n\n");
                     }
                 }
+                for document in m.documents.iter().flatten() {
+                    out.push_str(&format!("Document attachment: {}\n\n", document.name));
+                }
                 out.push_str(m.content.trim_end());
                 out.push('\n');
             }
@@ -97,6 +100,7 @@ mod tests {
             role,
             content: content.into(),
             images: None,
+            documents: None,
             reasoning: None,
             model_id: Some("a/b:Q4_K_M".into()),
             options_snapshot: None,

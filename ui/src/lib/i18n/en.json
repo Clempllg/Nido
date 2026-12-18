@@ -73,6 +73,11 @@
   "chat": {
     "untitled": "New chat",
     "localGenerationBusy": "Another chat is using the local model. You can send a message when it finishes.",
+    "dropFiles": "Drop files to attach",
+    "documentSources": {
+      "title": "Selected sources",
+      "page": "{name}, page {page}"
+    },
     "greeting": "What can I help you with?",
     "noModels": {
       "title": "No models installed yet",
@@ -95,6 +100,10 @@
       "attachImage": "Attach images",
       "attachedImage": "Attached image",
       "removeImage": "Remove image",
+      "attachDocument": "Attach a local document",
+      "attachedDocument": "Document · {name}",
+      "removeDocument": "Remove document",
+      "documentLimit": "Attach up to four documents per message.",
       "invalidImage": "Choose PNG or JPEG images up to 5 MiB.",
       "unreadablePaste": "The clipboard files could not be read.",
       "imagesUnsupported": "This model does not accept images.",
@@ -725,6 +734,9 @@
     "estimateHint": "Estimated from the model size. Open the model for exact figures."
   },
   "errors": {
+    "DocumentUnreadable": "Choose a text-based PDF or a UTF-8 TXT, MD, CSV, TSV, JSON, or LOG file with readable text.",
+    "DocumentTooLarge": "Choose a file up to 10 MiB with at most 250 pages and 256 KiB of extracted text.",
+    "DocumentsLocalOnly": "Use a Nido model for chats with local documents.",
     "settingsLoad": "Settings could not be loaded. Defaults are in use.",
     "settingsSave": "Your change could not be saved.",
     "HardwareDetectionFailed": "Nido could not detect this Mac's hardware. Try Re-scan in Settings.",

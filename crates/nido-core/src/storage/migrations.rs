@@ -105,6 +105,7 @@ pub fn migrations() -> Migrations<'static> {
                ALTER TABLE messages ADD COLUMN generated_token_count INTEGER;"),
         // Local image attachments share the lifetime of their message.
         M::up("ALTER TABLE messages ADD COLUMN images TEXT;"),
+        M::up("ALTER TABLE messages ADD COLUMN documents TEXT;"),
     ])
 }
 

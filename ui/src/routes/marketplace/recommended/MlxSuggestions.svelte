@@ -68,17 +68,14 @@
               </p>
             {/if}
           </div>
-          <a
-            href={repoUrl(model.repoId)}
+          <button
+            type="button"
             aria-label={t('marketplace.recommended.mlx.openModel', { model: model.repoId })}
             class="mt-auto inline-flex h-(--control-h) items-center rounded-md px-2 text-sm font-medium text-accent-text hover:underline"
-            onclick={(event) => {
-              event.preventDefault();
-              void openExternal(repoUrl(model.repoId));
-            }}
+            onclick={() => openExternal(repoUrl(model.repoId))}
           >
             {t('marketplace.recommended.mlx.open')}
-          </a>
+          </button>
         </li>
       {/each}
     </ul>
