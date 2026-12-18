@@ -54,6 +54,12 @@ pub async fn scan_importable_models(
         .unwrap_or_default();
     let mut roots = default_store_roots(&home, &|k| std::env::var(k).ok());
     roots.custom = custom_dir.filter(|d| !d.is_empty()).map(PathBuf::from);
+    if roots.custom.as_deref().is_some_and(|d| !d.is_absolute()) {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "The folder to scan must be an absolute path",
+        ));
+    }
     Ok(state.models.scan_importable(roots, env, context).await?)
 }
 
