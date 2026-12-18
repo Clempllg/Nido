@@ -127,6 +127,30 @@
     }
   });
 
+  // Menu commands that act on the open chat, delivered through the ui store counters.
+  let seenRename = ui.renameChatRequests;
+  let seenExport = ui.exportChatRequests;
+  let seenOptions = ui.modelOptionsRequests;
+  $effect(() => {
+    const [rename, exported, options] = [
+      ui.renameChatRequests,
+      ui.exportChatRequests,
+      ui.modelOptionsRequests
+    ];
+    if (rename !== seenRename) {
+      seenRename = rename;
+      startRename();
+    }
+    if (exported !== seenExport) {
+      seenExport = exported;
+      void exportMarkdown();
+    }
+    if (options !== seenOptions) {
+      seenOptions = options;
+      optionsOpen = true;
+    }
+  });
+
   // A different chat starts at the bottom.
   $effect(() => {
     void chat?.id;

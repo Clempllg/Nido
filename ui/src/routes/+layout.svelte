@@ -5,7 +5,7 @@
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import { Tooltip } from 'bits-ui';
-  import { isTauri, onMenuAction, setNativeTheme, type MenuAction } from '#lib/api';
+  import { isTauri, onMenuAction, setMenuState, setNativeTheme } from '#lib/api';
   import { errorMessage } from '#lib/i18n/errors';
   import { t } from '#lib/i18n/t';
   import { fadeSlide, navigateWithTransition, reduced, supportsViewTransitions } from '#lib/motion';
@@ -18,10 +18,10 @@
   import { downloads } from '#lib/stores/downloads.svelte';
   import { hardware } from '#lib/stores/hardware.svelte';
   import { models } from '#lib/stores/models.svelte';
-  import { search } from '#lib/stores/search.svelte';
   import { settings } from '#lib/stores/settings.svelte';
   import { ui } from '#lib/stores/ui.svelte';
-  import { findShortcut, type ShortcutId } from '#lib/utils/keyboard';
+  import { menuCommands, runCommand } from '#lib/utils/commands';
+  import { findShortcut } from '#lib/utils/keyboard';
 
   let { children } = $props();
 
@@ -54,48 +54,20 @@
     return navigateWithTransition(navigation);
   });
 
-  const actions: Partial<Record<ShortcutId, () => void>> = {
-    newChat: () => void goto(resolve('/')),
-    marketplace: () => void goto(resolve('/marketplace/recommended')),
-    settings: () => ui.openSettings(),
-    toggleSidebar: () => ui.toggleSidebar(),
-    find: () => {
-      if (ui.sidebarCollapsed) ui.toggleSidebar();
-      search.show();
-    },
-    deleteChat: () => {
-      if (page.url.pathname.startsWith('/chat/')) ui.deleteChatRequests++;
-    },
-    modelPicker: () => {
-      if (page.url.pathname.startsWith('/chat/')) ui.modelPickerOpen = !ui.modelPickerOpen;
-    }
-  };
-
-  function run(id: ShortcutId): boolean {
-    // Stopping is only claimed while an answer is streaming, so Esc keeps closing overlays.
-    if (id === 'stopGeneration') {
-      // Esc closes an open search field first.
-      if (!chats.generating) return false;
-      void chats.stop();
-      return true;
-    }
-    const action = actions[id];
-    if (!action) return false;
-    action();
-    return true;
-  }
-
   function onKeydown(event: KeyboardEvent) {
     const id = findShortcut(event, isTauri());
-    if (id && run(id)) event.preventDefault();
+    if (id && runCommand(id)) event.preventDefault();
   }
 
-  const menuActions: Record<MenuAction, ShortcutId> = {
-    settings: 'settings',
-    new_chat: 'newChat',
-    marketplace: 'marketplace',
-    toggle_sidebar: 'toggleSidebar'
-  };
+  // Keep the native menu's chat commands enabled only when they apply.
+  $effect(() => {
+    void setMenuState({
+      chatOpen: page.url.pathname.startsWith('/chat/') && !!chats.current,
+      generating: chats.generating,
+      hasResponse: chats.stored.some((m) => m.role === 'assistant'),
+      modelLoaded: runtime.isReady || runtime.isLoading
+    }).catch(() => {});
+  });
 
   onMount(() => {
     let unlisten: (() => void) | undefined;
@@ -108,7 +80,7 @@
       void runtime.init();
       void chats.refreshList();
     })();
-    void onMenuAction((action) => run(menuActions[action])).then((fn) => (unlisten = fn));
+    void onMenuAction((action) => runCommand(menuCommands[action])).then((fn) => (unlisten = fn));
     return () => unlisten?.();
   });
 </script>

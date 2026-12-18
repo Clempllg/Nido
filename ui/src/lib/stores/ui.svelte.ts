@@ -16,6 +16,12 @@ class UiStore {
   modelPickerOpen = $state(false);
   /** Incremented by the delete-chat shortcut; the open chat asks for confirmation. */
   deleteChatRequests = $state(0);
+  /** Incremented by the rename-chat menu command; the open chat shows its title field. */
+  renameChatRequests = $state(0);
+  /** Incremented by the export-chat menu command; the open chat saves a Markdown file. */
+  exportChatRequests = $state(0);
+  /** Incremented by the model-options menu command; the open chat shows its options panel. */
+  modelOptionsRequests = $state(0);
   /** Chat whose deletion awaits confirmation (one dialog for the whole sidebar). */
   chatPendingDelete = $state<{ id: string; title: string } | null>(null);
   /** Chat id whose row should switch to its inline rename field (from the context menu). */
