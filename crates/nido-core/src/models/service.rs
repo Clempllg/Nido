@@ -1,7 +1,8 @@
 //! Installed-model operations: listing with ratings, deletion, reconciliation, disk usage.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::{DiskUsage, InstalledModel, InstalledRecord};
 use crate::error::{AppError, ErrorCode};
@@ -82,6 +83,9 @@ impl From<ModelsError> for AppError {
 pub struct ModelsService {
     db: Arc<Database>,
     disk_space: DiskSpaceFn,
+    /// Whether each model has a thinking switch, by model id (reading the chat template means
+    /// parsing the whole GGUF header, so it is done once per model and session).
+    thinking: Arc<Mutex<HashMap<String, bool>>>,
 }
 
 impl ModelsService {
@@ -92,7 +96,11 @@ impl ModelsService {
 
     /// Creates the service with a custom disk-space probe (tests).
     pub fn with_disk_space(db: Arc<Database>, disk_space: DiskSpaceFn) -> Self {
-        Self { db, disk_space }
+        Self {
+            db,
+            disk_space,
+            thinking: Arc::default(),
+        }
     }
 
     async fn blocking<T, F>(&self, f: F) -> Result<T, ModelsError>
@@ -112,12 +120,22 @@ impl ModelsService {
         env: Option<EstimateEnv>,
         context_length: u32,
     ) -> Result<Vec<InstalledModel>, ModelsError> {
-        let records = self
-            .blocking(|db| Ok(installed_models_repo::list(db)?))
+        let cache = Arc::clone(&self.thinking);
+        let rows = self
+            .blocking(move |db| {
+                let records = installed_models_repo::list(db)?;
+                Ok(records
+                    .into_iter()
+                    .map(|r| {
+                        let thinking = r.available && thinking_support(&cache, &r);
+                        (r, thinking)
+                    })
+                    .collect::<Vec<_>>())
+            })
             .await?;
-        Ok(records
+        Ok(rows
             .into_iter()
-            .map(|r| to_dto(r, env.as_ref(), context_length))
+            .map(|(r, thinking)| to_dto(r, thinking, env.as_ref(), context_length))
             .collect())
     }
 
@@ -211,7 +229,27 @@ impl ModelsService {
     }
 }
 
-fn to_dto(r: InstalledRecord, env: Option<&EstimateEnv>, context_length: u32) -> InstalledModel {
+/// Cached "has a thinking switch" answer for a model (reads the file once).
+fn thinking_support(cache: &Mutex<HashMap<String, bool>>, record: &InstalledRecord) -> bool {
+    if let Some(known) = cache.lock().ok().and_then(|c| c.get(&record.id).copied()) {
+        return known;
+    }
+    let found = record
+        .files
+        .first()
+        .is_some_and(|f| crate::gguf::supports_thinking(Path::new(&f.path)));
+    if let Ok(mut c) = cache.lock() {
+        c.insert(record.id.clone(), found);
+    }
+    found
+}
+
+fn to_dto(
+    r: InstalledRecord,
+    supports_thinking: bool,
+    env: Option<&EstimateEnv>,
+    context_length: u32,
+) -> InstalledModel {
     let rating = env.and_then(|env| {
         estimate(
             &EstimateInput {
@@ -240,6 +278,7 @@ fn to_dto(r: InstalledRecord, env: Option<&EstimateEnv>, context_length: u32) ->
         installed_at: r.installed_at,
         last_used_at: r.last_used_at,
         rating,
+        supports_thinking,
     }
 }
 

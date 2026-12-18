@@ -90,6 +90,8 @@ pub struct InstalledModel {
     pub last_used_at: Option<i64>,
     /// Rating for this Mac at the default estimate context; `None` if hardware is unknown.
     pub rating: Option<Rating>,
+    /// Whether the model's chat template has a thinking switch (`enable_thinking`).
+    pub supports_thinking: bool,
 }
 
 /// Disk usage of the models folder.

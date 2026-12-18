@@ -55,6 +55,36 @@ pub fn read_metadata_from_path(path: &Path) -> Result<GgufMetadata, GgufError> {
     read_metadata(&mut r)
 }
 
+/// Reads `tokenizer.chat_template` from a local file (blocking). Reads the whole header, so
+/// it is slower than [`read_metadata_from_path`]; callers cache the answer.
+pub fn read_chat_template_from_path(path: &Path) -> Result<Option<String>, GgufError> {
+    let mut r = BufReader::new(File::open(path)?);
+    let opts = ReadOptions {
+        early_stop: false,
+        ..ReadOptions::default()
+    };
+    let header = read_header(&mut r, &opts)?;
+    Ok(header
+        .entries
+        .get("tokenizer.chat_template")
+        .and_then(GgufValue::as_str)
+        .map(str::to_string))
+}
+
+/// Whether a chat template exposes a thinking switch (`enable_thinking`, as in Qwen3-style
+/// templates), which llama-server drives with `chat_template_kwargs`.
+pub fn template_supports_thinking(template: &str) -> bool {
+    template.contains("enable_thinking")
+}
+
+/// Whether the model file at `path` has a thinking toggle; `false` when it cannot be read.
+pub fn supports_thinking(path: &Path) -> bool {
+    read_chat_template_from_path(path)
+        .ok()
+        .flatten()
+        .is_some_and(|t| template_supports_thinking(&t))
+}
+
 /// Reads metadata from a remote URL with HTTP `Range` requests (blocking).
 pub fn read_metadata_from_url(
     url: &str,
@@ -309,6 +339,26 @@ mod tests {
         let m = GgufMetadata::from_header(&h).unwrap();
         assert_eq!(m.context_length, Some(8192));
         assert!(m.has_chat_template);
+    }
+
+    #[test]
+    fn detects_a_thinking_switch_in_the_chat_template() {
+        assert!(template_supports_thinking(
+            "{%- if enable_thinking is defined %}<think>{%- endif %}"
+        ));
+        assert!(!template_supports_thinking("{{ messages }}"));
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, template: &str| {
+            let path = dir.path().join(name);
+            let bytes = minimal(3)
+                .kv("tokenizer.chat_template", V::Str(template.into()))
+                .build();
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        assert!(supports_thinking(&write("a.gguf", "x enable_thinking y")));
+        assert!(!supports_thinking(&write("b.gguf", "plain")));
+        assert!(!supports_thinking(&dir.path().join("missing.gguf")));
     }
 
     #[test]

@@ -57,7 +57,7 @@ mod tests {
     #[test]
     fn empty_database_yields_defaults() {
         let db = Database::open_in_memory().unwrap();
-        assert_eq!(db.schema_version().unwrap(), 4);
+        assert_eq!(db.schema_version().unwrap(), 5);
         assert_eq!(load(&db, &defaults()).unwrap(), defaults());
     }
 
@@ -97,7 +97,7 @@ mod tests {
             save(&db, &s).unwrap();
         }
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 4);
+        assert_eq!(db.schema_version().unwrap(), 5);
         let s = load(&db, &defaults()).unwrap();
         assert_eq!(s.accessibility.text_size, crate::settings::TextSize::Xl);
     }

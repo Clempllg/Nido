@@ -78,6 +78,8 @@ pub fn migrations() -> Migrations<'static> {
                 options  TEXT NOT NULL
             );",
         ),
+        // v5 (M6): how long the model reasoned before answering ("Thought for 12s").
+        M::up("ALTER TABLE messages ADD COLUMN reasoning_ms INTEGER;"),
     ])
 }
 

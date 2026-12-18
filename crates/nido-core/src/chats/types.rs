@@ -145,6 +145,26 @@ pub struct Message {
     /// Creation time (unix ms).
     #[ts(type = "number")]
     pub created_at: i64,
+    /// Time spent reasoning before the answer started (ms); `None` without reasoning.
+    pub reasoning_ms: Option<u32>,
+}
+
+/// A search result: a chat whose title or one of whose messages matched.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct ChatSearchHit {
+    /// Chat holding the match.
+    pub chat_id: String,
+    /// Chat title.
+    pub title: String,
+    /// Matching message; `None` when the title matched.
+    pub message_id: Option<String>,
+    /// Excerpt around the match.
+    pub snippet: String,
+    /// Chat last activity (unix ms).
+    #[ts(type = "number")]
+    pub updated_at: i64,
 }
 
 /// A chat with its messages and effective options.

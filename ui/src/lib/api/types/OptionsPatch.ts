@@ -37,7 +37,7 @@ minP?: number,
  */
 repeatPenalty?: number, 
 /**
- * Random seed.
+ * Random seed; a negative value clears it (random seed, overriding an inherited one).
  */
 seed?: number, 
 /**

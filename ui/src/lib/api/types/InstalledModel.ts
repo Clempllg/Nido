@@ -58,4 +58,8 @@ lastUsedAt: number | null,
 /**
  * Rating for this Mac at the default estimate context; `None` if hardware is unknown.
  */
-rating: Rating | null, };
+rating: Rating | null, 
+/**
+ * Whether the model's chat template has a thinking switch (`enable_thinking`).
+ */
+supportsThinking: boolean, };

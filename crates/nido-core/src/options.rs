@@ -127,7 +127,7 @@ pub struct OptionsPatch {
     pub min_p: Option<f32>,
     /// Repetition penalty.
     pub repeat_penalty: Option<f32>,
-    /// Random seed.
+    /// Random seed; a negative value clears it (random seed, overriding an inherited one).
     #[ts(type = "number", optional)]
     pub seed: Option<i64>,
     /// Maximum response length (0 = unlimited).
@@ -173,8 +173,9 @@ impl OptionsPatch {
         if let Some(v) = &self.system_prompt {
             base.system_prompt = (!v.trim().is_empty()).then(|| v.clone());
         }
-        if self.seed.is_some() {
-            base.seed = self.seed;
+        if let Some(v) = self.seed {
+            // A negative seed means "random" and clears an inherited one.
+            base.seed = (v >= 0).then_some(v);
         }
         if let Some(v) = self.max_tokens {
             base.max_tokens = (v > 0).then_some(v);
