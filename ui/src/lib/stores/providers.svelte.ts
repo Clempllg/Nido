@@ -21,8 +21,7 @@ export type ModelsState = 'idle' | 'loading' | 'ready' | 'error';
 
 /** Keeps the first entry of each model id: a server may list one twice, and ids key the lists. */
 export function uniqueById(models: ProviderModel[]): ProviderModel[] {
-  const seen = new Set<string>();
-  return models.filter((m) => !seen.has(m.id) && !!seen.add(m.id));
+  return models.filter((m, i) => models.findIndex((other) => other.id === m.id) === i);
 }
 
 /**
