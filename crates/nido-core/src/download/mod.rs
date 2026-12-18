@@ -671,6 +671,7 @@ impl Inner {
             available: true,
             installed_at: now_ms(),
             last_used_at: None,
+            source: crate::models::ModelSource::Nido,
         };
         self.blocking(move |db| Ok(installed_models_repo::upsert(db, &record)?))
             .await?;

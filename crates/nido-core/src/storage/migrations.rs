@@ -80,6 +80,9 @@ pub fn migrations() -> Migrations<'static> {
         ),
         // v5 (M6): how long the model reasoned before answering ("Thought for 12s").
         M::up("ALTER TABLE messages ADD COLUMN reasoning_ms INTEGER;"),
+        // v6: where an installed model came from. Anything but `nido` was imported in place from
+        // another store and its files belong to someone else.
+        M::up("ALTER TABLE installed_models ADD COLUMN source TEXT NOT NULL DEFAULT 'nido';"),
     ])
 }
 

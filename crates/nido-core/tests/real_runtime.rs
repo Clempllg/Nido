@@ -58,6 +58,7 @@ fn record(id: &str, path: &PathBuf, name: &str) -> InstalledRecord {
         available: true,
         installed_at: 1,
         last_used_at: None,
+        source: nido_core::models::ModelSource::Nido,
     }
 }
 
