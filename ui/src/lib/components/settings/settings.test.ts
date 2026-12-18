@@ -5,6 +5,8 @@ import { defaultSettings } from '#lib/api';
 import { settings } from '#lib/stores/settings.svelte';
 import AccessibilitySection from './sections/AccessibilitySection.svelte';
 import AppearanceSection from './sections/AppearanceSection.svelte';
+import Host from '#lib/testing/TestHost.svelte';
+import AboutSection from './sections/AboutSection.svelte';
 
 beforeEach(async () => {
   localStorage.clear();
@@ -34,5 +36,14 @@ describe('Accessibility section', () => {
     expect(settings.value.accessibility.textSize).toBe('xl');
     await user.click(screen.getByRole('radio', { name: 'On' }));
     expect(settings.value.accessibility.reduceMotion).toBe('on');
+  });
+});
+
+describe('About section', () => {
+  it('opens the third-party notices', async () => {
+    const user = userEvent.setup();
+    render(Host, { component: AboutSection });
+    await user.click(screen.getByRole('button', { name: 'View notices' }));
+    expect(await screen.findByTestId('notices-text')).toHaveTextContent('Third-party notices');
   });
 });

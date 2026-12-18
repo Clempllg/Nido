@@ -16,3 +16,23 @@ pub async fn open_logs_folder(state: State<'_, AppState>) -> Result<(), AppError
         AppError::new(ErrorCode::Io, "File operation failed").with_details(e.to_string())
     })
 }
+
+/// Returns the text of `THIRD_PARTY_NOTICES.md`, bundled as a Tauri resource (SPEC §6.8 About).
+///
+/// In development the file is read from the repository root instead.
+#[tauri::command]
+pub async fn read_third_party_notices(app: tauri::AppHandle) -> Result<String, AppError> {
+    use tauri::Manager;
+    let bundled = app
+        .path()
+        .resolve(
+            "THIRD_PARTY_NOTICES.md",
+            tauri::path::BaseDirectory::Resource,
+        )
+        .ok();
+    let dev = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../THIRD_PARTY_NOTICES.md");
+    let path = bundled.filter(|p| p.is_file()).unwrap_or(dev);
+    std::fs::read_to_string(path).map_err(|e| {
+        AppError::new(ErrorCode::Io, "File operation failed").with_details(e.to_string())
+    })
+}

@@ -1,0 +1,59 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the Marketplace
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Nido version
+      description: Settings > About > Version.
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware
+      description: >
+        Copy the values from Settings > Hardware (Machine, Chip, CPU cores, GPU cores,
+        Unified memory, Usable for models, macOS). Rating and "fits in memory" bugs are
+        hard to diagnose without them.
+      placeholder: |
+        Machine:
+        Chip:
+        CPU cores:
+        GPU cores:
+        Unified memory:
+        Usable for models:
+        macOS:
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: model
+    attributes:
+      label: Model (if relevant)
+      description: Hugging Face repository, file or quantization, and context length.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: >
+        Settings > About > Open logs folder, then paste the relevant part of `nido.log`.
+        Remove anything private first. Never paste your Hugging Face token.
+      render: text

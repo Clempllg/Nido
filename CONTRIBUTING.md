@@ -42,12 +42,22 @@ pnpm -C ui test
 ## Commit style
 
 [Conventional Commits](https://www.conventionalcommits.org/), for example
-`feat(core): add GGUF metadata parser`. One branch per milestone (`m1-core`, `m2-shell`, ...),
-small focused commits. Everything (code, comments, docs, commits) is in English.
+`feat(core): add GGUF metadata parser`. Use a `feat/*`, `fix/*` or `docs/*`
+branch per change, small focused commits. Everything (code, comments, docs, commits) is in English.
 
 ## Adding a chip to the chip table
 
-A step-by-step guide will be added with the hardware module (milestone M1).
+Good first issue. Memory bandwidth per chip lives in `crates/nido-core/src/hardware/chip_table.rs`;
+the sourced values are listed in [docs/chip-table.md](docs/chip-table.md).
+
+1. Find the figure in Apple's official tech specs (or newsroom release) and note the URL.
+2. Add a row to `docs/chip-table.md` with the value (GB/s), the status and that source.
+3. Add the match arm in `memory_bandwidth_gbps` in `chip_table.rs` (use the GPU core count
+   when Apple ships binned variants with different bandwidth).
+4. Add a unit test for the new chip next to the existing ones.
+5. Run the checks above and open a pull request linking the source.
+
+Do not guess a value: if Apple does not document it, leave the lookup returning `None`.
 
 ## Licensing
 
