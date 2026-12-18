@@ -152,6 +152,15 @@ pub async fn set_hf_token(
     token: Option<String>,
 ) -> Result<(), AppError> {
     let token = nido_core::secrets::normalize_token(token.as_deref());
+    if let Some(candidate) = token.as_deref() {
+        state
+            .catalog
+            .hf()
+            .validate_token(candidate)
+            .await
+            .map_err(|error| AppError::from(nido_core::catalog::CatalogError::from(error)))?;
+    }
+    let _guard = state.hf_token_update.lock().await;
     let secrets = std::sync::Arc::clone(&state.secrets);
     let stored = token.clone();
     tauri::async_runtime::spawn_blocking(move || match &stored {

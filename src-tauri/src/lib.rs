@@ -105,6 +105,7 @@ pub fn run() {
                 chats,
                 providers,
                 secrets,
+                hf_token_update: tokio::sync::Mutex::new(()),
                 log_dir,
             });
             let (app_menu, menu_handles) = menu::build(app.handle())?;
