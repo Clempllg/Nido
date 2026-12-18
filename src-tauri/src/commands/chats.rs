@@ -24,8 +24,9 @@ pub async fn list_chats(state: State<'_, AppState>) -> Result<Vec<ChatSummary>, 
 pub async fn create_chat(
     state: State<'_, AppState>,
     model_id: Option<String>,
+    provider_id: Option<String>,
 ) -> Result<Chat, AppError> {
-    state.chats.create_chat(model_id).await
+    state.chats.create_chat(model_id, provider_id).await
 }
 
 /// A chat with its messages and resolved options.
@@ -59,8 +60,12 @@ pub async fn set_chat_model(
     state: State<'_, AppState>,
     id: String,
     model_id: String,
+    provider_id: Option<String>,
 ) -> Result<Option<Message>, AppError> {
-    state.chats.set_chat_model(&id, &model_id).await
+    state
+        .chats
+        .set_chat_model(&id, &model_id, provider_id)
+        .await
 }
 
 /// Updates the chat's generation options and returns the resolved result.
@@ -140,12 +145,16 @@ pub async fn regenerate(
     state: State<'_, AppState>,
     message_id: String,
     model_id: Option<String>,
+    provider_id: Option<String>,
     channel: Channel<GenerationEvent>,
 ) -> Result<String, AppError> {
     let sink: GenerationSink = Arc::new(move |event| {
         let _ = channel.send(event);
     });
-    state.chats.regenerate(&message_id, model_id, sink).await
+    state
+        .chats
+        .regenerate(&message_id, model_id, provider_id, sink)
+        .await
 }
 
 /// The chat as a Markdown document.

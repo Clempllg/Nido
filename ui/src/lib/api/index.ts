@@ -29,8 +29,20 @@ export {
   pickModelsDirectory,
   setHfToken,
   hasHfToken,
-  estimateInstalledModels
+  estimateInstalledModels,
+  scanImportableModels,
+  importModels
 } from './models';
+export {
+  listProviders,
+  addProvider,
+  updateProvider,
+  removeProvider,
+  testProvider,
+  testProviderDraft,
+  listProviderModels,
+  detectProviders
+} from './providers';
 export { getRuntimeState, loadModel, unloadModel, subscribeRuntime } from './runtime';
 export {
   listChats,
@@ -107,3 +119,15 @@ export type { OptionsPatch } from './types/OptionsPatch';
 export type { Preset } from './types/Preset';
 export type { ResolvedOptions } from './types/ResolvedOptions';
 export type { RuntimeState } from './types/RuntimeState';
+export type { ModelSource } from './types/ModelSource';
+export type { ImportCandidate } from './types/ImportCandidate';
+export type { ImportScan } from './types/ImportScan';
+export type { ImportResult } from './types/ImportResult';
+export type { ProviderKind } from './types/ProviderKind';
+export type { ConnectionStatus } from './types/ConnectionStatus';
+export type { ProviderConfig } from './types/ProviderConfig';
+export type { NewProvider } from './types/NewProvider';
+export type { ProviderPatch } from './types/ProviderPatch';
+export type { ConnectionTest } from './types/ConnectionTest';
+export type { ProviderModel } from './types/ProviderModel';
+export type { DetectedProvider } from './types/DetectedProvider';

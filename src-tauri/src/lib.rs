@@ -12,8 +12,9 @@ use nido_core::chats::ChatService;
 use nido_core::download::DownloadManager;
 use nido_core::hardware::HardwareService;
 use nido_core::models::ModelsService;
+use nido_core::provider::ProviderService;
 use nido_core::runtime::{kill_stale_server, ProcessLauncher, Runtime, RuntimeConfig};
-use nido_core::secrets::{KeychainStore, SecretStore};
+use nido_core::secrets::{KeychainProviderSecrets, KeychainStore, SecretStore};
 use nido_core::settings::SettingsService;
 use nido_core::storage::Database;
 use tauri::Manager;
@@ -80,11 +81,15 @@ pub fn run() {
             )
             .with_pid_file(pid_file);
             let runtime = Runtime::new(Arc::new(launcher), RuntimeConfig::default());
+            // API keys of external providers live in the Keychain, one entry per provider.
+            let providers =
+                ProviderService::new(Arc::clone(&db), Arc::new(KeychainProviderSecrets));
             let chats = ChatService::new(
                 Arc::clone(&db),
                 runtime,
                 models.clone(),
                 Arc::clone(&settings),
+                providers.clone(),
             );
             tauri::async_runtime::block_on(chats.prune_empty())?;
             app.manage(AppState {
@@ -94,6 +99,7 @@ pub fn run() {
                 downloads,
                 models,
                 chats,
+                providers,
                 secrets,
                 log_dir,
             });
@@ -125,6 +131,16 @@ pub fn run() {
             commands::models::get_disk_usage,
             commands::models::reveal_models_directory,
             commands::models::pick_models_directory,
+            commands::models::scan_importable_models,
+            commands::models::import_models,
+            commands::providers::list_providers,
+            commands::providers::add_provider,
+            commands::providers::update_provider,
+            commands::providers::remove_provider,
+            commands::providers::test_provider,
+            commands::providers::test_provider_draft,
+            commands::providers::list_provider_models,
+            commands::providers::detect_providers,
             commands::models::set_hf_token,
             commands::models::has_hf_token,
             commands::runtime::get_runtime_state,

@@ -6,7 +6,9 @@ with it on your Mac. Nido tells you how well every model will run on your machin
 
 Nido is an open-source macOS app for Apple Silicon. Models come from Hugging Face (GGUF), and
 chats run entirely on your Mac through a bundled [llama.cpp](https://github.com/ggml-org/llama.cpp)
-`llama-server`. Network access is limited to Hugging Face.
+`llama-server`. By default the only network access is to Hugging Face; if you connect a
+provider (below), Nido also talks to that server, which is on your Mac unless you choose
+otherwise.
 
 ![Marketplace](docs/screenshots/marketplace-light.png)
 
@@ -22,11 +24,17 @@ chats run entirely on your Mac through a bundled [llama.cpp](https://github.com/
 - **Hardware-aware ratings**: every model and quantization is rated Good / Fair / Poor / Won't
   fit for your chip, memory and bandwidth, with an estimated speed.
 - **Marketplace**: curated recommendations, search and filters over Hugging Face GGUF models.
+- **Providers and existing models** (optional): chat with models served by Ollama, LM Studio
+  or any OpenAI-compatible server on this Mac or your network, and import GGUF files you
+  already have from Ollama, LM Studio, the Hugging Face cache or a folder, without copying
+  them. Removing an imported model from Nido never deletes its file. Cloud APIs are not
+  supported.
 - **Downloads**: resumable and pausable, with checksum verification.
 - **Local chat**: streaming answers, Markdown and code blocks, reasoning blocks, per-model
   options, chat history and search.
 - **Private by design**: no telemetry; your Hugging Face token (optional, for gated models)
-  is stored in the macOS Keychain only.
+  and any provider API key are stored in the macOS Keychain only. Connections to providers
+  are off until you add one, and Nido warns when a provider is not on your Mac.
 - **Accessible**: light and dark themes, accent colors, density, text size, high contrast and
   reduced motion.
 

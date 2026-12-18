@@ -23,6 +23,8 @@ const codes = {
   Io: true,
   Cancelled: true,
   InvalidInput: true,
+  ProviderUnreachable: true,
+  ProviderUnauthorized: true,
   Unknown: true
 } satisfies Record<ErrorCode, true>;
 

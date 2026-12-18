@@ -4,10 +4,10 @@ use rusqlite::{params, OptionalExtension, Row};
 
 use super::{Database, StorageError};
 use crate::estimate::Quant;
-use crate::models::InstalledRecord;
+use crate::models::{InstalledRecord, ModelSource};
 
 const COLUMNS: &str = "id, repo_id, quant, display_name, files, total_bytes, metadata, available, \
-                       installed_at, last_used_at";
+                       installed_at, last_used_at, source";
 
 fn from_row(r: &Row<'_>) -> Result<InstalledRecord, rusqlite::Error> {
     let json_err = |i: usize, e: serde_json::Error| {
@@ -26,6 +26,7 @@ fn from_row(r: &Row<'_>) -> Result<InstalledRecord, rusqlite::Error> {
         available: r.get::<_, i64>(7)? != 0,
         installed_at: r.get(8)?,
         last_used_at: r.get(9)?,
+        source: ModelSource::parse(&r.get::<_, String>(10)?),
     })
 }
 
@@ -34,12 +35,13 @@ pub fn upsert(db: &Database, m: &InstalledRecord) -> Result<(), StorageError> {
     db.lock()?.execute(
         "INSERT INTO installed_models
            (id, repo_id, quant, display_name, files, total_bytes, metadata, available,
-            installed_at, last_used_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            installed_at, last_used_at, source)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT(id) DO UPDATE SET
            display_name = excluded.display_name, files = excluded.files,
            total_bytes = excluded.total_bytes, metadata = excluded.metadata,
-           available = excluded.available, installed_at = excluded.installed_at",
+           available = excluded.available, installed_at = excluded.installed_at,
+           source = excluded.source",
         params![
             m.id,
             m.repo_id,
@@ -51,6 +53,7 @@ pub fn upsert(db: &Database, m: &InstalledRecord) -> Result<(), StorageError> {
             i64::from(m.available),
             m.installed_at,
             m.last_used_at,
+            m.source.as_str(),
         ],
     )?;
     Ok(())
@@ -146,6 +149,7 @@ pub(crate) mod tests {
             available: true,
             installed_at,
             last_used_at: None,
+            source: ModelSource::Nido,
         }
     }
 

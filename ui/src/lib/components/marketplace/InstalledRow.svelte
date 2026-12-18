@@ -1,7 +1,7 @@
 <script lang="ts">
   import { FolderOpen, MessageSquare, Trash2 } from '@lucide/svelte';
   import type { InstalledModel } from '#lib/api';
-  import { t } from '#lib/i18n/t';
+  import { t, type MessageKey } from '#lib/i18n/t';
   import { appear } from '#lib/motion';
   import { formatBytes, formatRelativeTime } from '#lib/utils/format';
   import { Badge, Button, IconButton } from '../ui';
@@ -19,6 +19,8 @@
 
   let { model, index = 0, loaded = false, onchat, onreveal, ondelete }: Props = $props();
 
+  const imported = $derived(model.source !== 'nido');
+  const sourceName = $derived(t(`settings.providers.sources.${model.source}` as MessageKey));
   const lastUsed = $derived(
     formatRelativeTime(model.lastUsedAt) ?? t('marketplace.installed.never')
   );
@@ -35,6 +37,11 @@
   <div class="flex items-center gap-1.5">
     <Badge>{model.quant}</Badge>
     {#if model.sizeLabel}<Badge>{model.sizeLabel}</Badge>{/if}
+    {#if imported}
+      <span title={t('marketplace.installed.importedFrom', { source: sourceName })}>
+        <Badge tone="accent">{sourceName}</Badge>
+      </span>
+    {/if}
     {#if !model.available}
       <span title={t('marketplace.installed.missingHint')}>
         <Badge tone="poor">{t('marketplace.installed.missing')}</Badge>
@@ -60,7 +67,13 @@
       <FolderOpen class="size-4" aria-hidden="true" />
     </IconButton>
     <IconButton
-      label={loaded ? t('marketplace.installed.deleteLoaded') : t('marketplace.installed.delete')}
+      label={loaded
+        ? imported
+          ? t('marketplace.installed.removeLoaded')
+          : t('marketplace.installed.deleteLoaded')
+        : imported
+          ? t('marketplace.installed.remove')
+          : t('marketplace.installed.delete')}
       size="sm"
       disabled={loaded}
       onclick={() => ondelete(model)}

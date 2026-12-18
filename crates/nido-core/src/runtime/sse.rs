@@ -65,6 +65,8 @@ pub struct ChunkInfo {
     pub finish_reason: Option<String>,
     /// Present on the last chunk.
     pub timings: Option<Timings>,
+    /// `usage.completion_tokens`, sent by OpenAI-compatible servers (Ollama, LM Studio, ...).
+    pub completion_tokens: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +74,12 @@ struct RawChunk {
     #[serde(default)]
     choices: Vec<RawChoice>,
     timings: Option<Timings>,
+    usage: Option<RawUsage>,
+}
+
+#[derive(Deserialize)]
+struct RawUsage {
+    completion_tokens: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -85,6 +93,8 @@ struct RawChoice {
 struct RawDelta {
     content: Option<String>,
     reasoning_content: Option<String>,
+    /// Ollama's OpenAI endpoint names the thinking text `reasoning`.
+    reasoning: Option<String>,
 }
 
 /// Result of parsing one payload.
@@ -115,11 +125,16 @@ pub fn parse_payload(data: &str) -> Result<Payload, serde_json::Error> {
     let raw: RawChunk = serde_json::from_value(value)?;
     let mut info = ChunkInfo {
         timings: raw.timings,
+        completion_tokens: raw.usage.and_then(|u| u.completion_tokens),
         ..ChunkInfo::default()
     };
     if let Some(choice) = raw.choices.into_iter().next() {
         info.content = choice.delta.content.filter(|s| !s.is_empty());
-        info.reasoning = choice.delta.reasoning_content.filter(|s| !s.is_empty());
+        info.reasoning = choice
+            .delta
+            .reasoning_content
+            .or(choice.delta.reasoning)
+            .filter(|s| !s.is_empty());
         info.finish_reason = choice.finish_reason;
     }
     Ok(Payload::Chunk(info))
@@ -167,6 +182,23 @@ mod tests {
         let t = c.timings.unwrap();
         assert_eq!(t.predicted_n, Some(120));
         assert_eq!(t.predicted_per_second, Some(221.48));
+    }
+
+    #[test]
+    fn parses_ollama_reasoning_and_usage_chunks() {
+        // Shapes of Ollama's OpenAI endpoint: `reasoning` instead of `reasoning_content`, and
+        // token usage in a trailing chunk without choices.
+        let think = r#"{"choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":"Okay"},"finish_reason":null}]}"#;
+        let Payload::Chunk(c) = parse_payload(think).unwrap() else {
+            panic!()
+        };
+        assert_eq!(c.reasoning.as_deref(), Some("Okay"));
+        assert_eq!(c.content, None, "empty content is dropped");
+        let usage = r#"{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":9,"total_tokens":21}}"#;
+        let Payload::Chunk(c) = parse_payload(usage).unwrap() else {
+            panic!()
+        };
+        assert_eq!(c.completion_tokens, Some(9));
     }
 
     #[test]

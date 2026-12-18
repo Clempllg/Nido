@@ -68,6 +68,8 @@ class ChatsStore {
   });
   options = $derived<ResolvedOptions | null>(this.current?.options ?? null);
   modelId = $derived(this.current?.chat.modelId ?? null);
+  /** External provider of the open chat; `null` means Nido's own runtime. */
+  providerId = $derived(this.current?.chat.providerId ?? null);
   /** True while the open chat is generating. */
   generating = $derived(this.current ? this.current.chat.id in this.streams : false);
 
@@ -106,9 +108,9 @@ class ChatsStore {
     this.current = null;
   }
 
-  async create(modelId?: string): Promise<string | null> {
+  async create(modelId?: string, providerId?: string | null): Promise<string | null> {
     try {
-      const chat = await createChat(modelId);
+      const chat = await createChat(modelId, providerId);
       return chat.id;
     } catch (error) {
       ui.toast(errorMessage(error as AppError), 'error');
@@ -162,11 +164,12 @@ class ChatsStore {
    * and everything after it are replaced. Only the last answer can be regenerated.
    */
   async regenerate(messageId: string, modelId?: string): Promise<boolean> {
+    // `modelId` is always an installed (Nido) model: it moves an external chat back to Nido.
     const chat = this.current?.chat;
     if (!chat || !this.current || this.generating) return false;
     const at = this.current.messages.findIndex((m) => m.id === messageId);
     if (at < 0) return false;
-    if (modelId && modelId !== chat.modelId) {
+    if (modelId && (modelId !== chat.modelId || chat.providerId)) {
       if (runtime.activeModel !== modelId || !runtime.isReady) {
         if (!(await runtime.load(modelId))) return false;
       }
@@ -176,7 +179,10 @@ class ChatsStore {
       // The backend removed the old answer; show what is left while the new one streams.
       if (this.current?.chat.id === chat.id) {
         this.current.messages = this.current.messages.slice(0, at);
-        if (modelId) this.current.chat.modelId = modelId;
+        if (modelId) {
+          this.current.chat.modelId = modelId;
+          this.current.chat.providerId = null;
+        }
       }
       void this.refreshList();
       return true;
@@ -295,10 +301,11 @@ class ChatsStore {
     const chat = this.current?.chat;
     if (!chat) return;
     try {
-      if (chat.modelId !== modelId) {
-        const divider = await setChatModel(chat.id, modelId);
+      if (chat.modelId !== modelId || chat.providerId) {
+        const divider = await setChatModel(chat.id, modelId, null);
         if (this.current?.chat.id === chat.id) {
           this.current.chat.modelId = modelId;
+          this.current.chat.providerId = null;
           if (divider) this.current.messages = [...this.current.messages, divider];
         }
         await this.#reload(chat.id);
@@ -310,12 +317,33 @@ class ChatsStore {
     if (runtime.activeModel !== modelId || loadOptions) await runtime.load(modelId, loadOptions);
   }
 
+  /**
+   * Picks a model served by an external provider for the open chat (with a divider when the chat
+   * has history). Nothing is loaded: the provider's server decides how to run it.
+   */
+  async selectProviderModel(providerId: string, modelId: string): Promise<void> {
+    const chat = this.current?.chat;
+    if (!chat) return;
+    if (chat.modelId === modelId && chat.providerId === providerId) return;
+    try {
+      const divider = await setChatModel(chat.id, modelId, providerId);
+      if (this.current?.chat.id === chat.id) {
+        this.current.chat.modelId = modelId;
+        this.current.chat.providerId = providerId;
+        if (divider) this.current.messages = [...this.current.messages, divider];
+      }
+      await this.#reload(chat.id);
+    } catch (error) {
+      ui.toast(errorMessage(error as AppError), 'error');
+    }
+  }
+
   /** Applies generation option edits instantly, to this chat or to the model's defaults. */
   async setOptions(patch: OptionsPatch, scope: OptionsScope = 'chat'): Promise<void> {
     const chat = this.current?.chat;
     if (!chat || !this.current) return;
     try {
-      if (scope === 'model' && chat.modelId) {
+      if (scope === 'model' && chat.modelId && !chat.providerId) {
         await patchModelDefaults(chat.modelId, patch);
         // The chat now follows the model default.
         this.current.options = await resetChatOptions(chat.id);
@@ -334,7 +362,7 @@ class ChatsStore {
   async saveAsModelDefault(): Promise<boolean> {
     const chat = this.current?.chat;
     const resolved = this.current?.options;
-    if (!chat?.modelId || !this.current || !resolved) return false;
+    if (!chat?.modelId || chat.providerId || !this.current || !resolved) return false;
     const o = resolved.options;
     try {
       await patchModelDefaults(chat.modelId, {

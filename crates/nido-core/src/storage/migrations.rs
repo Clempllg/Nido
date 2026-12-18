@@ -80,6 +80,26 @@ pub fn migrations() -> Migrations<'static> {
         ),
         // v5 (M6): how long the model reasoned before answering ("Thought for 12s").
         M::up("ALTER TABLE messages ADD COLUMN reasoning_ms INTEGER;"),
+        // v6: where an installed model came from. Anything but `nido` was imported in place from
+        // another store and its files belong to someone else.
+        M::up("ALTER TABLE installed_models ADD COLUMN source TEXT NOT NULL DEFAULT 'nido';"),
+        // v7: external model providers (Ollama, OpenAI-compatible servers). API keys are never
+        // stored here: only `has_api_key`; the key lives in the macOS Keychain.
+        M::up(
+            "CREATE TABLE providers (
+                id              TEXT PRIMARY KEY,
+                kind            TEXT NOT NULL,
+                name            TEXT NOT NULL,
+                base_url        TEXT NOT NULL,
+                enabled         INTEGER NOT NULL DEFAULT 1,
+                has_api_key     INTEGER NOT NULL DEFAULT 0,
+                last_status     TEXT,
+                last_error      TEXT,
+                last_checked_at INTEGER,
+                created_at      INTEGER NOT NULL
+            );
+            ALTER TABLE chats ADD COLUMN provider_id TEXT;",
+        ),
     ])
 }
 

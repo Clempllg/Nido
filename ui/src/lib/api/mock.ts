@@ -23,6 +23,21 @@ import {
   mockUnloadModel
 } from './mockChat';
 import { mockEstimateInstalled } from './mockDownloads';
+import {
+  mockAddProvider,
+  mockDetectProviders,
+  mockImportModels,
+  mockListProviders,
+  mockProviderModels,
+  mockRemoveProvider,
+  mockScanImportable,
+  mockTestDraft,
+  mockTestProvider,
+  mockUpdateProvider
+} from './mockProviders';
+import type { NewProvider } from './types/NewProvider';
+import type { ProviderKind } from './types/ProviderKind';
+import type { ProviderPatch } from './types/ProviderPatch';
 import type { LoadOptions } from './types/LoadOptions';
 import type { ModelDefaults } from './types/ModelDefaults';
 import type { OptionsPatch } from './types/OptionsPatch';
@@ -172,7 +187,10 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     case 'list_chats':
       return mockListChats() as T;
     case 'create_chat':
-      return mockCreateChat((args?.modelId ?? null) as string | null) as T;
+      return mockCreateChat(
+        (args?.modelId ?? null) as string | null,
+        (args?.providerId ?? null) as string | null
+      ) as T;
     case 'get_chat':
       return mockGetChat(String(args?.id)) as T;
     case 'rename_chat':
@@ -182,7 +200,11 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       mockDeleteChat(String(args?.id));
       return undefined as T;
     case 'set_chat_model':
-      return mockSetChatModel(String(args?.id), String(args?.modelId)) as T;
+      return mockSetChatModel(
+        String(args?.id),
+        String(args?.modelId),
+        (args?.providerId ?? null) as string | null
+      ) as T;
     case 'set_chat_options':
       return mockSetChatOptions(String(args?.id), args?.patch as OptionsPatch) as T;
     case 'reset_chat_options':
@@ -226,6 +248,27 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       return undefined as T;
     case 'has_hf_token':
       return mockHasToken() as T;
+    case 'list_providers':
+      return mockListProviders() as T;
+    case 'add_provider':
+      return mockAddProvider(args?.provider as NewProvider) as T;
+    case 'update_provider':
+      return mockUpdateProvider(String(args?.id), args?.patch as ProviderPatch) as T;
+    case 'remove_provider':
+      mockRemoveProvider(String(args?.id));
+      return undefined as T;
+    case 'test_provider':
+      return mockTestProvider(String(args?.id)) as T;
+    case 'test_provider_draft':
+      return mockTestDraft(args?.kind as ProviderKind, String(args?.baseUrl)) as T;
+    case 'list_provider_models':
+      return mockProviderModels(String(args?.id)) as T;
+    case 'detect_providers':
+      return mockDetectProviders() as T;
+    case 'scan_importable_models':
+      return mockScanImportable((args?.customDir ?? null) as string | null) as T;
+    case 'import_models':
+      return mockImportModels((args?.keys ?? []) as string[]) as T;
     default:
       throw new Error(`Unknown command: ${command}`);
   }

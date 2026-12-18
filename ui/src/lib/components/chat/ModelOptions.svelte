@@ -12,6 +12,7 @@
   import { ui } from '#lib/stores/ui.svelte';
   import { chats, type OptionsScope } from '#lib/stores/chats.svelte';
   import { models } from '#lib/stores/models.svelte';
+  import { providers } from '#lib/stores/providers.svelte';
   import { runtime } from '#lib/stores/runtime.svelte';
   import { cn } from '#lib/utils/cn';
   import { formatBytes, formatContext } from '#lib/utils/format';
@@ -55,13 +56,18 @@
   };
   const CONTEXT_STEPS = [4096, 8192, 16384, 32768];
 
-  let scope = $state<OptionsScope>('chat');
+  let scopeChoice = $state<OptionsScope>('chat');
   let advanced = $state(false);
   let estimate = $state<Estimate | null>(null);
   let applying = $state(false);
 
   const options = $derived(chats.options);
-  const model = $derived(models.items.find((m) => m.id === chats.modelId));
+  // A chat on an external provider keeps sampling options and the system prompt; how the model
+  // is loaded (context, GPU layers...) is the provider's business.
+  const external = $derived(!!chats.providerId);
+  const scope = $derived<OptionsScope>(external ? 'chat' : scopeChoice);
+  const providerName = $derived(providers.find(chats.providerId)?.name ?? '');
+  const model = $derived(external ? undefined : models.items.find((m) => m.id === chats.modelId));
   const loaded = $derived(
     runtime.isReady && runtime.activeModel === chats.modelId ? runtime.loadOptions : null
   );
@@ -173,12 +179,14 @@
       value={options?.preset ?? 'balanced'}
       onValueChange={(v) => chats.setOptions({ preset: v as Preset }, scope)}
     />
-    <SegmentedControl
-      label={t('options.scope')}
-      options={scopeOptions}
-      value={scope}
-      onValueChange={(v) => (scope = v as OptionsScope)}
-    />
+    {#if !external}
+      <SegmentedControl
+        label={t('options.scope')}
+        options={scopeOptions}
+        value={scope}
+        onValueChange={(v) => (scopeChoice = v as OptionsScope)}
+      />
+    {/if}
   </div>
 
   {#if options}
@@ -304,125 +312,138 @@
     </fieldset>
   {/if}
 
-  <div class="flex justify-end">
-    <Button size="sm" disabled={!model} onclick={saveDefault}>{t('options.saveDefault')}</Button>
-  </div>
-
-  <fieldset class="flex flex-col gap-3">
-    <legend class="mb-1 text-xs font-medium text-fg-secondary uppercase">
-      {t('options.memory')} · {t('options.needsReload')}
-    </legend>
-    <div class="flex flex-col gap-2">
-      <span class="text-sm text-fg">{t('options.contextLength')}</span>
-      <SegmentedControl
-        label={t('options.contextLength')}
-        options={contextChoices.map((c) => ({
-          value: String(c),
-          label:
-            c === model?.contextLength && !CONTEXT_STEPS.includes(c)
-              ? t('options.modelMax', { size: formatContext(c) })
-              : formatContext(c)
-        }))}
-        value={String(draft.contextLength)}
-        onValueChange={(v) => (draft = { ...draft, contextLength: Number(v) })}
-        class="self-start"
-      />
-      {#if estimate}
-        <p class="flex items-center gap-2 text-xs text-fg-secondary" data-testid="memory-estimate">
-          {t('options.estimate', { size: formatBytes(estimate.totalBytes) })}
-          <RatingBadge rating={estimate.rating} approximate={estimate.isApproximate} />
-        </p>
-      {/if}
+  {#if external}
+    <p
+      class="rounded-md bg-surface px-3 py-2 text-sm text-fg-secondary"
+      data-testid="external-note"
+    >
+      {t('options.externalNotice', { provider: providerName })}
+    </p>
+  {:else}
+    <div class="flex justify-end">
+      <Button size="sm" disabled={!model} onclick={saveDefault}>{t('options.saveDefault')}</Button>
     </div>
 
-    <button
-      type="button"
-      aria-expanded={advanced}
-      onclick={() => (advanced = !advanced)}
-      class="inline-flex w-fit items-center gap-1 text-sm text-fg-secondary hover:text-fg"
-    >
-      <ChevronRight
-        class={cn(
-          'size-3.5 transition-transform duration-(--dur-fast) ease-standard',
-          advanced && 'rotate-90'
-        )}
-        aria-hidden="true"
-      />
-      {t('options.advanced')}
-    </button>
-    {#if advanced}
+    <fieldset class="flex flex-col gap-3">
+      <legend class="mb-1 text-xs font-medium text-fg-secondary uppercase">
+        {t('options.memory')} · {t('options.needsReload')}
+      </legend>
       <div class="flex flex-col gap-2">
-        <div class="flex items-center gap-3 text-sm text-fg">
-          <span class="w-28 shrink-0">{t('options.gpuLayers')}</span>
-          <Switch
-            label={t('options.gpuAll')}
-            checked={draft.gpuLayers === 'all'}
-            onCheckedChange={(on) => (draft = { ...draft, gpuLayers: on ? 'all' : 99 })}
-          />
-          <span class="text-xs text-fg-secondary">{t('options.gpuAll')}</span>
-          {#if draft.gpuLayers !== 'all'}
+        <span class="text-sm text-fg">{t('options.contextLength')}</span>
+        <SegmentedControl
+          label={t('options.contextLength')}
+          options={contextChoices.map((c) => ({
+            value: String(c),
+            label:
+              c === model?.contextLength && !CONTEXT_STEPS.includes(c)
+                ? t('options.modelMax', { size: formatContext(c) })
+                : formatContext(c)
+          }))}
+          value={String(draft.contextLength)}
+          onValueChange={(v) => (draft = { ...draft, contextLength: Number(v) })}
+          class="self-start"
+        />
+        {#if estimate}
+          <p
+            class="flex items-center gap-2 text-xs text-fg-secondary"
+            data-testid="memory-estimate"
+          >
+            {t('options.estimate', { size: formatBytes(estimate.totalBytes) })}
+            <RatingBadge rating={estimate.rating} approximate={estimate.isApproximate} />
+          </p>
+        {/if}
+      </div>
+
+      <button
+        type="button"
+        aria-expanded={advanced}
+        onclick={() => (advanced = !advanced)}
+        class="inline-flex w-fit items-center gap-1 text-sm text-fg-secondary hover:text-fg"
+      >
+        <ChevronRight
+          class={cn(
+            'size-3.5 transition-transform duration-(--dur-fast) ease-standard',
+            advanced && 'rotate-90'
+          )}
+          aria-hidden="true"
+        />
+        {t('options.advanced')}
+      </button>
+      {#if advanced}
+        <div class="flex flex-col gap-2">
+          <div class="flex items-center gap-3 text-sm text-fg">
+            <span class="w-28 shrink-0">{t('options.gpuLayers')}</span>
+            <Switch
+              label={t('options.gpuAll')}
+              checked={draft.gpuLayers === 'all'}
+              onCheckedChange={(on) => (draft = { ...draft, gpuLayers: on ? 'all' : 99 })}
+            />
+            <span class="text-xs text-fg-secondary">{t('options.gpuAll')}</span>
+            {#if draft.gpuLayers !== 'all'}
+              <input
+                type="number"
+                min="0"
+                step="1"
+                aria-label={t('options.gpuLayers')}
+                value={draft.gpuLayers}
+                onchange={(e) =>
+                  (draft = {
+                    ...draft,
+                    gpuLayers: Math.max(0, Math.round(e.currentTarget.valueAsNumber || 0))
+                  })}
+                class="h-(--control-h-sm) w-24 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums"
+              />
+            {/if}
+          </div>
+          <div class="flex items-center gap-3 text-sm text-fg">
+            <span class="w-28 shrink-0">{t('options.flashAttention')}</span>
+            <Select
+              label={t('options.flashAttention')}
+              options={flashOptions}
+              value={draft.flashAttention}
+              onValueChange={(v) => (draft = { ...draft, flashAttention: v as FlashAttention })}
+              class="min-w-32"
+            />
+          </div>
+          <label class="flex items-center gap-3 text-sm text-fg">
+            <span class="w-28 shrink-0">{t('options.threads')}</span>
             <input
               type="number"
               min="0"
               step="1"
-              aria-label={t('options.gpuLayers')}
-              value={draft.gpuLayers}
+              placeholder={t('options.threadsAuto')}
+              value={draft.threads ?? ''}
               onchange={(e) =>
-                (draft = {
-                  ...draft,
-                  gpuLayers: Math.max(0, Math.round(e.currentTarget.valueAsNumber || 0))
-                })}
-              class="h-(--control-h-sm) w-24 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums"
+                (draft = { ...draft, threads: optionalNumber(e.currentTarget.value) })}
+              class="h-(--control-h-sm) w-32 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums placeholder:text-fg-secondary"
             />
-          {/if}
+          </label>
+          <label class="flex items-center gap-3 text-sm text-fg">
+            <span class="w-28 shrink-0">{t('options.batchSize')}</span>
+            <input
+              type="number"
+              min="0"
+              step="1"
+              placeholder={t('options.batchAuto')}
+              value={draft.batchSize ?? ''}
+              onchange={(e) =>
+                (draft = { ...draft, batchSize: optionalNumber(e.currentTarget.value) })}
+              class="h-(--control-h-sm) w-32 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums placeholder:text-fg-secondary"
+            />
+          </label>
         </div>
-        <div class="flex items-center gap-3 text-sm text-fg">
-          <span class="w-28 shrink-0">{t('options.flashAttention')}</span>
-          <Select
-            label={t('options.flashAttention')}
-            options={flashOptions}
-            value={draft.flashAttention}
-            onValueChange={(v) => (draft = { ...draft, flashAttention: v as FlashAttention })}
-            class="min-w-32"
-          />
-        </div>
-        <label class="flex items-center gap-3 text-sm text-fg">
-          <span class="w-28 shrink-0">{t('options.threads')}</span>
-          <input
-            type="number"
-            min="0"
-            step="1"
-            placeholder={t('options.threadsAuto')}
-            value={draft.threads ?? ''}
-            onchange={(e) => (draft = { ...draft, threads: optionalNumber(e.currentTarget.value) })}
-            class="h-(--control-h-sm) w-32 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums placeholder:text-fg-secondary"
-          />
-        </label>
-        <label class="flex items-center gap-3 text-sm text-fg">
-          <span class="w-28 shrink-0">{t('options.batchSize')}</span>
-          <input
-            type="number"
-            min="0"
-            step="1"
-            placeholder={t('options.batchAuto')}
-            value={draft.batchSize ?? ''}
-            onchange={(e) =>
-              (draft = { ...draft, batchSize: optionalNumber(e.currentTarget.value) })}
-            class="h-(--control-h-sm) w-32 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums placeholder:text-fg-secondary"
-          />
-        </label>
-      </div>
-    {/if}
+      {/if}
 
-    {#if dirty}
-      <div class="flex items-center gap-3 rounded-md bg-accent-subtle px-3 py-2" role="status">
-        <p class="flex-1 text-sm text-fg">
-          {t('options.reloadNotice', { seconds: reloadSeconds })}
-        </p>
-        <Button variant="primary" size="sm" disabled={applying || !chats.modelId} onclick={apply}>
-          {applying ? t('options.applying') : t('options.apply')}
-        </Button>
-      </div>
-    {/if}
-  </fieldset>
+      {#if dirty}
+        <div class="flex items-center gap-3 rounded-md bg-accent-subtle px-3 py-2" role="status">
+          <p class="flex-1 text-sm text-fg">
+            {t('options.reloadNotice', { seconds: reloadSeconds })}
+          </p>
+          <Button variant="primary" size="sm" disabled={applying || !chats.modelId} onclick={apply}>
+            {applying ? t('options.applying') : t('options.apply')}
+          </Button>
+        </div>
+      {/if}
+    </fieldset>
+  {/if}
 </div>

@@ -86,8 +86,10 @@ pub struct Chat {
     pub id: String,
     /// Title (first user message truncated to 50 characters).
     pub title: String,
-    /// Installed model used by this chat.
+    /// Model used by this chat: an installed model id, or the model name on `provider_id`.
     pub model_id: Option<String>,
+    /// External provider serving `model_id`; `None` means Nido's own runtime.
+    pub provider_id: Option<String>,
     /// Per-chat generation overrides.
     pub options_override: Option<OptionsPatch>,
     /// Creation time (unix ms).

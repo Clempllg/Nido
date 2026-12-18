@@ -12,6 +12,7 @@ pub mod hardware;
 pub mod ids;
 pub mod models;
 pub mod options;
+pub mod provider;
 pub mod runtime;
 pub mod secrets;
 pub mod settings;

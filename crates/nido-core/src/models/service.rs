@@ -4,7 +4,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use super::{DiskUsage, InstalledModel, InstalledRecord};
+use super::import::{scan_stores, FoundModel, ImportError, StoreRoots};
+use super::{
+    DiskUsage, ImportCandidate, ImportResult, ImportScan, InstalledModel, InstalledRecord,
+};
 use crate::error::{AppError, ErrorCode};
 use crate::estimate::{estimate, EstimateEnv, EstimateInput, KvCacheType};
 use crate::storage::{installed_models_repo, Database, StorageError};
@@ -63,6 +66,9 @@ pub enum ModelsError {
     /// A background task failed.
     #[error("task failed: {0}")]
     Task(String),
+    /// Import of something the last scan did not list.
+    #[error(transparent)]
+    Import(#[from] ImportError),
 }
 
 impl From<ModelsError> for AppError {
@@ -73,6 +79,9 @@ impl From<ModelsError> for AppError {
             ModelsError::Storage(e) => AppError::from(e),
             ModelsError::Io(_) => AppError::new(ErrorCode::Io, "File operation failed"),
             ModelsError::Task(_) => AppError::new(ErrorCode::Unknown, "Background task failed"),
+            ModelsError::Import(_) => {
+                AppError::new(ErrorCode::InvalidInput, "Scan again before importing")
+            }
         }
         .with_details(details)
     }
@@ -86,6 +95,8 @@ pub struct ModelsService {
     /// Whether each model has a thinking switch, by model id (reading the chat template means
     /// parsing the whole GGUF header, so it is done once per model and session).
     thinking: Arc<Mutex<HashMap<String, bool>>>,
+    /// Models found by the last scan, by key: only these can be imported.
+    scanned: Arc<Mutex<HashMap<String, FoundModel>>>,
 }
 
 impl ModelsService {
@@ -100,6 +111,7 @@ impl ModelsService {
             db,
             disk_space,
             thinking: Arc::default(),
+            scanned: Arc::default(),
         }
     }
 
@@ -172,6 +184,121 @@ impl ModelsService {
             .collect())
     }
 
+    /// Scans the known stores (and `roots.custom`) for GGUF files that could be imported. The
+    /// result is remembered: [`Self::import`] only accepts keys from the latest scan.
+    pub async fn scan_importable(
+        &self,
+        roots: StoreRoots,
+        env: Option<EstimateEnv>,
+        context_length: u32,
+    ) -> Result<ImportScan, ModelsError> {
+        let (report, registered) = self
+            .blocking(move |db| {
+                let report = scan_stores(&roots);
+                let registered: Vec<std::path::PathBuf> = installed_models_repo::list(db)?
+                    .iter()
+                    .flat_map(|r| r.files.iter().map(|f| real_path(&f.path)))
+                    .collect();
+                Ok((report, registered))
+            })
+            .await?;
+        let candidates = report
+            .found
+            .iter()
+            .map(|m| {
+                let rating = env.as_ref().and_then(|env| {
+                    estimate(
+                        &EstimateInput {
+                            metadata: &m.metadata,
+                            weights_bytes: m.total_bytes,
+                            context_length,
+                            kv_cache_type: KvCacheType::F16,
+                            is_approximate: false,
+                        },
+                        env,
+                    )
+                    .ok()
+                    .map(|e| e.rating)
+                });
+                ImportCandidate {
+                    key: m.key.clone(),
+                    source: m.source,
+                    display_name: m.display_name.clone(),
+                    repo_id: m.repo_id.clone(),
+                    quant: m.quant.clone(),
+                    part_count: u32::try_from(m.files.len()).unwrap_or(u32::MAX),
+                    total_bytes: m.total_bytes,
+                    architecture: m.metadata.architecture.clone(),
+                    size_label: m.metadata.size_label.clone(),
+                    context_length: m.metadata.context_length,
+                    rating,
+                    already_imported: registered.contains(&real_path(&m.key)),
+                }
+            })
+            .collect();
+        if let Ok(mut scanned) = self.scanned.lock() {
+            *scanned = report
+                .found
+                .into_iter()
+                .map(|m| (m.key.clone(), m))
+                .collect();
+        }
+        Ok(ImportScan {
+            candidates,
+            skipped: u32::try_from(report.skipped).unwrap_or(u32::MAX),
+        })
+    }
+
+    /// Registers models found by the last scan, in place: nothing is copied or moved. Files
+    /// that vanished since the scan are skipped.
+    pub async fn import(&self, keys: Vec<String>) -> Result<ImportResult, ModelsError> {
+        let found: Vec<FoundModel> = {
+            let scanned = self
+                .scanned
+                .lock()
+                .map_err(|_| ModelsError::Task("lock poisoned".into()))?;
+            keys.iter()
+                .map(|k| {
+                    scanned
+                        .get(k)
+                        .cloned()
+                        .ok_or_else(|| ImportError::UnknownCandidate(k.clone()))
+                })
+                .collect::<Result<_, _>>()?
+        };
+        self.blocking(move |db| {
+            let mut imported = Vec::new();
+            for m in found {
+                let intact = m
+                    .files
+                    .iter()
+                    .all(|f| std::fs::metadata(&f.path).is_ok_and(|md| md.len() == f.size));
+                if !intact {
+                    continue;
+                }
+                installed_models_repo::upsert(
+                    db,
+                    &InstalledRecord {
+                        id: m.id.clone(),
+                        repo_id: m.repo_id,
+                        quant: m.quant,
+                        display_name: m.display_name,
+                        files: m.files,
+                        total_bytes: m.total_bytes,
+                        metadata: m.metadata,
+                        available: true,
+                        installed_at: crate::ids::now_ms(),
+                        last_used_at: None,
+                        source: m.source,
+                    },
+                )?;
+                imported.push(m.id);
+            }
+            Ok(ImportResult { imported })
+        })
+        .await
+    }
+
     /// Reads one installed model record.
     pub async fn get(&self, id: &str) -> Result<InstalledRecord, ModelsError> {
         let key = id.to_string();
@@ -191,13 +318,18 @@ impl ModelsService {
             .ok_or_else(|| ModelsError::NotFound(id.to_string()))
     }
 
-    /// Deletes a model: its files, then its row. Empty parent folders are removed up to (not
+    /// Deletes a model: its files, then its row. Imported models (any source but `nido`) are
+    /// only unregistered: their files belong to another application and are never touched. Empty parent folders are removed up to (not
     /// including) `models_dir`. Missing files are ignored.
     pub async fn delete(&self, id: &str, models_dir: &Path) -> Result<(), ModelsError> {
         let record = self.get(id).await?;
         let models_dir = models_dir.to_path_buf();
         let key = id.to_string();
         self.blocking(move |db| {
+            if record.source.is_imported() {
+                installed_models_repo::delete(db, &key)?;
+                return Ok(());
+            }
             for f in &record.files {
                 let path = Path::new(&f.path);
                 match std::fs::remove_file(path) {
@@ -262,6 +394,11 @@ impl ModelsService {
     }
 }
 
+/// Canonical form of a path for comparisons (the path itself when it cannot be resolved).
+fn real_path(path: &str) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path))
+}
+
 /// Cached "has a thinking switch" answer for a model (reads the file once).
 fn thinking_support(cache: &Mutex<HashMap<String, bool>>, record: &InstalledRecord) -> bool {
     if let Some(known) = cache.lock().ok().and_then(|c| c.get(&record.id).copied()) {
@@ -312,6 +449,7 @@ fn to_dto(
         last_used_at: r.last_used_at,
         rating,
         supports_thinking,
+        source: r.source,
     }
 }
 
@@ -475,5 +613,63 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let s = system_disk_space(&tmp.path().join("not/yet/created")).unwrap();
         assert!(s.total >= s.free && s.total > 0);
+    }
+
+    fn tiny_gguf() -> Vec<u8> {
+        use crate::gguf::test_util::{GgufBuilder, V};
+        GgufBuilder::new(3)
+            .kv("general.architecture", V::Str("llama".into()))
+            .kv("llama.block_count", V::U32(2))
+            .kv("llama.embedding_length", V::U32(64))
+            .kv("llama.attention.head_count", V::U32(4))
+            .build()
+    }
+
+    #[tokio::test]
+    async fn import_registers_in_place_and_delete_only_unregisters() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp.path().join("store");
+        let file = store.join("pub/repo/m-Q4_K_M.gguf");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, tiny_gguf()).unwrap();
+        let models_dir = tmp.path().join("nido-models");
+        std::fs::create_dir_all(&models_dir).unwrap();
+        let (svc, db) = service();
+
+        let roots = StoreRoots {
+            custom: Some(store.clone()),
+            ..StoreRoots::default()
+        };
+        let scan = svc
+            .scan_importable(roots.clone(), None, 4096)
+            .await
+            .unwrap();
+        assert_eq!(scan.candidates.len(), 1);
+        assert!(!scan.candidates[0].already_imported);
+        let key = scan.candidates[0].key.clone();
+        assert!(svc.import(vec!["/etc/passwd".into()]).await.is_err());
+
+        let result = svc.import(vec![key]).await.unwrap();
+        let id = result.imported[0].clone();
+        let record = svc.get(&id).await.unwrap();
+        assert!(record.source.is_imported());
+        assert_eq!(
+            record.files[0].path,
+            file.to_string_lossy(),
+            "registered in place"
+        );
+        assert_eq!(
+            std::fs::read_dir(&models_dir).unwrap().count(),
+            0,
+            "nothing is copied into the models folder"
+        );
+        let again = svc.scan_importable(roots, None, 4096).await.unwrap();
+        assert!(again.candidates[0].already_imported);
+
+        // Even when the models folder contains the files, deleting must not remove them.
+        svc.delete(&id, &store).await.unwrap();
+        assert!(file.exists(), "imported files are never deleted");
+        assert!(matches!(svc.get(&id).await, Err(ModelsError::NotFound(_))));
+        assert!(installed_models_repo::get(&db, &id).unwrap().is_none());
     }
 }

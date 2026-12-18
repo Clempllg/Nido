@@ -26,6 +26,9 @@ pub struct ChatRequest {
     pub messages: Vec<ChatMessage>,
     /// Resolved generation options.
     pub options: GenerationOptions,
+    /// Model name for external providers (Ollama, OpenAI-compatible servers). `None` targets
+    /// Nido's own llama-server, which serves a single model and needs no name.
+    pub model: Option<String>,
 }
 
 impl ChatRequest {
@@ -54,8 +57,18 @@ impl ChatRequest {
         if let Some(max) = o.max_tokens {
             body["max_tokens"] = json!(max);
         }
-        if let Some(thinking) = o.thinking {
-            body["chat_template_kwargs"] = json!({ "enable_thinking": thinking });
+        match &self.model {
+            None => {
+                if let Some(thinking) = o.thinking {
+                    body["chat_template_kwargs"] = json!({ "enable_thinking": thinking });
+                }
+            }
+            Some(model) => {
+                // External servers: name the model and ask for token usage in the last chunk.
+                // Load-time options and the thinking switch belong to Nido's runtime only.
+                body["model"] = json!(model);
+                body["stream_options"] = json!({ "include_usage": true });
+            }
         }
         body
     }
@@ -86,6 +99,8 @@ pub struct ChatStream {
     deltas: u32,
     first_delta: Option<Instant>,
     last_timings: Option<super::sse::Timings>,
+    completion_tokens: Option<u32>,
+    last_delta: Option<Instant>,
 }
 
 impl ChatStream {
@@ -95,13 +110,25 @@ impl ChatStream {
         endpoint: &Endpoint,
         request: &ChatRequest,
     ) -> Result<Self, RuntimeError> {
-        let response = client
+        let mut post = client
             .post(format!("{}/v1/chat/completions", endpoint.base_url))
-            .bearer_auth(&endpoint.api_key)
-            .json(&request.body())
-            .send()
-            .await
-            .map_err(|e| RuntimeError::Generation(e.to_string()))?;
+            .json(&request.body());
+        if !endpoint.api_key.is_empty() {
+            post = post.bearer_auth(&endpoint.api_key);
+        }
+        let response = post.send().await.map_err(|e| {
+            if e.is_connect() || e.is_timeout() {
+                RuntimeError::ProviderUnreachable(e.to_string())
+            } else {
+                RuntimeError::Generation(e.to_string())
+            }
+        })?;
+        if matches!(response.status().as_u16(), 401 | 403) {
+            return Err(RuntimeError::ProviderUnauthorized(format!(
+                "HTTP {}",
+                response.status()
+            )));
+        }
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
@@ -118,6 +145,8 @@ impl ChatStream {
             deltas: 0,
             first_delta: None,
             last_timings: None,
+            completion_tokens: None,
+            last_delta: None,
         })
     }
 
@@ -160,14 +189,20 @@ impl ChatStream {
                 content,
                 reasoning,
                 timings,
+                completion_tokens,
                 ..
             }) => {
                 if let Some(t) = timings {
                     self.last_timings = Some(t);
                 }
+                if completion_tokens.is_some() {
+                    self.completion_tokens = completion_tokens;
+                }
                 for (text, is_reasoning) in [(reasoning, true), (content, false)] {
                     if let Some(text) = text {
-                        self.first_delta.get_or_insert_with(Instant::now);
+                        let now = Instant::now();
+                        self.first_delta.get_or_insert(now);
+                        self.last_delta = Some(now);
                         self.deltas += 1;
                         self.queue.push_back(if is_reasoning {
                             StreamItem::Reasoning(text)
@@ -184,13 +219,21 @@ impl ChatStream {
     fn finish(&mut self) {
         self.finished = true;
         let timings = self.last_timings;
-        let token_count = timings.and_then(|t| t.predicted_n).or(Some(self.deltas));
+        let token_count = timings
+            .and_then(|t| t.predicted_n)
+            .or(self.completion_tokens)
+            .or(Some(self.deltas));
         let tps = timings
             .and_then(|t| t.predicted_per_second)
             .map(|v| v as f32)
             .or_else(|| {
-                let secs = self.first_delta?.elapsed().as_secs_f32();
-                (secs > 0.0).then(|| self.deltas as f32 / secs)
+                // Servers without timings: tokens over the span the text was streamed in.
+                let span = self
+                    .last_delta?
+                    .duration_since(self.first_delta?)
+                    .as_secs_f32();
+                let tokens = self.completion_tokens.unwrap_or(self.deltas);
+                (span > 0.0 && tokens > 1).then(|| (tokens - 1) as f32 / span)
             });
         self.queue.push_back(StreamItem::Done {
             tokens_per_second: tps,
@@ -218,6 +261,7 @@ mod tests {
                 content: "hi".into(),
             }],
             options,
+            model: None,
         };
         let b = req.body();
         assert_eq!(b["stream"], true);
@@ -230,10 +274,27 @@ mod tests {
     }
 
     #[test]
+    fn external_requests_name_the_model_and_skip_template_kwargs() {
+        let req = ChatRequest {
+            messages: vec![],
+            options: GenerationOptions {
+                thinking: Some(true),
+                ..GenerationOptions::default()
+            },
+            model: Some("llama3.2:3b".into()),
+        };
+        let b = req.body();
+        assert_eq!(b["model"], "llama3.2:3b");
+        assert_eq!(b["stream_options"]["include_usage"], true);
+        assert!(b.get("chat_template_kwargs").is_none());
+    }
+
+    #[test]
     fn optional_fields_are_omitted_by_default() {
         let req = ChatRequest {
             messages: vec![],
             options: GenerationOptions::default(),
+            model: None,
         };
         let b = req.body();
         assert!(b.get("seed").is_none());

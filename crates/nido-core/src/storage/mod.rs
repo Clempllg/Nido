@@ -7,6 +7,7 @@ pub mod installed_models_repo;
 pub mod messages_repo;
 mod migrations;
 pub mod model_defaults_repo;
+pub mod providers_repo;
 pub mod settings_repo;
 
 use std::path::Path;

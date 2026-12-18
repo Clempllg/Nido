@@ -117,6 +117,78 @@ impl SecretStore for MemoryStore {
     }
 }
 
+/// Keychain account holding the API key of an external provider.
+pub fn provider_account(provider_id: &str) -> String {
+    format!("provider-{provider_id}")
+}
+
+/// Per-provider secrets (optional API keys of external model providers).
+pub trait ProviderSecrets: Send + Sync {
+    /// Reads the key of a provider, `None` when none is stored.
+    fn get(&self, provider_id: &str) -> Result<Option<String>, SecretError>;
+    /// Stores (replacing) the key of a provider.
+    fn set(&self, provider_id: &str, secret: &str) -> Result<(), SecretError>;
+    /// Removes the key of a provider; removing a missing key is not an error.
+    fn delete(&self, provider_id: &str) -> Result<(), SecretError>;
+}
+
+/// Provider keys in the macOS Keychain, one entry per provider.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct KeychainProviderSecrets;
+
+impl KeychainProviderSecrets {
+    fn store(provider_id: &str) -> KeychainStore {
+        KeychainStore::new(KEYCHAIN_SERVICE, &provider_account(provider_id))
+    }
+}
+
+impl ProviderSecrets for KeychainProviderSecrets {
+    fn get(&self, provider_id: &str) -> Result<Option<String>, SecretError> {
+        Self::store(provider_id).get()
+    }
+
+    fn set(&self, provider_id: &str, secret: &str) -> Result<(), SecretError> {
+        Self::store(provider_id).set(secret)
+    }
+
+    fn delete(&self, provider_id: &str) -> Result<(), SecretError> {
+        Self::store(provider_id).delete()
+    }
+}
+
+/// In-memory provider keys for tests.
+#[derive(Default)]
+pub struct MemoryProviderSecrets {
+    values: Mutex<std::collections::HashMap<String, String>>,
+}
+
+impl ProviderSecrets for MemoryProviderSecrets {
+    fn get(&self, provider_id: &str) -> Result<Option<String>, SecretError> {
+        Ok(self
+            .values
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(provider_id)
+            .cloned())
+    }
+
+    fn set(&self, provider_id: &str, secret: &str) -> Result<(), SecretError> {
+        self.values
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(provider_id.to_string(), secret.to_string());
+        Ok(())
+    }
+
+    fn delete(&self, provider_id: &str) -> Result<(), SecretError> {
+        self.values
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(provider_id);
+        Ok(())
+    }
+}
+
 /// Normalizes user input: trims whitespace; an empty token means "remove".
 pub fn normalize_token(input: Option<&str>) -> Option<String> {
     input

@@ -58,6 +58,7 @@ fn record(id: &str, path: &PathBuf, name: &str) -> InstalledRecord {
         available: true,
         installed_at: 1,
         last_used_at: None,
+        source: nido_core::models::ModelSource::Nido,
     }
 }
 
@@ -127,7 +128,17 @@ async fn real_llama_server_end_to_end() {
                 .with_pid_file(pid_file.clone());
         let runtime = Runtime::new(Arc::new(launcher), RuntimeConfig::default());
         let settings = Arc::new(SettingsService::new(Arc::clone(&db), dir.path()));
-        ChatService::new(Arc::clone(&db), runtime, ModelsService::new(db), settings)
+        let providers = nido_core::provider::ProviderService::new(
+            Arc::clone(&db),
+            Arc::new(nido_core::secrets::MemoryProviderSecrets::default()),
+        );
+        ChatService::new(
+            Arc::clone(&db),
+            runtime,
+            ModelsService::new(db),
+            settings,
+            providers,
+        )
     };
     let db = Arc::new(Database::open(&db_path).unwrap());
     installed_models_repo::upsert(&db, &record(a, &a_path, "Qwen2.5 0.5B")).unwrap();
@@ -137,7 +148,7 @@ async fn real_llama_server_end_to_end() {
 
     // 1. Load.
     let t = Instant::now();
-    let chat = service.create_chat(Some(a.into())).await.unwrap();
+    let chat = service.create_chat(Some(a.into()), None).await.unwrap();
     service
         .load_model(
             a,
@@ -225,7 +236,7 @@ async fn real_llama_server_end_to_end() {
 
     // 4. Switch model mid-chat: divider, previous server gone.
     let divider = service
-        .set_chat_model(&chat.id, b)
+        .set_chat_model(&chat.id, b, None)
         .await
         .unwrap()
         .expect("divider");

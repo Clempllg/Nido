@@ -7,6 +7,7 @@
   import { t } from '#lib/i18n/t';
   import { chats } from '#lib/stores/chats.svelte';
   import { models } from '#lib/stores/models.svelte';
+  import { providers } from '#lib/stores/providers.svelte';
   import { runtime } from '#lib/stores/runtime.svelte';
   import { search } from '#lib/stores/search.svelte';
   import { ui } from '#lib/stores/ui.svelte';
@@ -34,24 +35,40 @@
   const stored = $derived(chats.stored);
   const live = $derived(chats.live);
   const empty = $derived(stored.length === 0 && !live);
-  const model = $derived(models.items.find((m) => m.id === chat?.modelId));
-  const modelName = $derived(model?.displayName ?? '');
+  const provider = $derived(providers.find(chat?.providerId));
+  const external = $derived(!!chat?.providerId);
+  const model = $derived(external ? undefined : models.items.find((m) => m.id === chat?.modelId));
+  const modelName = $derived(external ? (chat?.modelId ?? '') : (model?.displayName ?? ''));
   const title = $derived(chat?.title || t('chat.untitled'));
   const crashed = $derived(
-    runtime.state.kind === 'error' && runtime.state.modelId === chat?.modelId
+    !external && runtime.state.kind === 'error' && runtime.state.modelId === chat?.modelId
   );
-  const ready = $derived(runtime.isReady && runtime.activeModel === chat?.modelId);
-  const loadingThis = $derived(runtime.isLoading && runtime.activeModel === chat?.modelId);
-  const missing = $derived(!!chat?.modelId && models.loaded && !model);
+  // A provider's server is its own business: the chat can send as long as the provider exists
+  // and is turned on. Connection problems surface when sending.
+  const providerGone = $derived(external && providers.loaded && !provider);
+  const providerOff = $derived(external && !!provider && !provider.enabled);
+  const ready = $derived(
+    external
+      ? !!chat?.modelId && !!provider?.enabled
+      : runtime.isReady && runtime.activeModel === chat?.modelId
+  );
+  const loadingThis = $derived(
+    !external && runtime.isLoading && runtime.activeModel === chat?.modelId
+  );
+  const missing = $derived(!external && !!chat?.modelId && models.loaded && !model);
   const disabledReason = $derived.by(() => {
     if (ready) return null;
+    if (providerGone) return t('chat.providerMissing');
+    if (providerOff) return t('chat.providerDisabled');
     if (!chat?.modelId) return t('chat.composer.noModel');
     if (missing) return t('chat.model.missing');
     if (loadingThis) return t('chat.composer.loading', { model: modelName });
     if (crashed) return t('chat.composer.crashed');
     return t('chat.composer.disabledReason');
   });
-  const canLoad = $derived(!!chat?.modelId && !!model?.available && !loadingThis && !ready);
+  const canLoad = $derived(
+    !external && !!chat?.modelId && !!model?.available && !loadingThis && !ready
+  );
   const menu: MenuItem[] = [
     { label: t('chat.header.rename'), icon: Pencil, onselect: startRename },
     { label: t('chat.header.export'), icon: Download, onselect: exportMarkdown },
@@ -172,6 +189,11 @@
     composer?.focus();
   }
 
+  async function selectExternal(providerId: string, modelId: string) {
+    await chats.selectProviderModel(providerId, modelId);
+    composer?.focus();
+  }
+
   async function exportMarkdown() {
     const path = await chats.exportMarkdown();
     if (path) ui.toast(t('chat.exported'), 'success');
@@ -222,7 +244,7 @@
   />
 {/snippet}
 
-{#if chat?.modelId && crashed}
+{#if chat?.modelId && crashed && !external}
   <RuntimeBanner modelId={chat.modelId} modelName={modelName || chat.modelId} />
 {/if}
 {#if search.open && search.query.trim() && chat}
@@ -279,7 +301,12 @@
           {/if}
         {/snippet}
         {#snippet controls()}
-          <ModelPicker modelId={chat?.modelId ?? null} onselect={select} />
+          <ModelPicker
+            modelId={chat?.modelId ?? null}
+            providerId={chat?.providerId ?? null}
+            onselect={select}
+            onselectProvider={selectExternal}
+          />
           <IconButton
             label={t('options.trigger')}
             size="sm"

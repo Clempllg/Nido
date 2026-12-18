@@ -14,9 +14,13 @@ id: string,
  */
 title: string, 
 /**
- * Installed model used by this chat.
+ * Model used by this chat: an installed model id, or the model name on `provider_id`.
  */
 modelId: string | null, 
+/**
+ * External provider serving `model_id`; `None` means Nido's own runtime.
+ */
+providerId: string | null, 
 /**
  * Per-chat generation overrides.
  */

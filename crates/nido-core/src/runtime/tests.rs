@@ -35,6 +35,7 @@ fn chat_request(text: &str) -> ChatRequest {
             content: text.into(),
         }],
         options: GenerationOptions::default(),
+        model: None,
     }
 }
 

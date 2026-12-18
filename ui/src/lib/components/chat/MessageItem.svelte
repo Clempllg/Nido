@@ -26,7 +26,18 @@
 
   const model = $derived(models.items.find((m) => m.id === message.modelId));
   const info = $derived.by(() => {
-    if (message.role !== 'assistant' || !model || !message.optionsSnapshot) return null;
+    if (message.role !== 'assistant' || !message.optionsSnapshot) return null;
+    // Models of an external provider have no quantization or size on record.
+    if (!model && chats.providerId && message.modelId) {
+      const ext = {
+        model: message.modelId,
+        preset: t(`options.presets.${presetOf(message.optionsSnapshot)}`)
+      };
+      return message.tokensPerSecond
+        ? t('chat.infoExternal', { ...ext, speed: Math.round(message.tokensPerSecond) })
+        : t('chat.infoExternalNoSpeed', ext);
+    }
+    if (!model) return null;
     const params = {
       model: model.displayName,
       quant: model.quant,

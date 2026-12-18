@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { t } from '#lib/i18n/t';
+  import { ui } from '#lib/stores/ui.svelte';
   import { PageHeader } from '../layout';
   import { Button, EmptyState } from '../ui';
 
@@ -21,6 +22,9 @@
     {#snippet action()}
       <Button variant="primary" onclick={() => goto(resolve('/marketplace/recommended'))}>
         {t('chat.noModels.cta')}
+      </Button>
+      <Button class="ml-2" onclick={() => ui.openSettings('providers')}>
+        {t('chat.noModels.connect')}
       </Button>
     {/snippet}
   </EmptyState>

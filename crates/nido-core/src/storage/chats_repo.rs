@@ -20,10 +20,11 @@ fn from_row(r: &Row<'_>) -> Result<Chat, rusqlite::Error> {
             .transpose()?,
         created_at: r.get(4)?,
         updated_at: r.get(5)?,
+        provider_id: r.get(6)?,
     })
 }
 
-const COLUMNS: &str = "id, title, model_id, options_override, created_at, updated_at";
+const COLUMNS: &str = "id, title, model_id, options_override, created_at, updated_at, provider_id";
 
 /// Inserts a chat.
 pub fn insert(db: &Database, chat: &Chat) -> Result<(), StorageError> {
@@ -33,15 +34,17 @@ pub fn insert(db: &Database, chat: &Chat) -> Result<(), StorageError> {
         .map(serde_json::to_string)
         .transpose()?;
     db.lock()?.execute(
-        "INSERT INTO chats (id, title, model_id, options_override, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO chats
+           (id, title, model_id, options_override, created_at, updated_at, provider_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             chat.id,
             chat.title,
             chat.model_id,
             over,
             chat.created_at,
-            chat.updated_at
+            chat.updated_at,
+            chat.provider_id
         ],
     )?;
     Ok(())
@@ -97,16 +100,17 @@ pub fn set_title(db: &Database, id: &str, title: &str) -> Result<bool, StorageEr
     )? > 0)
 }
 
-/// Sets the chat model and bumps `updated_at`.
+/// Sets the chat model and provider (`None` = Nido) and bumps `updated_at`.
 pub fn set_model(
     db: &Database,
     id: &str,
     model_id: Option<&str>,
+    provider_id: Option<&str>,
     now_ms: i64,
 ) -> Result<bool, StorageError> {
     Ok(db.lock()?.execute(
-        "UPDATE chats SET model_id = ?2, updated_at = ?3 WHERE id = ?1",
-        params![id, model_id, now_ms],
+        "UPDATE chats SET model_id = ?2, provider_id = ?3, updated_at = ?4 WHERE id = ?1",
+        params![id, model_id, provider_id, now_ms],
     )? > 0)
 }
 
@@ -158,6 +162,7 @@ mod tests {
             }),
             created_at: 1,
             updated_at: updated,
+            provider_id: None,
         }
     }
 

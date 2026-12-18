@@ -104,6 +104,7 @@ mod tests {
 
     fn chat(title: &str) -> Chat {
         Chat {
+            provider_id: None,
             id: "c".into(),
             title: title.into(),
             model_id: None,
