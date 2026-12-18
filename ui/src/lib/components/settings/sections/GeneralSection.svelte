@@ -62,3 +62,14 @@
     onCheckedChange={(v) => settings.update({ general: { launchAtLogin: v } })}
   />
 </SettingRow>
+
+<SettingRow
+  label={t('settings.general.continueGenerationInBackground')}
+  hint={t('settings.general.continueGenerationInBackgroundHint')}
+>
+  <Switch
+    checked={g.continueGenerationInBackground}
+    label={t('settings.general.continueGenerationInBackground')}
+    onCheckedChange={(v) => settings.update({ general: { continueGenerationInBackground: v } })}
+  />
+</SettingRow>

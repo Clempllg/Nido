@@ -72,6 +72,7 @@
   },
   "chat": {
     "untitled": "New chat",
+    "localGenerationBusy": "Another chat is using the local model. You can send a message when it finishes.",
     "greeting": "What can I help you with?",
     "noModels": {
       "title": "No models installed yet",
@@ -421,6 +422,8 @@
         "lastUsed": "Last used model",
         "default": "Default model"
       },
+      "continueGenerationInBackground": "Continue generation in background",
+      "continueGenerationInBackgroundHint": "Keep generating when you leave a chat.",
       "launchAtLogin": "Launch at login",
       "launchAtLoginHint": "Open Nido automatically when you log in to your Mac.",
       "defaultModelNoneInstalled": "No installed model"

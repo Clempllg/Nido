@@ -148,13 +148,28 @@ impl Runtime {
             return None;
         };
         let running = self.inner.running.lock().ok()?;
-        let r = running.as_ref()?;
+        let r = running
+            .as_ref()
+            .filter(|r| r.request.model_id == model_id)?;
         Some((model_id, r.handle.endpoint.clone()))
     }
 
     /// Opens a streaming chat completion on the ready server.
     pub async fn chat_stream(&self, request: &ChatRequest) -> Result<ChatStream, RuntimeError> {
         let (_, endpoint) = self.ready_endpoint().ok_or(RuntimeError::NotReady)?;
+        ChatStream::open(&self.inner.http, &endpoint, request).await
+    }
+
+    /// Opens a chat only if the expected model is still the ready server.
+    pub(crate) async fn chat_stream_for_model(
+        &self,
+        model_id: &str,
+        request: &ChatRequest,
+    ) -> Result<ChatStream, RuntimeError> {
+        let (_, endpoint) = self
+            .ready_endpoint()
+            .filter(|(loaded, _)| loaded == model_id)
+            .ok_or(RuntimeError::NotReady)?;
         ChatStream::open(&self.inner.http, &endpoint, request).await
     }
 

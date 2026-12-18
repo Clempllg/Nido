@@ -9,7 +9,7 @@ mod types;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::watch;
+use tokio::sync::{watch, Mutex as AsyncMutex};
 
 pub use types::{
     Chat, ChatSearchHit, ChatSummary, ChatWithMessages, GenerationEvent, Message, MessageRole,
@@ -45,7 +45,14 @@ struct Inner {
     settings: Arc<SettingsService>,
     providers: ProviderService,
     /// Stop signals of in-flight generations, by chat id.
-    active: Mutex<HashMap<String, watch::Sender<bool>>>,
+    active: Mutex<HashMap<String, ActiveGeneration>>,
+    /// Serialize generation setup with chat mutations that would invalidate its history.
+    setup: AsyncMutex<()>,
+}
+
+struct ActiveGeneration {
+    stop: watch::Sender<bool>,
+    local: bool,
 }
 
 /// Chat operations. Cheap to clone.
@@ -81,6 +88,7 @@ impl ChatService {
                 settings,
                 providers,
                 active: Mutex::new(HashMap::new()),
+                setup: AsyncMutex::new(()),
             }),
         }
     }
@@ -126,7 +134,6 @@ impl ChatService {
         model_id: Option<String>,
         provider_id: Option<String>,
     ) -> Result<Chat, AppError> {
-        self.prune_empty().await?;
         if let Some(provider) = &provider_id {
             self.inner.providers.get(provider).await?;
         }
@@ -227,6 +234,7 @@ impl ChatService {
 
     /// Deletes a chat and its messages, stopping its generation first.
     pub async fn delete_chat(&self, id: &str) -> Result<(), AppError> {
+        let _setup = self.inner.setup.lock().await;
         self.stop_generation(id);
         let key = id.to_string();
         self.db(move |db| chats_repo::delete(db, &key)).await?;
@@ -237,6 +245,16 @@ impl ChatService {
     /// divider message inserted into the history (none when the chat has no messages yet or
     /// neither the model nor the provider changed).
     pub async fn set_chat_model(
+        &self,
+        chat_id: &str,
+        model_id: &str,
+        provider_id: Option<String>,
+    ) -> Result<Option<Message>, AppError> {
+        let _setup = self.inner.setup.lock().await;
+        self.set_model(chat_id, model_id, provider_id).await
+    }
+
+    async fn set_model(
         &self,
         chat_id: &str,
         model_id: &str,
@@ -406,8 +424,8 @@ impl ChatService {
     /// Stops the generation of a chat, if any. The partial answer is kept.
     pub fn stop_generation(&self, chat_id: &str) {
         if let Ok(active) = self.inner.active.lock() {
-            if let Some(stop) = active.get(chat_id) {
-                let _ = stop.send(true);
+            if let Some(generation) = active.get(chat_id) {
+                let _ = generation.stop.send(true);
             }
         }
     }
@@ -433,18 +451,20 @@ impl ChatService {
         if content.is_empty() {
             return Err(AppError::new(ErrorCode::InvalidInput, "Empty message"));
         }
+        let _setup = self.inner.setup.lock().await;
         let chat = self.chat(chat_id).await?;
+        let epoch = self.inner.runtime.epoch();
         let model_id = chat
             .model_id
             .clone()
             .ok_or_else(|| AppError::new(ErrorCode::ModelLoadFailed, "No model selected"))?;
         if chat.provider_id.is_none() {
-            self.ensure_ready(&model_id)?;
+            self.ensure_local_available(&model_id)?;
         }
         let service = self.clone();
         let prepared = chat.clone();
         let model = model_id.clone();
-        self.start(chat, model_id, sink, async move {
+        self.start(chat, model_id, sink, epoch, async move {
             service.prepare(&prepared, &content, &model).await
         })
         .await
@@ -461,6 +481,7 @@ impl ChatService {
         provider_id: Option<String>,
         sink: GenerationSink,
     ) -> Result<String, AppError> {
+        let _setup = self.inner.setup.lock().await;
         let key = message_id.to_string();
         let target = self
             .db(move |db| messages_repo::get(db, &key))
@@ -488,28 +509,40 @@ impl ChatService {
                 chat.provider_id.clone(),
             ),
         };
+        let epoch = self.inner.runtime.epoch();
         if provider_id.is_none() {
-            self.ensure_ready(&model_id)?;
+            self.ensure_local_available(&model_id)?;
         }
         let (chat_id, mid) = (chat.id.clone(), target.id.clone());
         self.db(move |db| messages_repo::delete_from(db, &chat_id, &mid))
             .await?;
         if chat.model_id.as_deref() != Some(model_id.as_str()) || chat.provider_id != provider_id {
-            self.set_chat_model(&chat.id, &model_id, provider_id)
-                .await?;
+            self.set_model(&chat.id, &model_id, provider_id).await?;
         }
         let chat = self.chat(&chat.id).await?;
         let service = self.clone();
         let prepared = chat.clone();
         let model = model_id.clone();
-        self.start(chat, model_id, sink, async move {
+        self.start(chat, model_id, sink, epoch, async move {
             service.prepare_regeneration(&prepared, &model).await
         })
         .await
     }
 
-    /// Fails unless `model_id` is the loaded, ready model.
-    fn ensure_ready(&self, model_id: &str) -> Result<(), AppError> {
+    fn ensure_local_available(&self, model_id: &str) -> Result<(), AppError> {
+        if self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| task_error("lock poisoned"))?
+            .values()
+            .any(|generation| generation.local)
+        {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Another chat is using the local model",
+            ));
+        }
         let ready = matches!(
             self.inner.runtime.state(),
             RuntimeState::Ready { model_id: ref m, .. } if m == model_id
@@ -530,6 +563,7 @@ impl ChatService {
         chat: Chat,
         model_id: String,
         sink: GenerationSink,
+        epoch: watch::Receiver<u64>,
         prepare: F,
     ) -> Result<String, AppError>
     where
@@ -551,12 +585,16 @@ impl ChatService {
                     "This chat is already generating",
                 ));
             }
-            active.insert(chat_id.clone(), stop_tx);
+            active.insert(
+                chat_id.clone(),
+                ActiveGeneration {
+                    stop: stop_tx,
+                    local: chat.provider_id.is_none(),
+                },
+            );
         }
         match prepare.await {
             Ok((request, snapshot, assistant_id)) => {
-                let mut epoch = self.inner.runtime.epoch();
-                epoch.borrow_and_update();
                 sink(GenerationEvent::Started {
                     message_id: assistant_id.clone(),
                 });
@@ -782,24 +820,32 @@ impl Generation {
         if self.provider_id.is_some() {
             epoch = own_epoch;
         }
-        let opened = match &self.provider_id {
-            None => self
-                .service
-                .inner
-                .runtime
-                .chat_stream(&self.request)
-                .await
-                .map_err(AppError::from),
-            Some(id) => {
-                self.service
+        let open = async {
+            match &self.provider_id {
+                None => self
+                    .service
                     .inner
-                    .providers
-                    .open_chat(id, &self.request)
+                    .runtime
+                    .chat_stream_for_model(&self.model_id, &self.request)
                     .await
+                    .map_err(AppError::from),
+                Some(id) => {
+                    self.service
+                        .inner
+                        .providers
+                        .open_chat(id, &self.request)
+                        .await
+                }
             }
         };
+        let opened = tokio::select! {
+            biased;
+            _ = stop.changed() => Err(Outcome::Stopped),
+            _ = epoch.changed() => Err(self.interrupted()),
+            result = open => result.map_err(Outcome::Failed),
+        };
         let outcome = match opened {
-            Err(e) => Outcome::Failed(e),
+            Err(outcome) => outcome,
             Ok(mut stream) => loop {
                 tokio::select! {
                     biased;

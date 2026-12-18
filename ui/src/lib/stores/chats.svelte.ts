@@ -23,6 +23,7 @@ import {
 } from '#lib/api';
 import { errorMessage } from '#lib/i18n/errors';
 import { groupChats } from '#lib/utils/groupChats';
+import { settings } from './settings.svelte';
 import { runtime } from './runtime.svelte';
 import { ui } from './ui.svelte';
 
@@ -38,6 +39,12 @@ export type OptionsScope = 'chat' | 'model';
 
 /** How long the finished dot stays on the chat that is already open. */
 const FINISHED_DOT_MS = 4000;
+
+interface GenerationJob {
+  local: boolean;
+  ready: boolean;
+  stopping: boolean;
+}
 
 class ChatsStore {
   items = $state<ChatSummary[]>([]);
@@ -56,13 +63,22 @@ class ChatsStore {
    */
   unseen = $state<Record<string, true>>({});
 
+  #requestedId: string | null = null;
+  #openRequest = 0;
+  #reloadRequest = 0;
+  #opening: Promise<boolean> | null = null;
+  #badgeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  #generations = $state<Record<string, GenerationJob>>({});
+  localGenerating = $derived(Object.values(this.#generations).some((job) => job.local));
+
   currentId = $derived(this.current?.chat.id ?? null);
   /** Stored messages of the open chat (does not change while an answer streams). */
   stored = $derived<UiMessage[]>(this.current?.messages ?? []);
   /** The answer being streamed into the open chat, if any. */
-  live = $derived<UiMessage | null>(
-    this.current ? (this.streams[this.current.chat.id] ?? null) : null
-  );
+  live = $derived.by<UiMessage | null>(() => {
+    const live = this.currentId ? this.streams[this.currentId] : undefined;
+    return live && !this.stored.some((message) => message.id === live.id) ? live : null;
+  });
   messages = $derived.by<UiMessage[]>(() => {
     return this.live ? [...this.stored, this.live] : this.stored;
   });
@@ -71,7 +87,7 @@ class ChatsStore {
   /** External provider of the open chat; `null` means Nido's own runtime. */
   providerId = $derived(this.current?.chat.providerId ?? null);
   /** True while the open chat is generating. */
-  generating = $derived(this.current ? this.current.chat.id in this.streams : false);
+  generating = $derived(this.current ? this.current.chat.id in this.#generations : false);
 
   find(id: string): ChatSummary | undefined {
     return this.items.find((c) => c.id === id);
@@ -89,23 +105,36 @@ class ChatsStore {
   }
 
   /** Opens a chat. Resolves to false when it does not exist. */
-  async open(id: string): Promise<boolean> {
-    delete this.unseen[id];
-    if (this.current?.chat.id === id) return true;
-    this.current = null;
+  open(id: string): Promise<boolean> {
+    this.#clearBadge(id);
+    if (this.#requestedId !== id) this.close();
+    if (this.current?.chat.id === id) return Promise.resolve(true);
+    this.#requestedId = id;
+    const request = ++this.#openRequest;
     this.loadError = null;
-    try {
-      this.current = await getChat(id);
-      return true;
-    } catch (error) {
-      this.current = null;
-      this.loadError = error as AppError;
-      return false;
-    }
+    const opening = getChat(id).then(
+      (chat) => {
+        if (request !== this.#openRequest) return false;
+        this.current = chat;
+        return true;
+      },
+      (error: AppError) => {
+        if (request === this.#openRequest) this.loadError = error;
+        return false;
+      }
+    );
+    this.#opening = opening;
+    return opening;
   }
 
   close() {
+    const leaving = this.#requestedId;
+    this.#requestedId = null;
+    this.#openRequest++;
+    this.#opening = null;
     this.current = null;
+    this.loadError = null;
+    if (leaving && !settings.value.general.continueGenerationInBackground) void this.#stop(leaving);
   }
 
   async create(modelId?: string, providerId?: string | null): Promise<string | null> {
@@ -120,8 +149,13 @@ class ChatsStore {
 
   async #reload(id: string): Promise<void> {
     try {
+      if (this.#requestedId !== id) return;
+      const request = this.#openRequest;
+      const reload = ++this.#reloadRequest;
+      await this.#opening;
+      if (request !== this.#openRequest || this.current?.chat.id !== id) return;
       const fresh = await getChat(id);
-      if (this.current?.chat.id === id) this.current = fresh;
+      if (request === this.#openRequest && reload === this.#reloadRequest) this.current = fresh;
     } catch {
       /* the chat may have been deleted meanwhile */
     }
@@ -131,7 +165,15 @@ class ChatsStore {
   async send(content: string): Promise<boolean> {
     const chat = this.current?.chat;
     const text = content.trim();
-    if (!chat || !text || this.generating) return false;
+    if (
+      !chat ||
+      !text ||
+      this.#deleting.has(chat.id) ||
+      this.generating ||
+      (!chat.providerId && this.localGenerating)
+    )
+      return false;
+    this.#generations[chat.id] = { local: !chat.providerId, ready: false, stopping: false };
     const now = Date.now();
     const optimistic: Message = {
       id: `local-${now}`,
@@ -149,10 +191,12 @@ class ChatsStore {
     };
     this.current!.messages = [...this.current!.messages, optimistic];
     try {
-      await sendMessage(chat.id, text, (event) => this.#onEvent(chat.id, event));
+      await sendMessage(chat.id, text, (event) => this.#onEvent(chat.id, chat.modelId, event));
+      this.#readyToStop(chat.id);
       void this.refreshList();
       return true;
     } catch (error) {
+      delete this.#generations[chat.id];
       await this.#reload(chat.id);
       ui.toast(errorMessage(error as AppError), 'error');
       return false;
@@ -166,27 +210,35 @@ class ChatsStore {
   async regenerate(messageId: string, modelId?: string): Promise<boolean> {
     // `modelId` is always an installed (Nido) model: it moves an external chat back to Nido.
     const chat = this.current?.chat;
-    if (!chat || !this.current || this.generating) return false;
+    if (!chat || !this.current || this.#deleting.has(chat.id) || this.generating) return false;
     const at = this.current.messages.findIndex((m) => m.id === messageId);
     if (at < 0) return false;
-    if (modelId && (modelId !== chat.modelId || chat.providerId)) {
-      if (runtime.activeModel !== modelId || !runtime.isReady) {
-        if (!(await runtime.load(modelId))) return false;
-      }
-    }
+    const local = !!modelId || !chat.providerId;
+    if (local && this.localGenerating) return false;
+    this.#generations[chat.id] = { local, ready: false, stopping: false };
     try {
-      await regenerate(messageId, modelId ?? null, (event) => this.#onEvent(chat.id, event));
-      // The backend removed the old answer; show what is left while the new one streams.
-      if (this.current?.chat.id === chat.id) {
-        this.current.messages = this.current.messages.slice(0, at);
-        if (modelId) {
-          this.current.chat.modelId = modelId;
-          this.current.chat.providerId = null;
+      if (modelId && (modelId !== chat.modelId || chat.providerId)) {
+        if (runtime.activeModel !== modelId || !runtime.isReady) {
+          if (!(await runtime.load(modelId))) {
+            delete this.#generations[chat.id];
+            return false;
+          }
         }
       }
+      if (!this.#generations[chat.id] || this.#generations[chat.id].stopping) {
+        delete this.#generations[chat.id];
+        return false;
+      }
+      await regenerate(messageId, modelId ?? null, (event) =>
+        this.#onEvent(chat.id, modelId ?? chat.modelId, event)
+      );
+      this.#readyToStop(chat.id);
+      // Reload the replaced history and model divider even if the user revisited during setup.
+      await this.#reload(chat.id);
       void this.refreshList();
       return true;
     } catch (error) {
+      delete this.#generations[chat.id];
       await this.#reload(chat.id);
       ui.toast(errorMessage(error as AppError), 'error');
       return false;
@@ -206,7 +258,8 @@ class ChatsStore {
     }
   }
 
-  #onEvent(chatId: string, event: GenerationEvent) {
+  #onEvent(chatId: string, modelId: string | null, event: GenerationEvent) {
+    if (!this.#generations[chatId]) return;
     const live = this.streams[chatId];
     switch (event.kind) {
       case 'started':
@@ -216,7 +269,7 @@ class ChatsStore {
           role: 'assistant',
           content: '',
           reasoning: null,
-          modelId: this.current?.chat.modelId ?? null,
+          modelId,
           optionsSnapshot: null,
           tokensPerSecond: null,
           tokenCount: null,
@@ -242,10 +295,13 @@ class ChatsStore {
         break;
       case 'finished':
       case 'error':
-        if (event.kind === 'error') ui.toast(errorMessage(event.error), 'error');
+        if (event.kind === 'error' && !this.#deleting.has(chatId))
+          ui.toast(errorMessage(event.error), 'error');
         void this.#reload(chatId).then(() => {
+          if (!this.#generations[chatId]) return;
           delete this.streams[chatId];
-          this.#markFinished(chatId);
+          delete this.#generations[chatId];
+          if (!this.#deleting.has(chatId)) this.#markFinished(chatId);
           void this.refreshList();
         });
         break;
@@ -253,19 +309,47 @@ class ChatsStore {
   }
 
   #markFinished(chatId: string) {
+    this.#clearBadge(chatId);
     this.unseen[chatId] = true;
     // The chat being watched needs no lasting badge: the dot confirms it, then fades away.
     if (this.current?.chat.id === chatId) {
-      setTimeout(() => delete this.unseen[chatId], FINISHED_DOT_MS);
+      this.#badgeTimers.set(
+        chatId,
+        setTimeout(() => this.#clearBadge(chatId), FINISHED_DOT_MS)
+      );
     }
   }
 
+  #clearBadge(id: string) {
+    clearTimeout(this.#badgeTimers.get(id));
+    this.#badgeTimers.delete(id);
+    delete this.unseen[id];
+  }
+
   async stop(): Promise<void> {
-    const id = this.current?.chat.id;
-    if (!id || !this.generating) return;
+    if (this.currentId) await this.#stop(this.currentId);
+  }
+
+  async #stop(id: string): Promise<void> {
+    const job = this.#generations[id];
+    if (!job || job.stopping) return;
+    job.stopping = true;
+    if (job.ready) await this.#requestStop(id, job);
+  }
+
+  #readyToStop(id: string) {
+    const job = this.#generations[id];
+    if (!job) return;
+    job.ready = true;
+    if (job.stopping) void this.#requestStop(id, job);
+  }
+
+  async #requestStop(id: string, job: GenerationJob): Promise<void> {
     try {
       await stopGeneration(id);
     } catch (error) {
+      if (this.#generations[id] !== job) return;
+      job.stopping = false;
       ui.toast(errorMessage(error as AppError), 'error');
     }
   }
@@ -280,16 +364,24 @@ class ChatsStore {
     }
   }
 
+  #deleting = new Set<string>();
+
   async remove(id: string): Promise<boolean> {
+    if (this.#deleting.has(id)) return false;
+    this.#deleting.add(id);
     try {
       await deleteChat(id);
-      if (this.current?.chat.id === id) this.current = null;
       delete this.streams[id];
+      delete this.#generations[id];
+      this.#clearBadge(id);
+      if (this.#requestedId === id) this.close();
       await this.refreshList();
       return true;
     } catch (error) {
       ui.toast(errorMessage(error as AppError), 'error');
       return false;
+    } finally {
+      this.#deleting.delete(id);
     }
   }
 
@@ -314,7 +406,8 @@ class ChatsStore {
       ui.toast(errorMessage(error as AppError), 'error');
       return;
     }
-    if (runtime.activeModel !== modelId || loadOptions) await runtime.load(modelId, loadOptions);
+    if (this.currentId === chat.id && (runtime.activeModel !== modelId || loadOptions))
+      await runtime.load(modelId, loadOptions);
   }
 
   /**

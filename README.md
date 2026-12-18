@@ -54,7 +54,10 @@ otherwise.
   supported.
 - **Downloads**: resumable and pausable, with checksum verification.
 - **Local chat**: streaming answers, Markdown and code blocks, reasoning blocks, per-model
-  options, chat history and search.
+  options, chat history and search. Answers keep generating when you switch chats by default.
+  Change this in **Settings → General → Continue generation in background**. While a local
+  answer is running, another chat waits to use the local runtime and can still use an external
+  provider.
 - **Private by design**: no telemetry; your Hugging Face token (optional, for gated models)
   and any provider API key are stored in the macOS Keychain only. Connections to providers
   are off until you add one, and Nido warns when a provider is not on your Mac.

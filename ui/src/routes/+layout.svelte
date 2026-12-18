@@ -2,6 +2,7 @@
   import '../app.css';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
+  import { afterNavigate } from '$app/navigation';
   import { Tooltip } from 'bits-ui';
   import { isTauri, onMenuAction, setMenuState, setNativeTheme } from '#lib/api';
   import { errorMessage } from '#lib/i18n/errors';
@@ -27,6 +28,10 @@
 
   const spaceOf = (pathname: string) => pathname.split('/')[1] ?? '';
   const space = $derived(spaceOf(page.url.pathname));
+
+  afterNavigate(({ from, to }) => {
+    if (from?.route.id === '/chat/[id]' && to?.route.id !== '/chat/[id]') chats.close();
+  });
 
   settings.onError((error) => ui.toast(errorMessage(error), 'error'));
 
