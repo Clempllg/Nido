@@ -48,7 +48,7 @@
       placeholder={t('marketplace.explore.searchPlaceholder')}
       autocomplete="off"
       spellcheck="false"
-      class="h-9 w-full rounded-md border border-border bg-surface pr-9 pl-9 text-sm text-fg placeholder:text-fg-secondary [&::-webkit-search-cancel-button]:hidden"
+      class="h-9 w-full rounded-md border border-border bg-surface pr-9 pl-9 text-sm text-fg placeholder:text-fg-secondary focus:border-border-strong [&::-webkit-search-cancel-button]:hidden nido-bare-focus"
     />
     {#if explore.query}
       <IconButton

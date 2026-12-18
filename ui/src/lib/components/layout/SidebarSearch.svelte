@@ -51,7 +51,7 @@
       {onkeydown}
       placeholder={t('sidebar.search.placeholder')}
       aria-label={t('sidebar.search.label')}
-      class="h-(--control-h) min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-fg-secondary [&::-webkit-search-cancel-button]:hidden"
+      class="h-(--control-h) min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-fg-secondary [&::-webkit-search-cancel-button]:hidden nido-bare-focus"
     />
     <IconButton label={t('sidebar.search.close')} size="sm" onclick={() => search.close()}>
       <X class="size-3.5" aria-hidden="true" />

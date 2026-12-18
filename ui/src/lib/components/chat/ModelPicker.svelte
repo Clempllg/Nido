@@ -191,7 +191,7 @@
           : undefined}
         placeholder={t('picker.search')}
         aria-label={t('picker.search')}
-        class="h-(--control-h) min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-fg-secondary"
+        class="h-(--control-h) min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-fg-secondary nido-bare-focus"
       />
       <Kbd>{formatShortcut(shortcuts.modelPicker[0])}</Kbd>
     </div>
