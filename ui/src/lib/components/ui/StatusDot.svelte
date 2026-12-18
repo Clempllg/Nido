@@ -20,12 +20,19 @@
   // When a load finishes the ring first completes (and turns green), then it is swapped for the
   // status dot with a short scale-fade, so the end of the loop reads as "now ready".
   let finishing = $state(false);
+  // A ring that was spinning keeps spinning while it completes, so nothing snaps back to a start angle.
+  let spinningRing = $state(false);
   let previous: Props['status'] | undefined;
+  let indeterminate = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  $effect(() => {
+  // `pre`: the state is settled before the DOM is patched, so the ring is never swapped for the
+  // dot for one frame (a flash) between "ready" arriving and the finishing phase starting.
+  $effect.pre(() => {
     const current = status;
+    if (current === 'loading') indeterminate = progress === null;
     if (previous === 'loading' && current === 'ready') {
+      spinningRing = indeterminate;
       finishing = true;
       timer = setTimeout(() => (finishing = false), duration.base + duration.fast);
     } else if (current !== 'ready') {
@@ -53,6 +60,7 @@
     <span class="col-start-1 row-start-1" out:scaleFade={{ start: 0.5 }}>
       <ProgressRing
         value={finishing ? 100 : progress}
+        spinning={finishing ? spinningRing : undefined}
         tone={finishing ? tone : 'accent'}
         size={14}
         {label}
