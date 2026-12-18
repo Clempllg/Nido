@@ -7,7 +7,8 @@ export const defaultSettings: Settings = {
     defaultModelId: null,
     defaultPreset: 'balanced',
     newChatModel: 'lastUsed',
-    launchAtLogin: false
+    launchAtLogin: false,
+    continueGenerationInBackground: true
   },
   appearance: { theme: 'system', accentColor: 'blue', density: 'comfortable' },
   accessibility: {

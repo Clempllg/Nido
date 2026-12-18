@@ -57,6 +57,8 @@
   );
   const missing = $derived(!external && !!chat?.modelId && models.loaded && !model);
   const disabledReason = $derived.by(() => {
+    if (!external && chats.localGenerating && !chats.generating)
+      return t('chat.localGenerationBusy');
     if (ready) return null;
     if (providerGone) return t('chat.providerMissing');
     if (providerOff) return t('chat.providerDisabled');
@@ -76,7 +78,7 @@
     const id = chat?.id;
     const modelId = chat?.modelId;
     const available = !external && models.loaded && !!model?.available;
-    if (!id || !modelId || !available) return;
+    if (!id || !modelId || !available || chats.localGenerating) return;
     const key = `${id}:${modelId}`;
     if (key === autoLoadKey) return;
     untrack(() => {

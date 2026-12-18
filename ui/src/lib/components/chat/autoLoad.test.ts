@@ -31,7 +31,7 @@ beforeEach(async () => {
   chats.close();
   localStorage.setItem(
     'nido.mock.installed',
-    JSON.stringify([installed('a/Alpha:Q4_K_M', 'Alpha')])
+    JSON.stringify([installed('a/Alpha:Q4_K_M', 'Alpha'), installed('b/Beta:Q4_K_M', 'Beta')])
   );
   await models.refresh();
   await runtime.init();
@@ -45,6 +45,25 @@ describe('automatic model loading', () => {
     render(Host, { component: ChatView });
     await waitFor(() => expect(load).toHaveBeenCalledWith('a/Alpha:Q4_K_M'));
     expect(screen.queryByRole('button', { name: /^Load / })).toBeNull();
+    load.mockRestore();
+  });
+
+  it('waits for the background answer before automatically loading a different model', async () => {
+    const first = (await chats.create('a/Alpha:Q4_K_M'))!;
+    await chats.open(first);
+    await runtime.load('a/Alpha:Q4_K_M');
+    await chats.send('Finish this reply');
+
+    const load = vi.spyOn(runtime, 'load');
+    const second = (await chats.create('b/Beta:Q4_K_M'))!;
+    await chats.open(second);
+    render(Host, { component: ChatView });
+    expect(screen.getByText(/another chat is using the local model/i)).toBeInTheDocument();
+    expect(load).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(load).toHaveBeenCalledWith('b/Beta:Q4_K_M'));
+    await chats.open(first);
+    expect(chats.stored.at(-1)?.status).toBe('complete');
     load.mockRestore();
   });
 

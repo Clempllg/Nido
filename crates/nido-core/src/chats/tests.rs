@@ -164,6 +164,39 @@ async fn history_is_sent_with_the_next_request() {
 }
 
 #[tokio::test]
+async fn the_local_runtime_rejects_an_overlapping_reply_before_writing_history() {
+    let f = fixture();
+    f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
+    let first = f.service.create_chat(None, None).await.unwrap();
+    *f.fake.script.hang_after_tokens.lock().unwrap() = true;
+    let events = Events::default();
+    f.service
+        .send_message(&first.id, "First", events.sink())
+        .await
+        .unwrap();
+    let second = f.service.create_chat(None, None).await.unwrap();
+    let error = f
+        .service
+        .send_message(&second.id, "Second", Events::default().sink())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert!(f
+        .service
+        .get_chat(&second.id)
+        .await
+        .unwrap()
+        .messages
+        .is_empty());
+    assert!(f.service.is_generating(&first.id));
+    f.service.stop_generation(&first.id);
+    assert!(matches!(
+        events.wait_end().await.last(),
+        Some(GenerationEvent::Finished { stopped: true, .. })
+    ));
+}
+
+#[tokio::test]
 async fn stopping_keeps_the_partial_answer() {
     let f = fixture();
     let chat = f

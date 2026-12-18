@@ -5,6 +5,7 @@ import { resetMockDownloads } from '#lib/api/mockDownloads';
 import { chats } from './chats.svelte';
 import { models } from './models.svelte';
 import { runtime } from './runtime.svelte';
+import { settings } from './settings.svelte';
 
 const model = (id: string, name: string, lastUsedAt: number | null = null) => ({
   id,
@@ -33,6 +34,7 @@ async function until(check: () => boolean, ms = 2000) {
 
 beforeEach(async () => {
   localStorage.clear();
+  await settings.load();
   resetMockDownloads();
   resetMockChats();
   localStorage.setItem(
@@ -107,6 +109,40 @@ describe('chats store', () => {
     const last = chats.messages.at(-1)!;
     expect(last.status).toBe('stopped');
     expect(last.content.length).toBeGreaterThan(0);
+  });
+
+  it('returns to a live background reply and preserves its unread completion', async () => {
+    const first = await openChat('a/Alpha:Q4_K_M');
+    await runtime.load('a/Alpha:Q4_K_M');
+    await chats.send('Reply in the background');
+    const second = await openChat('a/Alpha:Q4_K_M');
+    expect(chats.streams[first]?.streaming).toBe(true);
+    expect(await chats.send('Do not overlap the local reply')).toBe(false);
+
+    await chats.open(first);
+    expect(chats.live?.id).toBe(chats.streams[first]?.id);
+    expect(chats.generating).toBe(true);
+    await chats.open(second);
+    await until(() => !!chats.unseen[first]);
+    await chats.open(first);
+    expect(chats.unseen[first]).toBeUndefined();
+    expect(chats.stored.at(-1)?.status).toBe('complete');
+    expect(chats.stored).toHaveLength(2);
+  });
+
+  it('stops and saves a partial reply on leaving a chat when opted out', async () => {
+    await settings.update({ general: { continueGenerationInBackground: false } });
+    await settings.load();
+    expect(settings.value.general.continueGenerationInBackground).toBe(false);
+    const first = await openChat('a/Alpha:Q4_K_M');
+    await runtime.load('a/Alpha:Q4_K_M');
+    const sending = chats.send('Stop this when I leave');
+    await openChat('b/Beta:Q4_K_M');
+    expect(await sending).toBe(true);
+
+    await until(() => !chats.localGenerating);
+    await chats.open(first);
+    expect(chats.stored.at(-1)?.status).toBe('stopped');
   });
 
   it('refuses to send when the chat model is not loaded', async () => {

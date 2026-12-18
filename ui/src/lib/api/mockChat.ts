@@ -65,6 +65,9 @@ export function resetMockChats() {
 /** Test hook: drop the in-memory cache so chats are re-read from localStorage ("app restart"). */
 export function restartMockChats() {
   memory = null;
+  const store = read();
+  store.chats = store.chats.filter((chat) => (store.messages[chat.id]?.length ?? 0) > 0);
+  write();
   token++;
   setRuntime({ kind: 'idle' });
 }
@@ -251,7 +254,6 @@ export function mockListChats(): ChatSummary[] {
 
 export function mockCreateChat(modelId: string | null, providerId: string | null = null): Chat {
   const s = read();
-  s.chats = s.chats.filter((c) => (s.messages[c.id]?.length ?? 0) > 0);
   const installed = mockListInstalled().filter((m) => m.available);
   if (providerId && !mockProviderExists(providerId))
     throw appError('NotFound', 'Provider not found');
@@ -480,6 +482,7 @@ function stream(chat: Chat, prompt: string, onEvent: (event: GenerationEvent) =>
   const s = read();
   const resolved = resolve(chat);
   const messageId = newId();
+  const modelId = chat.modelId;
   let stopped = false;
   stops.set(chatId, () => (stopped = true));
   onEvent({ kind: 'started', messageId });
@@ -508,6 +511,7 @@ function stream(chat: Chat, prompt: string, onEvent: (event: GenerationEvent) =>
       await delay(pause);
     }
     stops.delete(chatId);
+    if (!s.chats.some((chat) => chat.id === chatId)) return;
     const tps = 42.5;
     (s.messages[chatId] ??= []).push({
       id: messageId,
@@ -515,7 +519,7 @@ function stream(chat: Chat, prompt: string, onEvent: (event: GenerationEvent) =>
       role: 'assistant',
       content: answer,
       reasoning: reasoning || null,
-      modelId: chat.modelId,
+      modelId,
       optionsSnapshot: resolved.options,
       tokensPerSecond: stopped ? null : tps,
       tokenCount: stopped ? null : words.length,
