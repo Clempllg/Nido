@@ -7,10 +7,18 @@
     value: number | null;
     size?: number;
     label?: string;
+    /** Colour of the progress arc. */
+    tone?: 'accent' | 'good';
     class?: string;
   }
 
-  let { value, size = 20, label = t('ui.progress'), class: className }: Props = $props();
+  let {
+    value,
+    size = 20,
+    label = t('ui.progress'),
+    tone = 'accent',
+    class: className
+  }: Props = $props();
 
   const stroke = 2.5;
   const radius = $derived((size - stroke) / 2);
@@ -42,11 +50,11 @@
     cy={size / 2}
     r={radius}
     fill="none"
-    stroke="var(--accent-text)"
+    stroke={tone === 'good' ? 'var(--good)' : 'var(--accent-text)'}
     stroke-width={stroke}
     stroke-linecap="round"
     stroke-dasharray={circumference}
     stroke-dashoffset={offset}
-    style="transition: stroke-dashoffset var(--dur-base) var(--ease-standard)"
+    style="transition: stroke-dashoffset var(--dur-base) var(--ease-standard), stroke var(--dur-base) var(--ease-standard)"
   />
 </svg>

@@ -21,7 +21,6 @@
   import { runtime } from '#lib/stores/runtime.svelte';
   import { ui } from '#lib/stores/ui.svelte';
   import { formatShortcut, shortcuts } from '#lib/utils/keyboard';
-  import { cn } from '#lib/utils/cn';
   import {
     Button,
     ConfirmDialog,
@@ -29,6 +28,7 @@
     IconButton,
     Kbd,
     Skeleton,
+    StatusDot,
     type MenuItem
   } from '../ui';
   import { SidebarDownloads } from '#lib/components/downloads';
@@ -185,19 +185,7 @@
       aria-label="{statusText}. {t('sidebar.runtime.open')}"
       class="flex items-center gap-2 rounded-md px-2 py-(--row-py) text-sm text-fg-secondary transition-colors duration-(--dur-fast) ease-standard hover:bg-surface hover:text-fg"
     >
-      <span
-        aria-hidden="true"
-        class={cn(
-          'size-2 shrink-0 rounded-full transition-colors duration-(--dur-base) ease-standard',
-          runtime.state.kind === 'ready'
-            ? 'bg-good'
-            : runtime.state.kind === 'loading'
-              ? 'bg-fair'
-              : runtime.state.kind === 'error'
-                ? 'bg-poor'
-                : 'bg-wont'
-        )}
-      ></span>
+      <StatusDot status={runtime.state.kind} progress={runtime.progress} />
       <span class="min-w-0 flex-1 truncate text-left">{statusText}</span>
     </button>
     <button
