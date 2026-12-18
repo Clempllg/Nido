@@ -378,6 +378,12 @@
         generating={chats.generating}
         allowImages={!chat?.providerId}
         allowDocuments={!external}
+        allowFolder={!external}
+        folder={chats.folder}
+        folderUnavailable={chats.folderUnavailable}
+        folderBusy={chats.folderBusy}
+        onpickfolder={() => void chats.chooseFolder()}
+        onremovefolder={() => void chats.removeFolder()}
         onsend={send}
         onstop={() => chats.stop()}
       >

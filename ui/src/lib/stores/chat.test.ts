@@ -306,3 +306,29 @@ describe('regenerate, export, search and thinking (M6)', () => {
     expect(await searchChats('no such text')).toEqual([]);
   });
 });
+
+describe('chat folder', () => {
+  it('attaches a picked folder, keeps it across reopen and removes it', async () => {
+    const id = await openChat('a/Alpha:Q4_K_M');
+    expect(chats.folder).toBeNull();
+    await chats.chooseFolder();
+    expect(chats.folder).toEqual({
+      path: '/Users/demo/Notes',
+      name: 'Notes',
+      files: 3,
+      skipped: 0
+    });
+    expect(chats.current?.chat.contextFolder).toBe('/Users/demo/Notes');
+
+    chats.close();
+    expect(chats.folder).toBeNull();
+    await chats.open(id);
+    await until(() => chats.folder !== null);
+    expect(chats.folder?.name).toBe('Notes');
+    expect(chats.folderUnavailable).toBe(false);
+
+    await chats.removeFolder();
+    expect(chats.folder).toBeNull();
+    expect(chats.current?.chat.contextFolder).toBeNull();
+  });
+});

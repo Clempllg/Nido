@@ -93,7 +93,8 @@ describe('long chat', () => {
         providerId: null,
         optionsOverride: null,
         createdAt: 1,
-        updatedAt: 1
+        updatedAt: 1,
+        contextFolder: null
       },
       messages: stored,
       options: { preset: 'balanced', options: {} as never }
@@ -127,7 +128,8 @@ describe('long chat', () => {
         providerId: null,
         optionsOverride: null,
         createdAt: 1,
-        updatedAt: 1
+        updatedAt: 1,
+        contextFolder: null
       },
       messages: [],
       options: { preset: 'balanced', options: {} as never }

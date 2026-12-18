@@ -97,6 +97,15 @@ under a reply to inspect the passages supplied to the model.
 Conversations that contain documents use Nido's local runtime. Extracted text stays with the
 conversation on this Mac. Scanned PDFs require OCR before attachment.
 
+### A folder as chat context
+
+Click the folder button in the composer to give a local chat a whole folder as context, such as
+notes or documentation. Before each answer Nido reads the folder again on your Mac (supported
+text formats and PDFs, up to 200 files of 10 MB each; hidden files, `node_modules`, `build`,
+`dist` and similar folders are skipped, symbolic links are not followed) and passes the
+passages that match your question to the model, with their path as citation. The composer
+shows how many files were read and skipped. Folder chats only run on Nido's local runtime.
+
 ## Requirements
 
 - Apple Silicon Mac (M1 or later)

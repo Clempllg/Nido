@@ -1,6 +1,15 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { ArrowUp, FileCode, FilePlus, ImagePlus, Square, X } from '@lucide/svelte';
+  import {
+    ArrowUp,
+    FileCode,
+    FilePlus,
+    Folder,
+    FolderPlus,
+    ImagePlus,
+    Square,
+    X
+  } from '@lucide/svelte';
   import {
     composeSnippetMessage,
     MAX_SOURCE_BYTES,
@@ -8,7 +17,7 @@
     snippetFromPaste,
     type CodeSnippet
   } from '#lib/markdown/snippets';
-  import { readChatDocument, type AppError, type ChatDocument } from '#lib/api';
+  import { readChatDocument, type AppError, type ChatDocument, type FolderSummary } from '#lib/api';
   import { errorMessage } from '#lib/i18n/errors';
   import { t, type MessageKey } from '#lib/i18n/t';
   import { scaleFade } from '#lib/motion';
@@ -28,6 +37,15 @@
     controls?: Snippet;
     allowImages?: boolean;
     allowDocuments?: boolean;
+    /** Offers a folder whose files become extra context (local chats only). */
+    allowFolder?: boolean;
+    /** The chat's folder, when one is attached. */
+    folder?: FolderSummary | null;
+    /** The attached folder was moved or deleted. */
+    folderUnavailable?: boolean;
+    folderBusy?: boolean;
+    onpickfolder?: () => void;
+    onremovefolder?: () => void;
     onsend: (
       text: string,
       images?: string[],
@@ -44,6 +62,12 @@
     controls,
     allowImages = false,
     allowDocuments = false,
+    allowFolder = false,
+    folder = null,
+    folderUnavailable = false,
+    folderBusy = false,
+    onpickfolder,
+    onremovefolder,
     onsend,
     onstop
   }: Props = $props();
@@ -365,6 +389,35 @@
   {#if documentError}
     <p role="alert" class="px-4 pt-3 text-sm text-poor-text">{documentError}</p>
   {/if}
+  {#if folder}
+    <div class="flex px-4 pt-3">
+      <div class="flex max-w-full items-center gap-1.5 rounded-md bg-bg ps-2" title={folder.path}>
+        <Folder class="size-4 shrink-0 text-fg-secondary" aria-hidden="true" />
+        <span class="truncate text-sm">
+          {t('chat.composer.folderLabel', { name: folder.name })}
+        </span>
+        {#if !folderUnavailable}
+          <span class="shrink-0 text-sm text-fg-secondary" data-testid="folder-counts">
+            {t('chat.composer.folderFiles', { count: folder.files })}{#if folder.skipped > 0}
+              · {t('chat.composer.folderSkipped', { count: folder.skipped })}{/if}
+          </span>
+        {/if}
+        <IconButton
+          label={t('chat.composer.removeFolder')}
+          disabled={folderBusy || sending}
+          onclick={() => {
+            onremovefolder?.();
+            focus();
+          }}
+        >
+          <X class="size-4" aria-hidden="true" />
+        </IconButton>
+      </div>
+    </div>
+    {#if folderUnavailable}
+      <p role="alert" class="px-4 pt-2 text-sm text-poor-text">{t('errors.FolderUnavailable')}</p>
+    {/if}
+  {/if}
   {#if snippets.length}
     <div class="grid max-h-60 gap-2 overflow-auto px-4 pt-3">
       {#each snippets as snippet (snippet.id)}
@@ -415,6 +468,15 @@
           onclick={() => documentPicker?.click()}
         >
           <FilePlus class="size-4" aria-hidden="true" />
+        </IconButton>
+      {/if}
+      {#if allowFolder}
+        <IconButton
+          label={folder ? t('chat.composer.changeFolder') : t('chat.composer.attachFolder')}
+          disabled={!!disabledReason || generating || sending || folderBusy}
+          onclick={() => onpickfolder?.()}
+        >
+          <FolderPlus class="size-4" aria-hidden="true" />
         </IconButton>
       {/if}
       <input bind:this={sourcePicker} type="file" multiple hidden onchange={addSourceFiles} />
