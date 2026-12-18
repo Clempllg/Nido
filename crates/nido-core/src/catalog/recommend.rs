@@ -13,10 +13,7 @@ use super::models::{
     ModelDetails, RecommendationSection, RecommendedModel, SearchQuery, SearchSort, SectionId,
 };
 use super::snapshot::SnapshotFile;
-use super::{
-    jittered_ttl_ms, variant_estimates, CachedPage, CatalogError, CatalogService, DETAILS_TTL_MS,
-    SEARCH_TTL_MS,
-};
+use super::{variant_estimates, CachedPage, CatalogError, CatalogService, SEARCH_TTL_MS};
 use crate::estimate::{Estimate, EstimateEnv, Quant, Rating};
 
 /// Maximum number of models in a section.

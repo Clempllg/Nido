@@ -570,10 +570,12 @@ async fn background_pass_is_capped_and_stops_at_the_per_pass_limit() {
     let report = svc.refresh_recommendations().await;
     assert!(!report.aborted);
     let requests = server.received_requests().await.unwrap();
-    // 3 repositories x (model_info + tree) + the top-downloads search.
-    assert_eq!(requests_to(&requests, "/tree/"), 3, "{requests:?}");
-    assert_eq!(requests_to(&requests, "/api/models/"), 6, "{requests:?}");
-    assert_eq!(requests.len(), 7);
+    // The tree is read at the commit model_info announces, so a repository that answers 404
+    // costs one request, not two: 3 x model_info + the top-downloads search. (A healthy
+    // repository still costs model_info + tree, see the next test.)
+    assert_eq!(requests_to(&requests, "/tree/"), 0, "{requests:?}");
+    assert_eq!(requests_to(&requests, "/api/models/"), 3, "{requests:?}");
+    assert_eq!(requests.len(), 4);
 }
 
 #[tokio::test(flavor = "multi_thread")]
