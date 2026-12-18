@@ -59,10 +59,9 @@ Run all checks above before reporting a task as done.
 Conventional Commits (`feat(core): add GGUF metadata parser`). Small, focused commits, each
 one building on its own.
 
-- `main` holds released/stable work only. `develop` is the integration branch for all
-  future development.
-- Every feature or fix lives on its own `feat/*` (or `fix/*`) branch, created from
-  `develop`, and is merged back into `develop` with `--no-ff` once all checks pass.
-  `develop` is merged into `main` for releases.
-- Milestones M0–M3 were merged straight into `main` before `develop` existed
-  (`feat/bootstrap`, `feat/core`, `feat/app-shell`, `feat/marketplace`).
+- **Until 1.0:** every feature lives on its own `feat/*` branch (created from `main`) and is
+  merged directly into `main` with `--no-ff` once all checks pass. M0–M3 were merged this
+  way (`feat/bootstrap`, `feat/core`, `feat/app-shell`, `feat/marketplace`).
+- **After 1.0:** `develop` becomes the integration branch. Features branch from `develop`
+  as `feat/*` (or `fix/*`), merge back into `develop` with `--no-ff`, and `develop` is merged
+  into `main` for releases. `develop` already exists; keep it equal to `main` until 1.0.
