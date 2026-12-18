@@ -9,6 +9,7 @@
   import { presetOf } from '#lib/utils/presets';
   import { IconButton, Menu, Tooltip, type MenuItem } from '../ui';
   import MarkdownContent from './MarkdownContent.svelte';
+  import ThinkingStatus from './ThinkingStatus.svelte';
   import ReasoningBlock from './ReasoningBlock.svelte';
   import SwitchDivider from './SwitchDivider.svelte';
 
@@ -109,7 +110,7 @@
         streaming={!!message.streaming}
       />
     {:else if message.streaming && !message.reasoning}
-      <span class="nido-caret" aria-hidden="true"></span>
+      <ThinkingStatus class="text-sm" />
     {/if}
     {#if message.status === 'stopped'}
       <p class="mt-1 text-xs text-fg-secondary">{t('chat.stopped')}</p>

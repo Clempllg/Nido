@@ -357,6 +357,57 @@ html[data-focus-ring='always'] .nido-bare-focus:focus {
 }
 
 /* ---------- Animations ---------- */
+/* Thinking states: a status line whose glyphs shimmer while a state holds. */
+@keyframes nido-think-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+.nido-think {
+  position: relative;
+  display: inline-block;
+  text-align: left;
+}
+.nido-think-sizer {
+  display: block;
+  visibility: hidden;
+  white-space: nowrap;
+}
+.nido-think-text {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: block;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+}
+.nido-think-text::before {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 40%,
+    var(--fg) 50%,
+    transparent 60%,
+    transparent 100%
+  );
+  background-size: 400% 100%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: nido-think-shimmer 2000ms linear infinite;
+}
+html[data-reduce-motion='true'] .nido-think-text::before {
+  display: none;
+}
+
 @keyframes nido-shimmer {
   from {
     background-position: 200% 0;

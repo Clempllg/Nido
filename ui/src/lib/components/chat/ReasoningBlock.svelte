@@ -3,6 +3,7 @@
   import { t } from '#lib/i18n/t';
   import { fadeSlide } from '#lib/motion';
   import { cn } from '#lib/utils/cn';
+  import ThinkingStatus from './ThinkingStatus.svelte';
 
   interface Props {
     text: string;
@@ -17,11 +18,9 @@
   const uid = $props.id();
   let open = $state(false);
   const title = $derived(
-    live
-      ? t('chat.reasoning.live')
-      : durationMs !== undefined
-        ? t('chat.reasoning.done', { seconds: Math.max(1, Math.round(durationMs / 1000)) })
-        : t('chat.reasoning.stored')
+    durationMs !== undefined
+      ? t('chat.reasoning.done', { seconds: Math.max(1, Math.round(durationMs / 1000)) })
+      : t('chat.reasoning.stored')
   );
 </script>
 
@@ -40,7 +39,11 @@
       )}
       aria-hidden="true"
     />
-    {title}
+    {#if live}
+      <ThinkingStatus />
+    {:else}
+      {title}
+    {/if}
   </button>
   {#if open}
     <p
