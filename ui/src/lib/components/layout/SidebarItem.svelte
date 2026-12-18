@@ -3,6 +3,7 @@
   import { resolve } from '$app/paths';
   import type { CrossfadePair } from '#lib/motion';
   import { cn } from '#lib/utils/cn';
+  import { titleWhenTruncated } from '#lib/utils/truncation';
 
   interface Props {
     href: string;
@@ -38,7 +39,7 @@
   {#if icon}
     <span class={cn('relative shrink-0', active && 'text-accent-text')}>{@render icon()}</span>
   {/if}
-  <span class="relative min-w-0 flex-1 truncate">{@render children()}</span>
+  <span use:titleWhenTruncated class="relative min-w-0 flex-1 truncate">{@render children()}</span>
   {#if trailing}
     <span class="relative shrink-0">{@render trailing()}</span>
   {/if}
