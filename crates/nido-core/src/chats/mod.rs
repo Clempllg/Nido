@@ -67,6 +67,13 @@ fn task_error(e: impl std::fmt::Display) -> AppError {
 
 /// Title of a chat created from its first user message.
 pub fn title_from(content: &str) -> String {
+    if content
+        .lines()
+        .next()
+        .is_some_and(|line| line.starts_with("```") && line.contains(" nido-snippet="))
+    {
+        return "Code snippet".into();
+    }
     let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed.chars().take(TITLE_MAX_CHARS).collect()
 }

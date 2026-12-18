@@ -1,10 +1,18 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { ArrowUp, ImagePlus, Square, X } from '@lucide/svelte';
+  import { ArrowUp, FileCode, ImagePlus, Square, X } from '@lucide/svelte';
+  import {
+    composeSnippetMessage,
+    MAX_SOURCE_BYTES,
+    readSourceFile,
+    snippetFromPaste,
+    type CodeSnippet
+  } from '#lib/markdown/snippets';
   import { t, type MessageKey } from '#lib/i18n/t';
   import { cn } from '#lib/utils/cn';
   import { formatShortcut, shortcuts } from '#lib/utils/keyboard';
   import { IconButton } from '../ui';
+  import SnippetCard from './SnippetCard.svelte';
 
   interface Props {
     /** Disables the input and explains why. */
@@ -35,6 +43,11 @@
 
   let value = $state('');
   let input = $state<HTMLTextAreaElement>();
+  let sourcePicker = $state<HTMLInputElement>();
+  let snippets = $state<(CodeSnippet & { id: number })[]>([]);
+  let fileError = $state('');
+  let readingFiles = $state(false);
+  let nextId = 0;
   const MAX_IMAGES = 4;
   const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
   const MIME_TYPES = ['image/png', 'image/jpeg'];
@@ -51,7 +64,8 @@
       !generating &&
       !sending &&
       !reading &&
-      (images.length ? allowImages : value.trim().length > 0)
+      !readingFiles &&
+      (images.length ? allowImages : value.trim().length > 0 || snippets.length > 0)
   );
 
   function readImage(file: File): Promise<string> {
@@ -90,13 +104,39 @@
   }
 
   function onpaste(event: ClipboardEvent) {
-    if (!canAttach) return;
+    if (sending) return;
     const files = Array.from(event.clipboardData?.files ?? []).filter((file) =>
       file.type.startsWith('image/')
     );
+    if (files.length && canAttach) {
+      event.preventDefault();
+      void attach(files);
+      return;
+    }
+    // Let the browser handle ordinary clipboard text and other attachment types.
+    const text = event.clipboardData?.getData('text/plain') ?? '';
+    if (text.length > MAX_SOURCE_BYTES) return;
+    const snippet = snippetFromPaste(text);
+    if (!snippet) return;
+    event.preventDefault();
+    snippets.push({ ...snippet, id: nextId++ });
+  }
+
+  async function addSourceFiles(event: Event) {
+    const picker = event.currentTarget as HTMLInputElement;
+    const files = Array.from(picker.files ?? []);
+    picker.value = '';
     if (!files.length) return;
-    if (!event.clipboardData?.getData('text/plain')) event.preventDefault();
-    void attach(files);
+    readingFiles = true;
+    const results = await Promise.allSettled(files.map(readSourceFile));
+    for (const result of results) {
+      if (result.status === 'fulfilled') snippets.push({ ...result.value, id: nextId++ });
+    }
+    fileError = results.some((result) => result.status === 'rejected')
+      ? t('chat.snippets.fileError')
+      : '';
+    readingFiles = false;
+    focus();
   }
 
   /** Grows the textarea from 1 to 10 lines, then scrolls. */
@@ -114,24 +154,18 @@
 
   async function submit() {
     if (!canSend) return;
-    const text = value;
-    if (!images.length) {
-      value = '';
-      onsend(text);
-      return;
-    }
+    const draft = value;
+    const text = composeSnippetMessage(draft, snippets);
+    const sources = images.map((image) => image.source);
     sending = true;
     try {
-      if (
-        await onsend(
-          text,
-          images.map((image) => image.source)
-        )
-      ) {
-        if (value === text) value = '';
-        images = [];
-        imageError = undefined;
-      }
+      const accepted = await (sources.length ? onsend(text, sources) : onsend(text));
+      if (accepted === false) return;
+      if (value === draft) value = '';
+      images = [];
+      snippets = [];
+      fileError = '';
+      imageError = undefined;
     } finally {
       sending = false;
     }
@@ -184,6 +218,22 @@
   {#if imageError}
     <p class="px-4 pt-2 text-sm text-fg-secondary" role="status">{t(imageError)}</p>
   {/if}
+  {#if snippets.length}
+    <div class="grid max-h-60 gap-2 overflow-auto px-4 pt-3">
+      {#each snippets as snippet (snippet.id)}
+        <SnippetCard
+          {snippet}
+          onremove={() => {
+            snippets = snippets.filter((item) => item.id !== snippet.id);
+            focus();
+          }}
+        />
+      {/each}
+    </div>
+  {/if}
+  {#if fileError}
+    <p role="alert" class="px-4 pt-3 text-sm text-poor-text">{fileError}</p>
+  {/if}
   <textarea
     bind:this={input}
     bind:value
@@ -196,7 +246,17 @@
     class="block max-h-60 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-base text-fg outline-none placeholder:text-fg-secondary disabled:opacity-50 nido-bare-focus"
   ></textarea>
   <div class="flex items-center gap-1 px-2 pb-2">
-    <div class="flex min-w-0 flex-1 items-center gap-1">{@render controls?.()}</div>
+    <div class="flex min-w-0 flex-1 items-center gap-1">
+      {@render controls?.()}
+      <input bind:this={sourcePicker} type="file" multiple hidden onchange={addSourceFiles} />
+      <IconButton
+        label={t('chat.snippets.attach')}
+        disabled={!!disabledReason || generating || sending || readingFiles}
+        onclick={() => sourcePicker?.click()}
+      >
+        <FileCode class="size-4" aria-hidden="true" />
+      </IconButton>
+    </div>
     {#if allowImages}
       <input
         bind:this={picker}

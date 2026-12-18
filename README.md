@@ -61,6 +61,9 @@ otherwise.
   Change this in **Settings → General → Continue generation in background**. While a local
   answer is running, another chat waits to use the local runtime and can still use an external
   provider.
+- **Code snippets**: Long code pastes become reviewable snippets. Use **Attach
+  source files** to add UTF-8 files up to 256 KB each. Open a snippet to inspect, highlight or
+  copy the code before sending and from chat history.
 - **Private by design**: no telemetry; your Hugging Face token (optional, for gated models)
   and any provider API key are stored in the macOS Keychain only. Connections to providers
   are off until you add one, and Nido warns when a provider is not on your Mac.

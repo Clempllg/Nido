@@ -424,7 +424,9 @@ export async function mockSendMessage(
   const history = (read().messages[chatId] ??= []);
   const now = Date.now();
   if (!history.some((m) => m.role === 'user')) {
-    chat.title = text.replace(/\s+/g, ' ').slice(0, 50) || 'Image chat';
+    chat.title = /^`{3,}[a-z]+ nido-snippet=/.test(text)
+      ? 'Code snippet'
+      : text.replace(/\s+/g, ' ').slice(0, 50) || 'Image chat';
   }
   history.push({
     id: newId(),
