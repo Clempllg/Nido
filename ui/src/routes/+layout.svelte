@@ -13,7 +13,9 @@
   import { AppShell } from '#lib/components/layout';
   import { Toaster } from '#lib/components/ui';
   import { applyAppearance } from '#lib/stores/appearance';
+  import { downloads } from '#lib/stores/downloads.svelte';
   import { hardware } from '#lib/stores/hardware.svelte';
+  import { models } from '#lib/stores/models.svelte';
   import { settings } from '#lib/stores/settings.svelte';
   import { ui } from '#lib/stores/ui.svelte';
   import { findShortcut, type ShortcutId } from '#lib/utils/keyboard';
@@ -81,6 +83,8 @@
       await settings.load();
       ui.restore();
       void hardware.load();
+      void models.refresh();
+      void downloads.init();
     })();
     void onMenuAction((action) => run(menuActions[action])).then((fn) => (unlisten = fn));
     return () => unlisten?.();

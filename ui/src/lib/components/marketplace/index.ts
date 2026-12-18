@@ -1,6 +1,8 @@
+export { default as DeleteModelDialog } from './DeleteModelDialog.svelte';
 export { default as FiltersBar } from './FiltersBar.svelte';
 export { default as GridSkeleton } from './GridSkeleton.svelte';
 export { default as HardwareCard } from './HardwareCard.svelte';
+export { default as InstalledRow } from './InstalledRow.svelte';
 export { default as MemoryGauge } from './MemoryGauge.svelte';
 export { default as ModelCard } from './ModelCard.svelte';
 export { default as ModelDetailPanel } from './ModelDetailPanel.svelte';

@@ -76,7 +76,8 @@
       },
       "installed": {
         "title": "Nothing installed yet",
-        "description": "Models you download will show up here."
+        "description": "Models you download will show up here.",
+        "cta": "Browse recommended models"
       }
     },
     "downloads": "Downloads",
@@ -171,7 +172,8 @@
       "approximateHint": "Estimated from the model size. Open the model for exact numbers.",
       "bestVariant": "Best variant: {quant}",
       "open": "Open {name}",
-      "gated": "Gated"
+      "gated": "Gated",
+      "installed": "Installed"
     },
     "detail": {
       "label": "Model details",
@@ -202,7 +204,6 @@
       "select": "Select {quant}",
       "noVariants": "This repository has no GGUF files Nido can use.",
       "download": "Download",
-      "downloadSoon": "Downloads arrive in the next release.",
       "gatedAction": "Requires access on Hugging Face",
       "gatedHint": "Accept the license on Hugging Face, then add a token in Settings → Downloads.",
       "readme": "README",
@@ -213,7 +214,45 @@
       "speedUnknown": "Unknown",
       "selected": "Selected",
       "selectShort": "Select",
-      "downloadQuant": "Download {quant}"
+      "downloadQuant": "Download {quant}",
+      "installed": "Installed",
+      "openInChat": "Open in chat",
+      "downloading": "Downloading {quant}…",
+      "downloadingProgress": "{percent}% · {quant}",
+      "paused": "Paused · {percent}%",
+      "queued": "Queued",
+      "verifying": "Verifying…",
+      "starting": "Starting…",
+      "showDownloads": "Show downloads",
+      "gatedWithToken": "This model is gated. Make sure you accepted its license on Hugging Face."
+    },
+    "installed": {
+      "diskUsage": "{used} used by models · {free} free",
+      "diskLabel": "Disk usage of installed models",
+      "listLabel": "Installed models",
+      "columns": {
+        "model": "Model",
+        "size": "Size",
+        "lastUsed": "Last used",
+        "rating": "Rating",
+        "actions": "Actions"
+      },
+      "never": "Never",
+      "justNow": "Just now",
+      "missing": "Files missing",
+      "missingHint": "Some files of this model are no longer on disk.",
+      "chat": "Chat",
+      "chatWith": "Chat with {name}",
+      "reveal": "Reveal in Finder",
+      "delete": "Delete",
+      "deleteLoaded": "Unload this model before deleting it.",
+      "loadError": "Installed models could not be loaded.",
+      "confirm": {
+        "title": "Delete {name}?",
+        "description": "This removes {quant} ({size}) from your Mac. You can download it again later.",
+        "confirm": "Delete"
+      },
+      "deleted": "Deleted {name}."
     }
   },
   "settings": {
@@ -322,18 +361,21 @@
       "viewNotices": "View notices"
     },
     "placeholder": {
-      "models": "Model folder, disk usage and cleanup tools arrive with downloads.",
-      "engine": "Context length, GPU layers and other engine options arrive with chat.",
-      "downloads": "Download limits and your Hugging Face token arrive with the Marketplace."
+      "engine": "Context length, GPU layers and other engine options arrive with chat."
     },
     "models": {
       "folder": "Models folder",
       "change": "Change…",
       "reveal": "Reveal in Finder",
       "disk": "Disk usage",
-      "diskValue": "Not measured yet",
+      "diskValue": "{used} used by models · {free} free",
       "cleanup": "Clean up incomplete downloads",
-      "cleanupAction": "Clean up"
+      "cleanupAction": "Clean up",
+      "diskIncomplete": "{size} in incomplete downloads",
+      "diskUnknown": "Not measured yet",
+      "cleanupDone": "Freed {size}.",
+      "cleanupNothing": "No incomplete downloads to clean up.",
+      "pickError": "The folder could not be changed."
     },
     "engine": {
       "contextLength": "Context length",
@@ -355,7 +397,16 @@
       "concurrent": "Concurrent downloads",
       "token": "Hugging Face token",
       "tokenHint": "Stored in the macOS Keychain, never in a file.",
-      "addToken": "Add token"
+      "addToken": "Add token",
+      "removeToken": "Remove token",
+      "tokenSaved": "A token is stored in your Keychain.",
+      "tokenNone": "No token stored.",
+      "tokenPlaceholder": "hf_…",
+      "tokenInputLabel": "Hugging Face access token",
+      "tokenSave": "Save",
+      "tokenAdded": "Token saved to the Keychain.",
+      "tokenRemoved": "Token removed.",
+      "concurrentHint": "How many models download at the same time."
     }
   },
   "shortcuts": {
@@ -402,5 +453,34 @@
   "a11y": {
     "skipToContent": "Skip to content",
     "mainContent": "Main content"
+  },
+  "downloads": {
+    "popover": {
+      "title": "Downloads",
+      "label": "Downloads",
+      "empty": "No downloads in progress.",
+      "listLabel": "Download list"
+    },
+    "badge": "{count} active downloads",
+    "state": {
+      "queued": "Queued",
+      "verifying": "Verifying…",
+      "installed": "Installed",
+      "paused": "Paused",
+      "cancelled": "Cancelled",
+      "failed": "Failed"
+    },
+    "progress": "{done} of {total}",
+    "speed": "{rate}",
+    "eta": "{time} left",
+    "pause": "Pause",
+    "resume": "Resume",
+    "cancel": "Cancel download",
+    "dismiss": "Dismiss",
+    "retry": "Retry",
+    "progressLabel": "Download progress of {name}",
+    "toast": {
+      "installed": "{name} is installed."
+    }
   }
 }
