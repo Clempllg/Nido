@@ -47,6 +47,8 @@ const answer = (over: Partial<UiMessage> = {}): UiMessage => ({
   optionsSnapshot: null,
   tokensPerSecond: null,
   tokenCount: null,
+  promptTokenCount: null,
+  generatedTokenCount: null,
   status: 'complete',
   createdAt: 1,
   reasoningMs: null,
@@ -74,6 +76,26 @@ beforeEach(async () => {
 });
 
 describe('MessageItem', () => {
+  it('displays the reported token counts even when the model information is unavailable', () => {
+    render(Host, {
+      component: MessageItem,
+      childProps: {
+        message: answer({ modelId: null, promptTokenCount: 1234, generatedTokenCount: 0 })
+      }
+    });
+    const usage = screen.getByRole('list', { name: 'Token usage' });
+    expect(usage).toHaveTextContent('Prompt tokens: 1,234');
+    expect(usage).toHaveTextContent('Generated tokens: 0');
+  });
+
+  it('omits token usage when only a legacy generation count is stored', () => {
+    render(Host, {
+      component: MessageItem,
+      childProps: { message: answer({ tokenCount: 9 }) }
+    });
+    expect(screen.queryByRole('list', { name: 'Token usage' })).toBeNull();
+  });
+
   it('shows "Thought for Ns" from the stored duration and "Thoughts" without one', async () => {
     const user = userEvent.setup();
     const { unmount } = render(Host, {

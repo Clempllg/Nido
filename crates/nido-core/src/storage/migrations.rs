@@ -100,6 +100,9 @@ pub fn migrations() -> Migrations<'static> {
             );
             ALTER TABLE chats ADD COLUMN provider_id TEXT;",
         ),
+        // v8: server-reported token counts for completed generations.
+        M::up("ALTER TABLE messages ADD COLUMN prompt_token_count INTEGER;
+               ALTER TABLE messages ADD COLUMN generated_token_count INTEGER;"),
     ])
 }
 

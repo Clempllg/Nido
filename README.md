@@ -54,7 +54,9 @@ otherwise.
   supported.
 - **Downloads**: resumable and pausable, with checksum verification.
 - **Local chat**: streaming answers, Markdown and code blocks, reasoning blocks, per-model
-  options, chat history and search.
+  options, chat history and search. Completed answers show token usage when reported by the
+  server. Prompt tokens cover the full submitted conversation context, including cached tokens
+  and template formatting. Generated tokens include reasoning when the model produces it.
 - **Private by design**: no telemetry; your Hugging Face token (optional, for gated models)
   and any provider API key are stored in the macOS Keychain only. Connections to providers
   are off until you add one, and Nido warns when a provider is not on your Mac.

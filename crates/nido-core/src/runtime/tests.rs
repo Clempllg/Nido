@@ -82,7 +82,9 @@ async fn streams_content_reasoning_and_server_timings() {
         done,
         Some(StreamItem::Done {
             tokens_per_second: Some(42.5),
-            token_count: Some(3)
+            token_count: Some(3),
+            prompt_token_count: None,
+            generated_token_count: Some(3)
         })
     );
     assert_eq!(fake.script.requests.lock().unwrap()[0]["stream"], true);

@@ -834,6 +834,8 @@ async fn a_chat_on_an_external_provider_streams_and_remembers_provider_and_model
     }));
     let GenerationEvent::Finished {
         token_count,
+        prompt_token_count,
+        generated_token_count,
         stopped,
         ..
     } = seen.last().unwrap().clone()
@@ -842,11 +844,15 @@ async fn a_chat_on_an_external_provider_streams_and_remembers_provider_and_model
     };
     assert!(!stopped);
     assert_eq!(token_count, Some(9), "usage.completion_tokens is used");
+    assert_eq!(prompt_token_count, Some(12));
+    assert_eq!(generated_token_count, Some(9));
 
     let loaded = f.service.get_chat(&chat.id).await.unwrap();
     assert_eq!(loaded.chat.provider_id.as_deref(), Some(provider.as_str()));
     let answer = &loaded.messages[1];
     assert_eq!(answer.content, "Hello there!");
+    assert_eq!(answer.prompt_token_count, Some(12));
+    assert_eq!(answer.generated_token_count, Some(9));
     assert_eq!(answer.reasoning.as_deref(), Some("Okay, greet."));
     assert_eq!(answer.model_id.as_deref(), Some("qwen3:0.6b"));
     let body = server.body.lock().unwrap().clone().unwrap();

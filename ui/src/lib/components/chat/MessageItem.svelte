@@ -47,6 +47,18 @@
       ? t('chat.info', { ...params, speed: Math.round(message.tokensPerSecond) })
       : t('chat.infoNoSpeed', params);
   });
+  const tokenUsage = $derived.by(() => {
+    const labels: string[] = [];
+    if (message.promptTokenCount != null) {
+      labels.push(t('chat.promptTokens', { count: message.promptTokenCount.toLocaleString('en') }));
+    }
+    if (message.generatedTokenCount != null) {
+      labels.push(
+        t('chat.generatedTokens', { count: message.generatedTokenCount.toLocaleString('en') })
+      );
+    }
+    return labels;
+  });
   const thinking = $derived(!!message.streaming && !!message.reasoning && !message.content);
   const matched = $derived(search.activeMessageId === message.id);
   // "Regenerate with..." lists the other installed models.
@@ -127,6 +139,16 @@
       <p class="mt-1 text-xs text-fg-secondary">{t('chat.stopped')}</p>
     {:else if message.status === 'error'}
       <p role="alert" class="mt-1 text-xs text-poor-text">{t('chat.failed')}</p>
+    {/if}
+    {#if !message.streaming && tokenUsage.length > 0}
+      <ul
+        class="mt-1 flex flex-wrap gap-x-3 text-xs text-fg-secondary"
+        aria-label={t('chat.tokenUsage')}
+      >
+        {#each tokenUsage as label (label)}
+          <li>{label}</li>
+        {/each}
+      </ul>
     {/if}
     {#if !message.streaming}
       <div

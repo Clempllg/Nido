@@ -41,6 +41,8 @@ fn from_row(r: &Row<'_>) -> Result<Message, rusqlite::Error> {
             .and_then(|v| u32::try_from(v).ok()),
         status: MessageStatus::parse(&status).ok_or_else(|| conv_err(10, "unknown status"))?,
         created_at: r.get(9)?,
+        prompt_token_count: r.get(12)?,
+        generated_token_count: r.get(13)?,
         reasoning_ms: r
             .get::<_, Option<i64>>(11)?
             .and_then(|v| u32::try_from(v).ok()),
@@ -48,7 +50,8 @@ fn from_row(r: &Row<'_>) -> Result<Message, rusqlite::Error> {
 }
 
 const COLUMNS: &str = "id, chat_id, role, content, reasoning, model_id, options_snapshot, \
-                       tokens_per_second, token_count, created_at, status, reasoning_ms";
+                       tokens_per_second, token_count, created_at, status, reasoning_ms, \
+                       prompt_token_count, generated_token_count";
 
 /// Inserts a message.
 pub fn insert(db: &Database, m: &Message) -> Result<(), StorageError> {
@@ -59,7 +62,7 @@ pub fn insert(db: &Database, m: &Message) -> Result<(), StorageError> {
         .transpose()?;
     db.lock()?.execute(
         &format!(
-            "INSERT INTO messages ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
+            "INSERT INTO messages ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
         ),
         params![
             m.id,
@@ -74,6 +77,8 @@ pub fn insert(db: &Database, m: &Message) -> Result<(), StorageError> {
             m.created_at,
             m.status.as_str(),
             m.reasoning_ms.map(i64::from),
+            m.prompt_token_count,
+            m.generated_token_count,
         ],
     )?;
     Ok(())

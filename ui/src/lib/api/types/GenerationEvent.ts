@@ -22,9 +22,17 @@ text: string, } | { "kind": "finished",
  */
 tokensPerSecond: number | null, 
 /**
- * Generated tokens.
+ * Legacy generation count, which may be estimated from stream deltas.
  */
 tokenCount: number | null, 
+/**
+ * Full prompt token count reported by the server.
+ */
+promptTokenCount: number | null, 
+/**
+ * Generated token count reported by the server.
+ */
+generatedTokenCount: number | null, 
 /**
  * True when the user stopped it.
  */
