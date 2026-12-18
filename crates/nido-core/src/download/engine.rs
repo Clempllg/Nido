@@ -11,8 +11,9 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt, BufWriter};
 use tokio::sync::watch;
 
+use super::pin::{Pin, PinnedFile};
 use super::{safe_relative, with_suffix, Control, DownloadError, DownloadState, Inner, JobId};
-use crate::catalog::GgufFile;
+use crate::catalog::{GgufFile, PinnedResolve};
 
 /// Write buffer size: large enough to keep disk writes efficient.
 const WRITE_BUFFER: usize = 1 << 20;
@@ -192,6 +193,49 @@ async fn hash_prefix(
     }
 }
 
+/// Smallest size for which Hugging Face is known to reject a request with 400.
+const LARGE_FILE_BYTES: u64 = 50_000_000_000;
+
+/// Outcome of a `416 Range Not Satisfiable` on a non-empty partial file.
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict416 {
+    /// The partial file is the whole file and its hash matches.
+    Complete,
+    /// Anything else: the partial file is not trustworthy.
+    Restart,
+}
+
+/// Decides what a `416` means: the server says the file has `total` bytes. When that equals
+/// the partial file, the expected size, and the SHA-256 matches, the file is complete;
+/// otherwise the bytes are discarded.
+fn judge_416(
+    offset: u64,
+    size: u64,
+    total: Option<u64>,
+    digest: &str,
+    expected: Option<&str>,
+) -> Verdict416 {
+    match (total, expected) {
+        (Some(t), Some(e))
+            if t == offset && offset == size && digest.eq_ignore_ascii_case(e.trim()) =>
+        {
+            Verdict416::Complete
+        }
+        _ => Verdict416::Restart,
+    }
+}
+
+/// Parses the total of `Content-Range: bytes */<total>` (or `bytes a-b/<total>`).
+fn content_range_total(value: &str) -> Option<u64> {
+    value
+        .strip_prefix("bytes ")?
+        .rsplit('/')
+        .next()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// Parses the start offset of `Content-Range: bytes <start>-<end>/<total>`.
 fn content_range_start(value: &str) -> Option<u64> {
     value
@@ -205,6 +249,7 @@ fn content_range_start(value: &str) -> Option<u64> {
 
 impl Inner {
     /// Downloads and verifies one file into `<job_dir>/<path>.done`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn fetch_file(
         &self,
         id: &JobId,
@@ -213,6 +258,7 @@ impl Inner {
         file: &GgufFile,
         ctl: &mut watch::Receiver<Control>,
         progress: &mut Progress,
+        pin: &mut Option<Pin>,
     ) -> Result<Flow, DownloadError> {
         let rel = safe_relative(&file.path)?;
         let base = job_dir.join(rel);
@@ -249,21 +295,24 @@ impl Inner {
         progress.add_existing(offset);
         progress.reset_speed();
 
-        let url = self.hf.resolve_url(repo_id, &file.path);
         let mut tries = 0u32;
         while offset < file.size {
             self.report(id, progress, true).await;
             let before = offset;
+            // Every attempt, first or resumed, resolves the file again: the signed URL of an
+            // earlier attempt may have expired, and the pinned commit keeps the bytes the same.
             let result = self
-                .transfer(
+                .attempt(
                     id,
-                    &url,
+                    repo_id,
+                    job_dir,
+                    file,
                     &part,
-                    file.size,
                     &mut offset,
                     &mut hasher,
                     ctl,
                     progress,
+                    pin,
                 )
                 .await;
             match result {
@@ -278,8 +327,11 @@ impl Inner {
                     }
                     let delay = self.cfg.retry_delay.saturating_mul(1 << tries.min(6));
                     tries += 1;
-                    if matches!(e, DownloadError::RestartFile) {
-                        // The part was reset by `transfer`; retry immediately.
+                    if matches!(
+                        e,
+                        DownloadError::RestartFile | DownloadError::SignedUrlExpired
+                    ) {
+                        // The part was reset, or only a fresh signed URL is needed: retry now.
                         continue;
                     }
                     tokio::select! {
@@ -296,7 +348,12 @@ impl Inner {
         }
 
         let digest = hex(&hasher.finalize());
-        if let Some(expected) = &file.sha256 {
+        let expected = pin
+            .as_ref()
+            .and_then(|p| p.files.get(&file.path))
+            .and_then(|f| f.sha256.clone())
+            .or_else(|| file.sha256.clone());
+        if let Some(expected) = &expected {
             if !digest.eq_ignore_ascii_case(expected.trim()) {
                 let _ = tokio::fs::remove_file(&part).await;
                 return Err(DownloadError::ChecksumMismatch {
@@ -315,7 +372,128 @@ impl Inner {
         }
     }
 
-    /// One HTTP attempt: streams the rest of the file into `part`.
+    /// One attempt: resolves the file at the pinned commit, reconciles the sidecar with what
+    /// the server announced, then streams the rest of the file into `part`.
+    #[allow(clippy::too_many_arguments)]
+    async fn attempt(
+        &self,
+        id: &JobId,
+        repo_id: &str,
+        job_dir: &Path,
+        file: &GgufFile,
+        part: &Path,
+        offset: &mut u64,
+        hasher: &mut Sha256,
+        ctl: &mut watch::Receiver<Control>,
+        progress: &mut Progress,
+        pin: &mut Option<Pin>,
+    ) -> Result<Option<Flow>, DownloadError> {
+        let revision = pin
+            .as_ref()
+            .map_or("main", |p| p.commit.as_str())
+            .to_string();
+        let resolved = tokio::select! {
+            biased;
+            signal = next_signal(ctl) => {
+                return Ok(Some(Flow::from_signal(signal).unwrap_or(Flow::Cancelled)));
+            }
+            r = self.hf.resolve_pinned(repo_id, &revision, &file.path) => r,
+        };
+        let resolved = resolved.map_err(DownloadError::from).map_err(|e| {
+            if matches!(e, DownloadError::Http(400)) && file.size >= LARGE_FILE_BYTES {
+                DownloadError::LargeFileRejected
+            } else {
+                e
+            }
+        })?;
+        self.reconcile(
+            job_dir, file, part, &resolved, offset, hasher, progress, pin,
+        )
+        .await?;
+        let expected = pin
+            .as_ref()
+            .and_then(|p| p.files.get(&file.path))
+            .and_then(|f| f.sha256.clone())
+            .or_else(|| file.sha256.clone());
+        self.transfer(
+            id,
+            &resolved,
+            part,
+            file.size,
+            expected.as_deref(),
+            offset,
+            hasher,
+            ctl,
+            progress,
+        )
+        .await
+    }
+
+    /// Checks the resolved file against the listing and the sidecar, and records it.
+    ///
+    /// Bytes already in `part` are only kept when they are known to belong to the same
+    /// content: either the sidecar recorded the same size and hash, or (legacy job without a
+    /// sidecar entry) the server's SHA-256 equals the listed one. Anything else restarts the
+    /// file cleanly so bytes of two revisions are never mixed.
+    #[allow(clippy::too_many_arguments)]
+    async fn reconcile(
+        &self,
+        job_dir: &Path,
+        file: &GgufFile,
+        part: &Path,
+        resolved: &PinnedResolve,
+        offset: &mut u64,
+        hasher: &mut Sha256,
+        progress: &mut Progress,
+        pin: &mut Option<Pin>,
+    ) -> Result<(), DownloadError> {
+        if resolved.size.is_some_and(|s| s != file.size) {
+            return Err(DownloadError::RevisionChanged(format!(
+                "`{}` no longer has the listed size",
+                file.path
+            )));
+        }
+        if let (Some(listed), Some(announced)) = (&file.sha256, &resolved.sha256) {
+            if !listed.trim().eq_ignore_ascii_case(announced) {
+                return Err(DownloadError::RevisionChanged(format!(
+                    "`{}` no longer has the listed checksum",
+                    file.path
+                )));
+            }
+        }
+        let current = PinnedFile {
+            size: file.size,
+            sha256: resolved
+                .sha256
+                .clone()
+                .or_else(|| file.sha256.as_ref().map(|h| h.trim().to_ascii_lowercase())),
+        };
+        let pinned = pin.get_or_insert_with(|| Pin::new(resolved.commit.clone()));
+        if pinned.commit != resolved.commit {
+            return Err(DownloadError::RevisionChanged(
+                "the server answered with another commit".into(),
+            ));
+        }
+        let keep = match pinned.files.get(&file.path) {
+            Some(known) => known == &current,
+            // Legacy partial file: adopt it only when both sides vouch for the same hash.
+            None => current.sha256.is_some() && file.sha256.is_some() && resolved.sha256.is_some(),
+        };
+        if *offset > 0 && !keep {
+            tracing::warn!(path = %file.path, "discarding a partial file that cannot be tied to the pinned revision");
+            progress.remove_existing(*offset);
+            *offset = 0;
+            *hasher = Sha256::new();
+            tokio::fs::remove_file(part).await.ok();
+        }
+        if pinned.files.get(&file.path) != Some(&current) {
+            pinned.files.insert(file.path.clone(), current);
+            pinned.save(job_dir).await?;
+        }
+        Ok(())
+    }
+
+    /// Streams the rest of the file from the resolved URL into `part`.
     ///
     /// Returns `Ok(Some(flow))` when interrupted by a signal and `Ok(None)` when the file is
     /// fully received. `offset` and `hasher` always describe exactly the bytes in `part`
@@ -324,32 +502,28 @@ impl Inner {
     async fn transfer(
         &self,
         id: &JobId,
-        url: &str,
+        resolved: &PinnedResolve,
         part: &Path,
         size: u64,
+        expected: Option<&str>,
         offset: &mut u64,
         hasher: &mut Sha256,
         ctl: &mut watch::Receiver<Control>,
         progress: &mut Progress,
     ) -> Result<Option<Flow>, DownloadError> {
-        let _permit = tokio::select! {
-            biased;
-            signal = next_signal(ctl) => return Ok(Some(Flow::from_signal(signal).unwrap_or(Flow::Cancelled))),
-            permit = self.hf.acquire_bucket("resolvers") => permit.map_err(|e| DownloadError::Protocol(e.to_string()))?,
-        };
         let mut req = self
             .http
-            .get(url)
+            .get(resolved.url())
             .header(ACCEPT_ENCODING, "identity")
             .header(USER_AGENT, self.hf.user_agent());
         if *offset > 0 {
             req = req.header(RANGE, format!("bytes={}-", *offset));
         }
-        // reqwest drops `Authorization` when a redirect leaves the original host.
-        let token = self.hf.token();
-        let authenticated = token.is_some();
-        if let Some(token) = token {
-            req = req.bearer_auth(token);
+        // The token only goes to the Hugging Face origin, never to the signed CDN link.
+        if resolved.sends_token() {
+            if let Some(token) = self.hf.token() {
+                req = req.bearer_auth(token);
+            }
         }
         let mut resp = tokio::select! {
             biased;
@@ -358,16 +532,7 @@ impl Inner {
             }
             r = req.send() => r?,
         };
-        drop(_permit);
         let status = resp.status().as_u16();
-        let reason =
-            crate::catalog::hf_client::classify_response(status, resp.headers(), authenticated);
-        let limited = matches!(
-            reason,
-            crate::catalog::hf_client::HfResponseError::RateLimited
-        );
-        self.hf
-            .observe_response("resolvers", limited, resp.headers(), self.cfg.retry_delay);
         match status {
             200 if *offset > 0 => {
                 // The server ignored `Range`: start the file over (SPEC §4.5).
@@ -376,7 +541,17 @@ impl Inner {
                 *hasher = Sha256::new();
             }
             200 | 206 => {}
+            401 | 403 | 410 => return Err(DownloadError::SignedUrlExpired),
             416 if *offset > 0 => {
+                let total = resp
+                    .headers()
+                    .get(CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(content_range_total);
+                let digest = hex(&hasher.clone().finalize());
+                if judge_416(*offset, size, total, &digest, expected) == Verdict416::Complete {
+                    return Ok(None);
+                }
                 progress.remove_existing(*offset);
                 *offset = 0;
                 *hasher = Sha256::new();
@@ -384,15 +559,11 @@ impl Inner {
                 return Err(DownloadError::RestartFile);
             }
             s => {
-                use crate::catalog::hf_client::HfResponseError;
-                match crate::catalog::hf_client::classify_response(s, resp.headers(), authenticated)
-                {
-                    HfResponseError::Status(400) if size >= 50_000_000_000 => {
-                        return Err(DownloadError::LargeFileRejected)
-                    }
-                    HfResponseError::Status(status) => return Err(DownloadError::Http(status)),
-                    reason => return Err(reason.into()),
-                }
+                return Err(if s == 400 && size >= LARGE_FILE_BYTES {
+                    DownloadError::LargeFileRejected
+                } else {
+                    DownloadError::Http(s)
+                })
             }
         }
         if status == 206 {
@@ -467,6 +638,36 @@ mod unit {
         assert_eq!(content_range_start("bytes 0-0/1"), Some(0));
         assert_eq!(content_range_start("bytes */200"), None);
         assert_eq!(content_range_start("items 1-2/3"), None);
+    }
+
+    #[test]
+    fn parses_content_range_total() {
+        assert_eq!(content_range_total("bytes */200"), Some(200));
+        assert_eq!(content_range_total("bytes 0-9/200"), Some(200));
+        assert_eq!(content_range_total("bytes */*"), None);
+    }
+
+    #[test]
+    fn a_416_on_a_complete_part_is_verified_not_restarted() {
+        let sum = "ab".repeat(32);
+        assert_eq!(
+            judge_416(10, 10, Some(10), &sum, Some(&sum)),
+            Verdict416::Complete
+        );
+        let other = "cd".repeat(32);
+        assert_eq!(
+            judge_416(10, 10, Some(10), &other, Some(&sum)),
+            Verdict416::Restart
+        );
+        assert_eq!(
+            judge_416(10, 10, Some(11), &sum, Some(&sum)),
+            Verdict416::Restart
+        );
+        assert_eq!(
+            judge_416(10, 12, Some(10), &sum, Some(&sum)),
+            Verdict416::Restart
+        );
+        assert_eq!(judge_416(10, 10, Some(10), &sum, None), Verdict416::Restart);
     }
 
     #[test]

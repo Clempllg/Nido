@@ -13,6 +13,7 @@
 
 mod engine;
 mod error;
+mod pin;
 mod types;
 
 #[cfg(test)]
@@ -246,9 +247,14 @@ impl DownloadManager {
             if !matches!(job.state, DownloadState::Failed { .. }) {
                 let dir = job_dir(&models_dir, &job.id);
                 let total = job.total_bytes();
-                let on_disk = tokio::task::spawn_blocking(move || dir_size(&dir))
-                    .await
-                    .map_err(|e| DownloadError::Task(e.to_string()))?;
+                let sidecar = dir.join(pin::PIN_FILE);
+                let on_disk = tokio::task::spawn_blocking(move || {
+                    // The revision sidecar is metadata, not downloaded bytes.
+                    let meta = std::fs::metadata(sidecar).map_or(0, |m| m.len());
+                    dir_size(&dir).saturating_sub(meta)
+                })
+                .await
+                .map_err(|e| DownloadError::Task(e.to_string()))?;
                 job.state = DownloadState::Paused {
                     downloaded: on_disk.min(total),
                     total,
@@ -607,9 +613,11 @@ impl Inner {
         let dir = job_dir(&models_dir, id);
         tokio::fs::create_dir_all(&dir).await?;
         let mut progress = engine::Progress::new(job.total_bytes(), self.cfg.progress_interval);
+        // Absent for a new job and for jobs started before revisions were pinned.
+        let mut pin = pin::Pin::load(&dir).await;
         for file in &job.files {
             match self
-                .fetch_file(id, &job.repo_id, &dir, file, ctl, &mut progress)
+                .fetch_file(id, &job.repo_id, &dir, file, ctl, &mut progress, &mut pin)
                 .await?
             {
                 engine::Flow::Done => {}
