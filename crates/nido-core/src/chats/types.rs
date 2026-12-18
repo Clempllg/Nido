@@ -136,6 +136,10 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub images: Option<Vec<String>>,
+    /// Local document attachments for user messages, or selected excerpts for assistant replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub documents: Option<Vec<super::ChatDocument>>,
     /// Reasoning ("thinking") text.
     pub reasoning: Option<String>,
     /// Model that produced the message (or switched to, for events).

@@ -26,7 +26,10 @@ const codes = {
   ProviderUnreachable: true,
   ProviderUnauthorized: true,
   VisionUnavailable: true,
-  Unknown: true
+  Unknown: true,
+  DocumentUnreadable: true,
+  DocumentTooLarge: true,
+  DocumentsLocalOnly: true
 } satisfies Record<ErrorCode, true>;
 
 describe('error messages (SPEC 9)', () => {

@@ -57,6 +57,7 @@ export {
   setModelDefaults,
   patchModelDefaults,
   sendMessage,
+  readChatDocument,
   regenerate,
   exportChatMarkdown,
   saveChatMarkdown,
@@ -118,6 +119,7 @@ export type { GenerationEvent } from './types/GenerationEvent';
 export type { GenerationOptions } from './types/GenerationOptions';
 export type { GpuLayers } from './types/GpuLayers';
 export type { LoadOptions } from './types/LoadOptions';
+export type { ChatDocument } from './types/ChatDocument';
 export type { Message } from './types/Message';
 export type { MessageRole } from './types/MessageRole';
 export type { MessageStatus } from './types/MessageStatus';

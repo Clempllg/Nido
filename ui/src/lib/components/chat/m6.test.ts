@@ -78,6 +78,23 @@ beforeEach(async () => {
 });
 
 describe('MessageItem', () => {
+  it('lets the reader inspect the actual excerpts selected for an answer', async () => {
+    render(Host, {
+      component: MessageItem,
+      childProps: {
+        message: answer({
+          documents: [{ name: 'manual.pdf', sections: [{ page: 2, text: 'Replace the filter.' }] }]
+        })
+      }
+    });
+    const summary = screen.getByText('Selected sources');
+    expect(summary.parentElement).not.toHaveAttribute('open');
+    await userEvent.click(summary);
+    expect(summary.parentElement).toHaveAttribute('open');
+    expect(screen.getByText('manual.pdf, page 2')).toBeVisible();
+    expect(screen.getByText('Replace the filter.')).toBeVisible();
+  });
+
   it('updates the generated token count while the reasoning is collapsed', async () => {
     const message = answer({
       streaming: true,

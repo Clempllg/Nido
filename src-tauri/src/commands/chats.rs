@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use nido_core::chats::{
-    Chat, ChatSearchHit, ChatSummary, ChatWithMessages, GenerationEvent, GenerationSink, Message,
+    Chat, ChatDocument, ChatSearchHit, ChatSummary, ChatWithMessages, GenerationEvent,
+    GenerationSink, Message,
 };
 use nido_core::error::{AppError, ErrorCode};
 use nido_core::options::{LoadOptions, ModelDefaults, OptionsPatch, ResolvedOptions};
@@ -113,6 +114,7 @@ pub async fn send_message(
     chat_id: String,
     content: String,
     images: Option<Vec<String>>,
+    documents: Option<Vec<ChatDocument>>,
     channel: Channel<GenerationEvent>,
 ) -> Result<String, AppError> {
     let sink: GenerationSink = Arc::new(move |event| {
@@ -120,8 +122,20 @@ pub async fn send_message(
     });
     state
         .chats
-        .send_message_with_images(&chat_id, &content, images.unwrap_or_default(), sink)
+        .send_message_with_attachments(
+            &chat_id,
+            &content,
+            images.unwrap_or_default(),
+            documents.unwrap_or_default(),
+            sink,
+        )
         .await
+}
+
+/// Extracts document text locally for the chat composer.
+#[tauri::command]
+pub async fn read_chat_document(name: String, data: String) -> Result<ChatDocument, AppError> {
+    nido_core::chats::read_document(name, data).await
 }
 
 /// Stops the generation of a chat, keeping the partial answer.

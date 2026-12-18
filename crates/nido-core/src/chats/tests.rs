@@ -1098,3 +1098,90 @@ async fn local_images_are_rejected_without_vision_then_stored_and_replayed_with_
     }
     assert_eq!(requests[1]["messages"][2]["content"], "What color is it?");
 }
+
+#[tokio::test]
+async fn document_context_is_retrieved_again_and_stays_with_nido() {
+    let f = fixture();
+    let provider = add_ollama(&f, "http://127.0.0.1:9").await;
+    let chat = f.service.create_chat(None, None).await.unwrap();
+    let model = chat.model_id.as_deref().unwrap();
+    f.service.load_model(model, None).await.unwrap();
+    let documents = vec![ChatDocument {
+        name: "reference.pdf".into(),
+        sections: vec![
+            DocumentSection {
+                page: Some(1),
+                text: "Introduction. ".repeat(600),
+            },
+            DocumentSection {
+                page: Some(2),
+                text: "The replacement filter requires recalibration.".into(),
+            },
+        ],
+    }];
+    let events = Events::default();
+    let answer = f
+        .service
+        .send_message_with_attachments(&chat.id, "", Vec::new(), documents.clone(), events.sink())
+        .await
+        .unwrap();
+    events.wait_end().await;
+    let stored = f.service.get_chat(&chat.id).await.unwrap();
+    assert_eq!(stored.messages[0].documents.as_ref(), Some(&documents));
+    assert!(stored.messages[0].content.is_empty());
+
+    assert_eq!(
+        f.service
+            .set_chat_model(&chat.id, "external", Some(provider.clone()))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::DocumentsLocalOnly
+    );
+    assert_eq!(
+        f.service
+            .regenerate(
+                &answer,
+                Some("external".into()),
+                Some(provider),
+                events.sink()
+            )
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::DocumentsLocalOnly
+    );
+    assert_eq!(f.service.get_chat(&chat.id).await.unwrap(), stored);
+
+    let events = Events::default();
+    let answer = f
+        .service
+        .send_message(&chat.id, "What requires recalibration?", events.sink())
+        .await
+        .unwrap();
+    events.wait_end().await;
+    let events = Events::default();
+    f.service
+        .regenerate(&answer, None, None, events.sink())
+        .await
+        .unwrap();
+    events.wait_end().await;
+    let stored = f.service.get_chat(&chat.id).await.unwrap();
+    let sources = stored.messages.last().unwrap().documents.as_ref().unwrap();
+    assert_eq!(sources[0].name, "reference.pdf");
+    assert_eq!(sources[0].sections[0].page, Some(2));
+    let requests = f.fake.script.requests.lock().unwrap();
+    assert!(requests[0]["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("Summarize the attached documents."));
+    for request in &requests[1..] {
+        assert_eq!(
+            request["messages"][0]["content"],
+            "Summarize the attached documents."
+        );
+        let content = request["messages"][2]["content"].as_str().unwrap();
+        assert!(content.contains("[reference.pdf, p. 2]\nThe replacement filter"));
+        assert!(content.find("p. 2") < content.find("p. 1"));
+    }
+}
