@@ -13,6 +13,14 @@ pub fn migrations() -> Migrations<'static> {
                 updated_at INTEGER NOT NULL
             );",
         ),
+        // v2 (M3): Hugging Face catalog cache (SPEC §7).
+        M::up(
+            "CREATE TABLE catalog_cache (
+                key        TEXT PRIMARY KEY,
+                value      TEXT NOT NULL,
+                fetched_at INTEGER NOT NULL
+            );",
+        ),
     ])
 }
 

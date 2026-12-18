@@ -1,0 +1,520 @@
+//! Hugging Face catalog: search, repository details, estimates, quick ratings and
+//! recommendations (SPEC §4.4), with a SQLite cache for offline use.
+
+mod approx;
+mod cache;
+mod hf_client;
+mod models;
+mod recommend;
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::Arc;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
+
+pub use approx::{
+    approximate_metadata, bits_per_weight, infer_params_billions, params_from_variants,
+};
+pub use cache::{
+    CatalogCache, Clock, Entry, DETAILS_TTL_MS, FOREVER_MS, RECOMMENDATIONS_TTL_MS, SEARCH_TTL_MS,
+};
+pub use hf_client::{
+    extract_cursor, parse_link_next, parse_model_info, parse_search, parse_size_from_name,
+    parse_tree, strip_front_matter, HfClient, HfError, RepoInfo, RetryPolicy, HF_BASE_URL,
+    MAX_CONCURRENT_REQUESTS,
+};
+pub use models::{
+    GgufFile, ModelDetails, ModelSummary, Page, QuantVariant, QuickRating, RecommendationSection,
+    RecommendedModel, SearchQuery, SearchSort, SectionId, VariantEstimate,
+};
+pub use recommend::{seeds, Seeds};
+
+use crate::error::{AppError, ErrorCode};
+use crate::estimate::{
+    best_variant, estimate, Estimate, EstimateEnv, EstimateError, EstimateInput, KvCacheType,
+    Quant, Rating,
+};
+use crate::gguf::{inspect_url, GgufError, GgufMetadata};
+use crate::hardware::{HardwareError, HardwareService};
+use crate::storage::{Database, StorageError};
+
+/// Errors raised by the catalog service.
+#[derive(Debug, thiserror::Error)]
+pub enum CatalogError {
+    /// Hugging Face client error.
+    #[error(transparent)]
+    Hf(#[from] HfError),
+    /// Cache or database error.
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+    /// GGUF header could not be read.
+    #[error(transparent)]
+    Gguf(#[from] GgufError),
+    /// Estimate could not be computed.
+    #[error(transparent)]
+    Estimate(#[from] EstimateError),
+    /// Hardware could not be detected.
+    #[error(transparent)]
+    Hardware(#[from] HardwareError),
+    /// The requested variant does not exist in the repository.
+    #[error("{0} not found")]
+    NotFound(String),
+    /// A cached JSON value could not be (de)serialized.
+    #[error("json error: {0}")]
+    Json(#[from] serde_json::Error),
+    /// A background task failed.
+    #[error("task failed: {0}")]
+    Task(String),
+}
+
+impl From<CatalogError> for AppError {
+    fn from(err: CatalogError) -> Self {
+        let details = err.to_string();
+        let (code, message) = match &err {
+            CatalogError::Hf(HfError::Offline(_) | HfError::Network(_)) => {
+                (ErrorCode::NetworkUnavailable, "Hugging Face is unreachable")
+            }
+            CatalogError::Hf(HfError::RateLimited) => {
+                (ErrorCode::HfRateLimited, "Hugging Face rate limit reached")
+            }
+            CatalogError::Hf(HfError::Unauthorized(_)) => (
+                ErrorCode::HfUnauthorized,
+                "Hugging Face denied access to this repository",
+            ),
+            CatalogError::Hf(HfError::NotFound(_)) | CatalogError::NotFound(_) => {
+                (ErrorCode::NotFound, "Model not found")
+            }
+            CatalogError::Hf(_) => (
+                ErrorCode::NetworkUnavailable,
+                "Unexpected Hugging Face response",
+            ),
+            CatalogError::Gguf(_) => (ErrorCode::InvalidGguf, "Could not read the GGUF header"),
+            CatalogError::Estimate(_) => (ErrorCode::InvalidGguf, "Invalid model metadata"),
+            CatalogError::Hardware(_) => (
+                ErrorCode::HardwareDetectionFailed,
+                "Hardware detection failed",
+            ),
+            CatalogError::Storage(_) => (ErrorCode::Database, "Catalog cache failure"),
+            CatalogError::Json(_) | CatalogError::Task(_) => {
+                (ErrorCode::Unknown, "Catalog operation failed")
+            }
+        };
+        AppError::new(code, message).with_details(details)
+    }
+}
+
+/// Cached payload of one search page.
+#[derive(Serialize, Deserialize)]
+struct CachedPage {
+    items: Vec<ModelSummary>,
+    next_cursor: Option<String>,
+}
+
+struct Inner {
+    hf: HfClient,
+    cache: CatalogCache,
+    hardware: Arc<HardwareService>,
+    /// Per-key locks so concurrent callers share one GGUF header fetch.
+    locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+}
+
+/// Catalog service. Cheap to clone.
+#[derive(Clone)]
+pub struct CatalogService {
+    inner: Arc<Inner>,
+}
+
+impl CatalogService {
+    /// Creates the service.
+    pub fn new(db: Arc<Database>, hardware: Arc<HardwareService>, hf: HfClient) -> Self {
+        Self::with_cache(CatalogCache::new(db), hardware, hf)
+    }
+
+    /// Creates the service with an explicit cache (tests inject a clock).
+    pub fn with_cache(cache: CatalogCache, hardware: Arc<HardwareService>, hf: HfClient) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                hf,
+                cache,
+                hardware,
+                locks: Mutex::new(HashMap::new()),
+            }),
+        }
+    }
+
+    /// The Hugging Face client (for the CLI and future download code).
+    pub fn hf(&self) -> &HfClient {
+        &self.inner.hf
+    }
+
+    pub(crate) fn cache(&self) -> &CatalogCache {
+        &self.inner.cache
+    }
+
+    /// Returns a fresh cached value, or fetches and caches it; falls back to an expired
+    /// cached value (second tuple element `true`) when the fetch fails transiently.
+    async fn cached<T, F, Fut>(
+        &self,
+        key: &str,
+        ttl_ms: i64,
+        fetch: F,
+    ) -> Result<(T, bool), CatalogError>
+    where
+        T: Serialize + DeserializeOwned + Send + 'static,
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, HfError>>,
+    {
+        let cache = self.cache();
+        let entry = cache.get::<T>(key).await?;
+        let stale_entry = match entry {
+            Some(e) if e.is_fresh(ttl_ms, cache.now_ms()) => return Ok((e.value, false)),
+            other => other,
+        };
+        match fetch().await {
+            Ok(value) => {
+                // A failing cache write must not fail the request.
+                let _ = cache.put(key, &value).await;
+                Ok((value, false))
+            }
+            Err(e) if e.is_transient() => match stale_entry {
+                Some(old) => Ok((old.value, true)),
+                None => Err(e.into()),
+            },
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    async fn env(&self) -> Result<EstimateEnv, CatalogError> {
+        let profile = self.inner.hardware.profile().await?;
+        Ok(EstimateEnv {
+            budget_bytes: profile.usable_bytes(),
+            bandwidth_gbps: profile.memory_bandwidth_gbps,
+        })
+    }
+
+    /// `search_models`: searches GGUF repositories.
+    pub async fn search(&self, q: &SearchQuery) -> Result<Page<ModelSummary>, CatalogError> {
+        let key = format!(
+            "search:{}:{:?}:{}:{}:{}",
+            q.query.trim().to_lowercase(),
+            q.sort,
+            q.task.as_deref().unwrap_or(""),
+            q.cursor.as_deref().unwrap_or(""),
+            q.limit.unwrap_or(hf_client::DEFAULT_PAGE_SIZE),
+        );
+        let hf = self.inner.hf.clone();
+        let query = q.clone();
+        let (page, stale) = self
+            .cached(&key, SEARCH_TTL_MS, || async move {
+                let (items, next_cursor) = hf.search(&query).await?;
+                Ok(CachedPage { items, next_cursor })
+            })
+            .await?;
+        Ok(Page {
+            items: page.items,
+            next_cursor: page.next_cursor,
+            stale,
+        })
+    }
+
+    /// Repository information and file listing, without the README.
+    pub(crate) async fn core_details(&self, repo_id: &str) -> Result<ModelDetails, CatalogError> {
+        let hf = self.inner.hf.clone();
+        let repo = repo_id.to_string();
+        let (mut details, stale) = self
+            .cached(
+                &format!("details:{repo_id}"),
+                DETAILS_TTL_MS,
+                || async move {
+                    let (info, variants) =
+                        tokio::join!(hf.model_info(&repo), hf.list_quants(&repo));
+                    let (info, variants) = (info?, variants?);
+                    Ok(ModelDetails {
+                        summary: info.summary,
+                        readme_markdown: None,
+                        license: info.license,
+                        variants,
+                        base_model: info.base_model,
+                        parameter_count: info.parameter_count,
+                        architecture: info.architecture,
+                        context_length: info.context_length,
+                        stale: false,
+                    })
+                },
+            )
+            .await?;
+        details.stale = stale;
+        Ok(details)
+    }
+
+    /// `get_model_details`.
+    pub async fn details(&self, repo_id: &str) -> Result<ModelDetails, CatalogError> {
+        let mut details = self.core_details(repo_id).await?;
+        let hf = self.inner.hf.clone();
+        let repo = repo_id.to_string();
+        // The README is optional: any failure leaves it out.
+        let readme = self
+            .cached::<Option<String>, _, _>(
+                &format!("readme:{repo_id}"),
+                DETAILS_TTL_MS,
+                || async move { hf.readme(&repo).await },
+            )
+            .await
+            .ok()
+            .and_then(|(r, _)| r);
+        details.readme_markdown = readme;
+        Ok(details)
+    }
+
+    fn gguf_key(repo_id: &str, file: &GgufFile) -> String {
+        format!(
+            "gguf:{repo_id}:{}:{}",
+            file.path,
+            file.sha256.as_deref().unwrap_or("-")
+        )
+    }
+
+    /// Variants ordered smallest first, as candidates to read a header from.
+    fn smallest_first(variants: &[QuantVariant]) -> Vec<&QuantVariant> {
+        let mut v: Vec<&QuantVariant> = variants
+            .iter()
+            .filter(|v| v.metadata_file().is_some())
+            .collect();
+        v.sort_by_key(|v| v.total_size);
+        v
+    }
+
+    /// Cached exact metadata of any variant of the repository (no network).
+    pub(crate) async fn cached_metadata(
+        &self,
+        repo_id: &str,
+        variants: &[QuantVariant],
+    ) -> Option<GgufMetadata> {
+        for v in Self::smallest_first(variants) {
+            let file = v.metadata_file()?;
+            let key = Self::gguf_key(repo_id, file);
+            if let Ok(Some(e)) = self.cache().get::<GgufMetadata>(&key).await {
+                return Some(e.value);
+            }
+        }
+        None
+    }
+
+    /// Exact metadata: cached, else read from the header of the smallest variant with HTTP
+    /// `Range` requests and cached forever. All variants of a repository share the keys that
+    /// matter for estimates.
+    async fn exact_metadata(
+        &self,
+        repo_id: &str,
+        variants: &[QuantVariant],
+    ) -> Result<GgufMetadata, CatalogError> {
+        if let Some(m) = self.cached_metadata(repo_id, variants).await {
+            return Ok(m);
+        }
+        let Some(file) = Self::smallest_first(variants)
+            .first()
+            .and_then(|v| v.metadata_file())
+        else {
+            return Err(CatalogError::NotFound("GGUF file".into()));
+        };
+        let key = Self::gguf_key(repo_id, file);
+        let lock = {
+            let mut locks = self.inner.locks.lock().await;
+            Arc::clone(locks.entry(key.clone()).or_default())
+        };
+        let _guard = lock.lock().await;
+        if let Some(e) = self.cache().get::<GgufMetadata>(&key).await? {
+            return Ok(e.value);
+        }
+        let hf = &self.inner.hf;
+        let url = hf.resolve_url(repo_id, &file.path);
+        let permits = hf.permits();
+        let _permit = permits
+            .acquire()
+            .await
+            .map_err(|e| CatalogError::Task(e.to_string()))?;
+        let meta = inspect_url(
+            url,
+            hf.user_agent().to_string(),
+            hf.token().map(str::to_string),
+        )
+        .await?;
+        drop(_permit);
+        let _ = self.cache().put(&key, &meta).await;
+        Ok(meta)
+    }
+
+    /// Estimates every variant of a repository at `context_length`, flagging the best one.
+    /// Metadata is exact when the GGUF header is readable; otherwise (gated repository,
+    /// offline) it is approximated and the estimates carry `is_approximate = true`.
+    pub async fn estimate_variants(
+        &self,
+        repo_id: &str,
+        context_length: u32,
+    ) -> Result<Vec<VariantEstimate>, CatalogError> {
+        let details = self.core_details(repo_id).await?;
+        let env = self.env().await?;
+        let (meta, approximate) = match self.exact_metadata(repo_id, &details.variants).await {
+            Ok(m) => (m, false),
+            Err(_) => (
+                approximate_metadata(infer_params_billions(
+                    details.parameter_count,
+                    details.summary.size_billions,
+                    &details.variants,
+                )),
+                true,
+            ),
+        };
+        variant_estimates(&meta, approximate, &details.variants, context_length, &env)
+    }
+
+    /// `estimate_variant`.
+    pub async fn estimate_variant(
+        &self,
+        repo_id: &str,
+        quant: &Quant,
+        context_length: u32,
+    ) -> Result<Estimate, CatalogError> {
+        self.estimate_variants(repo_id, context_length)
+            .await?
+            .into_iter()
+            .find(|v| &v.quant == quant)
+            .map(|v| v.estimate)
+            .ok_or_else(|| CatalogError::NotFound(format!("variant {quant}")))
+    }
+
+    /// `quick_rating`: rates the best variant using cached exact metadata when available and
+    /// the parameter count otherwise (`is_approximate = true`). Fetches at most the file tree.
+    pub async fn quick_rating(
+        &self,
+        repo_id: &str,
+        context_length: u32,
+    ) -> Result<QuickRating, CatalogError> {
+        let cached_details = self
+            .cache()
+            .get::<ModelDetails>(&format!("details:{repo_id}"))
+            .await?;
+        let (variants, parameter_count) = match cached_details {
+            Some(e) => (e.value.variants, e.value.parameter_count),
+            None => {
+                let hf = self.inner.hf.clone();
+                let repo = repo_id.to_string();
+                let (variants, _) = self
+                    .cached(&format!("tree:{repo_id}"), DETAILS_TTL_MS, || async move {
+                        hf.list_quants(&repo).await
+                    })
+                    .await?;
+                (variants, None)
+            }
+        };
+        let name_billions = repo_id
+            .rsplit('/')
+            .next()
+            .and_then(parse_size_from_name)
+            .map(|s| s.1);
+        let env = self.env().await?;
+        Ok(rate_repo(
+            repo_id,
+            self.cached_metadata(repo_id, &variants).await,
+            parameter_count,
+            name_billions,
+            &variants,
+            context_length,
+            &env,
+        ))
+    }
+}
+
+/// Estimates all variants and marks the best (SPEC §4.3).
+fn variant_estimates(
+    meta: &GgufMetadata,
+    approximate: bool,
+    variants: &[QuantVariant],
+    context_length: u32,
+    env: &EstimateEnv,
+) -> Result<Vec<VariantEstimate>, CatalogError> {
+    let inputs: Vec<_> = variants
+        .iter()
+        .map(QuantVariant::as_variant_input)
+        .collect();
+    let best = best_variant(meta, &inputs, context_length, KvCacheType::F16, env)?.map(|b| b.0);
+    variants
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let est = estimate(
+                &EstimateInput {
+                    metadata: meta,
+                    weights_bytes: v.total_size,
+                    context_length,
+                    kv_cache_type: KvCacheType::F16,
+                    is_approximate: approximate,
+                },
+                env,
+            )?;
+            Ok(VariantEstimate {
+                quant: v.quant.clone(),
+                estimate: est,
+                recommended: best == Some(i),
+            })
+        })
+        .collect()
+}
+
+/// Pure rating of a repository: best variant, or the smallest one when none fits well.
+pub(crate) fn rate_repo(
+    repo_id: &str,
+    exact: Option<GgufMetadata>,
+    parameter_count: Option<u64>,
+    name_billions: Option<f64>,
+    variants: &[QuantVariant],
+    context_length: u32,
+    env: &EstimateEnv,
+) -> QuickRating {
+    let empty = QuickRating {
+        repo_id: repo_id.to_string(),
+        quant: None,
+        estimate: None,
+        no_variants: true,
+    };
+    if variants.is_empty() {
+        return empty;
+    }
+    let approximate = exact.is_none();
+    let meta = exact.unwrap_or_else(|| {
+        approximate_metadata(infer_params_billions(
+            parameter_count,
+            name_billions,
+            variants,
+        ))
+    });
+    let Ok(all) = variant_estimates(&meta, approximate, variants, context_length, env) else {
+        return empty;
+    };
+    // Best variant when one is Good or Fair; otherwise the highest-quality recommendable
+    // variant that still fits (Poor); otherwise the smallest recommendable one (Won't fit);
+    // otherwise the smallest file. Never a quantization below Q3_K_S while one exists.
+    let recommendable = || all.iter().filter(|v| v.quant.is_recommendable());
+    let chosen = all
+        .iter()
+        .find(|v| v.recommended)
+        .or_else(|| {
+            recommendable()
+                .filter(|v| v.estimate.rating == Rating::Poor)
+                .max_by_key(|v| v.quant.quality_rank())
+        })
+        .or_else(|| recommendable().min_by_key(|v| v.estimate.weights_bytes))
+        .or_else(|| all.iter().min_by_key(|v| v.estimate.weights_bytes));
+    match chosen {
+        Some(v) => QuickRating {
+            repo_id: repo_id.to_string(),
+            quant: Some(v.quant.clone()),
+            estimate: Some(v.estimate.clone()),
+            no_variants: false,
+        },
+        None => empty,
+    }
+}

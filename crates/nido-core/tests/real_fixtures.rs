@@ -4,11 +4,11 @@
 use std::io::Cursor;
 use std::path::PathBuf;
 
+use nido_core::catalog::parse_tree;
 use nido_core::estimate::{
     best_variant, estimate, EstimateEnv, EstimateInput, KvCacheType, Quant, Rating,
 };
 use nido_core::gguf::{read_metadata, read_metadata_from_url};
-use nido_core::hf::parse_tree;
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
@@ -135,4 +135,47 @@ async fn real_header_through_range_reader() {
         .unwrap()
         .unwrap();
     assert_eq!(m.architecture, "qwen2");
+}
+
+#[test]
+fn real_unsloth_tree_has_subdirectories_helpers_and_split_files() {
+    // Recorded from unsloth/Qwen3.8-27B-GGUF: quant sub-directories, an `mtp-` draft model, an
+    // imatrix file and mmproj files next to the real quantizations.
+    let json = String::from_utf8(fixture("hf_tree_unsloth_qwen3.8-27b.json")).unwrap();
+    let groups = parse_tree(&json).unwrap();
+    assert!(groups.iter().all(|g| !g.files[0].path.contains("mtp")));
+    assert!(groups.iter().all(|g| !g.files[0].path.contains("mmproj")));
+    assert!(groups.iter().all(|g| !g.files[0].path.contains("imatrix")));
+    let bf16 = groups
+        .iter()
+        .find(|g| g.quant == Quant::new("BF16"))
+        .unwrap();
+    assert_eq!(bf16.files.len(), 2);
+    assert_eq!(bf16.total_size, 49_986_159_616 + 4_671_576_000);
+    assert_eq!(bf16.files[0].split, Some((1, 2)));
+    let q4 = groups
+        .iter()
+        .find(|g| g.quant == Quant::new("Q4_K_M"))
+        .unwrap();
+    assert_eq!(q4.total_size, 16_564_259_744);
+    // Best quality first, unranked (below Q3_K_S) last.
+    assert_eq!(groups[0].quant, Quant::new("BF16"));
+    assert!(groups.last().unwrap().quant.quality_rank().is_none());
+}
+
+#[test]
+fn real_search_and_gated_model_shapes() {
+    let search = String::from_utf8(fixture("hf_search_qwen.json")).unwrap();
+    let items = nido_core::catalog::parse_search(&search).unwrap();
+    assert_eq!(items.len(), 5);
+    assert!(items.iter().all(|m| m.tags.iter().any(|t| t == "gguf")));
+    let gated = String::from_utf8(fixture("hf_model_gated_gemma3.json")).unwrap();
+    let info = nido_core::catalog::parse_model_info(&gated).unwrap();
+    assert!(
+        info.summary.gated,
+        "gated is the string \"manual\" in the real API"
+    );
+    assert_eq!(info.license.as_deref(), Some("gemma"));
+    assert_eq!(info.base_model.as_deref(), Some("google/gemma-3-4b-it"));
+    assert_eq!(info.architecture.as_deref(), Some("gemma3"));
 }

@@ -5,9 +5,11 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// A quantization name, normalised to upper case (e.g. `Q4_K_M`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct Quant(String);
 
 impl Quant {
@@ -20,13 +22,13 @@ impl Quant {
     ///
     /// The pattern is the one from SPEC §4.3 with three deliberate adjustments: boundaries are
     /// "not alphanumeric" instead of `\b` (so `_Q4_K_M` after an underscore matches), and the
-    /// Unsloth `_XL` / `_L` suffixes are accepted for K-quants, and the `FP16` spelling (used by real repos) maps to `F16`.
+    /// Unsloth `_XL` / `_L` suffixes are accepted for K-quants, the `FP16` spelling (used by real repos) maps to `F16`, and `MXFP4` (the native format of gpt-oss, added in M3) is accepted.
     pub fn parse(file_name: &str) -> Option<Self> {
         static RE: OnceLock<Option<Regex>> = OnceLock::new();
         let re = RE
             .get_or_init(|| {
                 Regex::new(
-                    r"(?i)(?:^|[^A-Za-z0-9])(IQ[1-4]_[A-Z0-9_]+|Q[2-8]_K(?:_(?:XL|[SML]))?|Q[4-8]_[01]|BF16|FP16|F16|F32)(?:[^A-Za-z0-9]|$)",
+                    r"(?i)(?:^|[^A-Za-z0-9])(IQ[1-4]_[A-Z0-9_]+|Q[2-8]_K(?:_(?:XL|[SML]))?|Q[4-8]_[01]|MXFP4|BF16|FP16|F16|F32)(?:[^A-Za-z0-9]|$)",
                 )
                 .ok()
             })
@@ -88,6 +90,7 @@ const RANKS: &[(&str, u8)] = &[
     ("Q5_0", 7),
     ("Q5_1", 7),
     ("Q4_K_M", 6),
+    ("MXFP4", 6),
     ("Q4_K_L", 6),
     ("Q4_K_XL", 6),
     ("Q4_K_S", 5),
@@ -133,6 +136,7 @@ mod tests {
         );
         assert_eq!(p("x-IQ3_XXS.gguf").as_deref(), Some("IQ3_XXS"));
         assert_eq!(p("x-Q5_K_S.gguf").as_deref(), Some("Q5_K_S"));
+        assert_eq!(p("gpt-oss-20b-MXFP4.gguf").as_deref(), Some("MXFP4"));
         assert_eq!(p("x-Q4_0.gguf").as_deref(), Some("Q4_0"));
         assert_eq!(p("x-Q4_1.gguf").as_deref(), Some("Q4_1"));
         assert_eq!(p("x-Q2_K.gguf").as_deref(), Some("Q2_K"));
