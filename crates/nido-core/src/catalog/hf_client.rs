@@ -14,7 +14,7 @@ use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use super::models::{GgufFile, ModelSummary, QuantVariant, SearchQuery};
-use super::rate_limit::{response_reset, RateLimits};
+use super::rate_limit::{response_remaining, response_reset, RateLimits};
 use crate::estimate::Quant;
 use crate::gguf::parse_split;
 
@@ -430,7 +430,11 @@ impl HfClient {
         fallback: Duration,
     ) {
         self.rate_limits.observe(headers);
-        if !limited {
+        // An exhausted window answers the next request with a guaranteed 429: stop early.
+        let exhausted = !limited
+            && response_remaining(headers, bucket) == Some(0)
+            && response_reset(headers, bucket).is_some();
+        if !limited && !exhausted {
             return;
         }
         let reset = response_reset(headers, bucket)
@@ -1479,6 +1483,36 @@ mod tests {
             "api"
         );
         assert_eq!(bucket_for_url(&format!("{base}/raw/n/tree/main")), "api");
+    }
+
+    #[test]
+    fn exhausted_window_on_a_success_blocks_its_bucket_until_reset() {
+        let client = HfClient::new(None).unwrap();
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("ratelimit", "\"api\";r=0;t=10".parse().unwrap());
+        client.observe_response("api", false, &headers, Duration::from_secs(30));
+        let delay = client
+            .rate_limits()
+            .bucket("api")
+            .unwrap()
+            .blocked_until
+            .expect("blocked")
+            .duration_since(std::time::Instant::now());
+        assert!(delay >= Duration::from_secs(10) && delay < Duration::from_secs(12));
+        // A response with budget left, or without a reset time, blocks nothing.
+        let other = HfClient::new(None).unwrap();
+        let mut ok = reqwest::header::HeaderMap::new();
+        ok.insert("ratelimit", "\"api\";r=3;t=10".parse().unwrap());
+        other.observe_response("api", false, &ok, Duration::from_secs(30));
+        let mut no_reset = reqwest::header::HeaderMap::new();
+        no_reset.insert("ratelimit", "\"api\";r=0".parse().unwrap());
+        other.observe_response("api", false, &no_reset, Duration::from_secs(30));
+        assert!(other
+            .rate_limits()
+            .bucket("api")
+            .unwrap()
+            .blocked_until
+            .is_none());
     }
 
     #[test]
