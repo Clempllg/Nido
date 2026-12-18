@@ -14,6 +14,26 @@ pub const CHUNK_SIZE: u64 = 2 * 1024 * 1024;
 /// Hard cap on the total number of bytes fetched.
 pub const MAX_FETCHED: u64 = 32 * 1024 * 1024;
 
+/// A non-success answer to a range request. Its message never contains the URL, which may be a
+/// signed CDN link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RangeHttpStatus(pub u16);
+
+impl fmt::Display for RangeHttpStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "HTTP {} for range request", self.0)
+    }
+}
+
+impl std::error::Error for RangeHttpStatus {}
+
+/// The HTTP status carried by an error raised by [`RangeReader`], if any.
+pub fn range_http_status(err: &io::Error) -> Option<u16> {
+    err.get_ref()
+        .and_then(|e| e.downcast_ref::<RangeHttpStatus>())
+        .map(|s| s.0)
+}
+
 /// Reads a remote file sequentially, fetching 2 MiB chunks lazily with a 32 MiB hard cap.
 ///
 /// This type performs blocking HTTP: use it from `spawn_blocking`.
@@ -33,7 +53,7 @@ pub struct RangeReader {
 impl fmt::Debug for RangeReader {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RangeReader")
-            .field("url", &self.url)
+            .field("url", &"<redacted>")
             .field("pos", &self.pos)
             .field("fetched", &self.fetched)
             .field("total", &self.total)
@@ -49,6 +69,25 @@ impl RangeReader {
         user_agent: impl Into<String>,
         bearer_token: Option<&str>,
     ) -> io::Result<Self> {
+        Self::build(url, user_agent, bearer_token, true)
+    }
+
+    /// Like [`RangeReader::new`] for a URL that is already final (a signed CDN link): redirects
+    /// are never followed, so no request can leave the origin it was resolved to.
+    pub fn new_direct(
+        url: impl Into<String>,
+        user_agent: impl Into<String>,
+        bearer_token: Option<&str>,
+    ) -> io::Result<Self> {
+        Self::build(url, user_agent, bearer_token, false)
+    }
+
+    fn build(
+        url: impl Into<String>,
+        user_agent: impl Into<String>,
+        bearer_token: Option<&str>,
+        follow_redirects: bool,
+    ) -> io::Result<Self> {
         let auth = match bearer_token {
             Some(t) => {
                 let mut v = HeaderValue::from_str(&format!("Bearer {t}"))
@@ -58,10 +97,13 @@ impl RangeReader {
             }
             None => None,
         };
-        let client = Client::builder()
-            .no_gzip()
+        let mut builder = Client::builder().no_gzip();
+        if !follow_redirects {
+            builder = builder.redirect(reqwest::redirect::Policy::none());
+        }
+        let client = builder
             .build()
-            .map_err(io::Error::other)?;
+            .map_err(|e| io::Error::other(e.without_url()))?;
         Ok(Self {
             client,
             url: url.into(),
@@ -103,7 +145,7 @@ impl RangeReader {
         if let Some(a) = &self.auth {
             req = req.header(AUTHORIZATION, a.clone());
         }
-        let resp = req.send().map_err(io::Error::other)?;
+        let resp = req.send().map_err(|e| io::Error::other(e.without_url()))?;
         match resp.status() {
             StatusCode::PARTIAL_CONTENT => {}
             StatusCode::RANGE_NOT_SATISFIABLE => {
@@ -115,7 +157,7 @@ impl RangeReader {
                 return Err(io::Error::other("server ignored the Range header"));
             }
             other => {
-                return Err(io::Error::other(format!("HTTP {other} for range request")));
+                return Err(io::Error::other(RangeHttpStatus(other.as_u16())));
             }
         }
         if let Some(total) = resp
@@ -127,7 +169,9 @@ impl RangeReader {
         {
             self.total = Some(total);
         }
-        let bytes = resp.bytes().map_err(io::Error::other)?;
+        let bytes = resp
+            .bytes()
+            .map_err(|e| io::Error::other(e.without_url()))?;
         self.fetched += bytes.len() as u64;
         self.chunk = bytes.to_vec();
         self.chunk_start = self.pos;

@@ -41,7 +41,7 @@ use crate::estimate::{
     best_variant, estimate, Estimate, EstimateEnv, EstimateError, EstimateInput, KvCacheType,
     Quant, Rating,
 };
-use crate::gguf::{inspect_url, GgufError, GgufMetadata};
+use crate::gguf::{inspect_resolved_url, GgufError, GgufMetadata};
 use crate::hardware::{HardwareError, HardwareService};
 use crate::storage::{Database, StorageError};
 
@@ -541,19 +541,58 @@ impl CatalogService {
         if let Some(e) = self.cache().get::<GgufMetadata>(&key).await? {
             return Ok(e.value);
         }
-        let hf = &self.inner.hf;
         // Read the header of the same commit the listing came from.
         let commit = self.known_head(repo_id).await?.flatten();
-        let url = hf.resolve_url_at(repo_id, commit.as_deref().unwrap_or("main"), &file.path);
-        let permits = hf.permits();
-        let _permit = permits
-            .acquire()
-            .await
-            .map_err(|e| CatalogError::Task(e.to_string()))?;
-        let meta = inspect_url(url, hf.user_agent().to_string(), hf.token()).await?;
-        drop(_permit);
+        let meta = self
+            .read_header(repo_id, commit.as_deref().unwrap_or("main"), &file.path)
+            .await?;
         let _ = self.cache().put(&key, &meta).await;
         Ok(meta)
+    }
+
+    /// Reads a GGUF header: one `/resolve` request that is not followed to the CDN, then `Range`
+    /// requests straight to the signed `Location`. A signed link that expires mid-read (401,
+    /// 403 or 410 from the CDN) is resolved once more. There is no `HEAD`: the resolver answer
+    /// already carries the size and the hash. The token only goes to the Hugging Face origin and
+    /// signed URLs never appear in errors or logs.
+    async fn read_header(
+        &self,
+        repo_id: &str,
+        revision: &str,
+        path: &str,
+    ) -> Result<GgufMetadata, CatalogError> {
+        let hf = &self.inner.hf;
+        let mut attempt = 0;
+        loop {
+            let resolved = hf.resolve_pinned(repo_id, revision, path).await?;
+            let token = if resolved.sends_token() {
+                hf.token()
+            } else {
+                None
+            };
+            let permits = hf.permits();
+            let _permit = permits
+                .acquire()
+                .await
+                .map_err(|e| CatalogError::Task(e.to_string()))?;
+            let result = inspect_resolved_url(
+                resolved.url().to_string(),
+                hf.user_agent().to_string(),
+                token,
+            )
+            .await;
+            drop(_permit);
+            match result {
+                Err(e)
+                    if attempt == 0
+                        && !resolved.sends_token()
+                        && matches!(e.http_status(), Some(401 | 403 | 410)) =>
+                {
+                    attempt += 1;
+                }
+                other => return other.map_err(CatalogError::from),
+            }
+        }
     }
 
     /// Estimates every variant of a repository at `context_length`, flagging the best one.
