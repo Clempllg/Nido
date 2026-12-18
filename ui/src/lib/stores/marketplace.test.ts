@@ -159,6 +159,13 @@ describe('explore store', () => {
     expect(explore.items.map((m) => m.repoId)).toEqual(['a/qwen']);
   });
 
+  it('keeps server results whose repository IDs differ from the submitted query', async () => {
+    searchModels.mockResolvedValueOnce(page([summary('a/related-model')]));
+    explore.setQuery('code completion');
+    await explore.search();
+    expect(explore.visible.map((m) => m.repoId)).toEqual(['a/related-model']);
+  });
+
   it('ignores short queries, filters loaded cards, and submits immediately on Enter', async () => {
     vi.useFakeTimers();
     explore.items = [summary('a/qwen'), summary('a/other')];

@@ -49,9 +49,11 @@ class ExploreStore {
 
   /** Loaded items after the client-side filters and the "Best fit" sort. */
   visible = $derived.by(() => {
+    const typed = this.query.trim().toLowerCase();
+    const matchesServerQuery = typed === this.#resultsQuery;
     const out = this.items.filter(
       (m) =>
-        m.repoId.toLowerCase().includes(this.query.trim().toLowerCase()) &&
+        (matchesServerQuery || m.repoId.toLowerCase().includes(typed)) &&
         matchesSize(m.sizeBillions, this.size) &&
         matchesCompat(ratings.rating(m.repoId), this.compat)
     );
@@ -76,6 +78,7 @@ class ExploreStore {
 
   #generation = 0;
   #submittedQuery = '';
+  #resultsQuery = $state('');
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   /** Updates the text and searches after the debounce delay. */
@@ -121,6 +124,7 @@ class ExploreStore {
     try {
       const page = await searchModels(this.#request(null));
       if (generation !== this.#generation) return;
+      this.#resultsQuery = query.toLowerCase();
       this.items = page.items;
       this.nextCursor = page.nextCursor;
       this.stale = page.stale;
