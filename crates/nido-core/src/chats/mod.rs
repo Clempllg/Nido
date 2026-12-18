@@ -816,6 +816,14 @@ impl Generation {
             })
             .await;
         self.service.finish_active(&self.chat_id);
+        // Never log the conversation itself: only ids, status and counters.
+        tracing::info!(
+            chat = %self.chat_id,
+            model = %self.model_id,
+            status = status.as_str(),
+            tokens = count,
+            "generation ended"
+        );
         match (outcome, saved) {
             (_, Err(e)) | (Outcome::Failed(e), _) => {
                 (self.sink)(GenerationEvent::Error { error: e })

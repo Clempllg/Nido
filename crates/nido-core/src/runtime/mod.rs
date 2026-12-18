@@ -233,6 +233,7 @@ impl Runtime {
             Ok(()) => Ok(()),
             Err(RuntimeError::Superseded) => Err(RuntimeError::Superseded),
             Err(err) => {
+                tracing::warn!(model = %request.model_id, error = %err, "model failed to load");
                 // Fallback: bring the previous model back and surface the error.
                 if let Some(prev) = previous
                     .filter(|p| p.options != request.options || p.model_id != request.model_id)
@@ -257,6 +258,7 @@ impl Runtime {
     /// Starts one server and waits for it to be healthy. The caller holds the op lock.
     async fn start(&self, request: &LoadRequest, token: u64) -> Result<(), RuntimeError> {
         let started = Instant::now();
+        tracing::info!(model = %request.model_id, "loading model");
         let rate = self.inner.read_rate.load(Ordering::Relaxed).max(1);
         let estimated_ms = (request.weights_bytes.saturating_mul(1000) / rate).max(1500);
         self.set_state(RuntimeState::Loading {
@@ -332,6 +334,11 @@ impl Runtime {
                 Ordering::Relaxed,
             );
         }
+        tracing::info!(
+            model = %request.model_id,
+            elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "model ready"
+        );
         self.set_state(RuntimeState::Ready {
             model_id: request.model_id.clone(),
             load_options: request.options.clone(),
@@ -362,6 +369,7 @@ impl Runtime {
             } else {
                 RuntimeError::Crashed(format!("exit code {code:?}: {}", last_lines(&tail, 6)))
             };
+            tracing::error!(model = %model_id, error = %err, "llama-server stopped unexpectedly");
             this.set_state(RuntimeState::Error {
                 model_id: Some(model_id),
                 error: err.clone_as_app_error(),

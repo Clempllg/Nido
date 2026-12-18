@@ -1,6 +1,7 @@
 //! Tauri adapter for Nido. Keep this crate thin: logic belongs in `nido-core`.
 
 mod commands;
+mod logging;
 mod menu;
 mod state;
 
@@ -40,6 +41,12 @@ pub fn run() {
                 Some(dir) => std::path::PathBuf::from(dir),
                 None => app.path().app_data_dir()?,
             };
+            let log_dir = logging::log_dir(&app.config().identifier, &data_dir);
+            if let Some(guard) = logging::init(&log_dir) {
+                // Dropping the guard would stop the log writer: keep it for the whole run.
+                app.manage(guard);
+            }
+            tracing::info!(version = nido_core::version(), "Nido starting");
             let db = Arc::new(Database::open(&data_dir.join("nido.db"))?);
             let hardware = Arc::new(HardwareService::system());
             // Warm the hardware cache in the background; system_profiler is slow.
@@ -88,6 +95,7 @@ pub fn run() {
                 models,
                 chats,
                 secrets,
+                log_dir,
             });
             app.set_menu(menu::build(app.handle())?)?;
             Ok(())
@@ -135,6 +143,11 @@ pub fn run() {
             commands::chats::patch_model_defaults,
             commands::chats::send_message,
             commands::chats::stop_generation,
+            commands::chats::regenerate,
+            commands::chats::export_chat_markdown,
+            commands::chats::save_chat_markdown,
+            commands::chats::search_chats,
+            commands::system::open_logs_folder,
             commands::settings::get_settings,
             commands::settings::update_settings,
         ])

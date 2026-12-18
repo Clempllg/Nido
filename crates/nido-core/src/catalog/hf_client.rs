@@ -227,6 +227,7 @@ impl HfClient {
             let status = resp.status().as_u16();
             let retryable = status == 429 || (500..=504).contains(&status) && status != 501;
             if retryable && attempt < self.retry.max_retries {
+                tracing::warn!(status, attempt, "Hugging Face request will be retried");
                 let retry_after = resp
                     .headers()
                     .get(reqwest::header::RETRY_AFTER)

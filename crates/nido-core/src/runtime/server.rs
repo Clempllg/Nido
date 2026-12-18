@@ -212,6 +212,7 @@ impl ServerLauncher for ProcessLauncher {
                 tokio::spawn(async move {
                     let mut lines = BufReader::new(pipe).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
+                        tracing::debug!(target: "llama_server", "{line}");
                         ring.push(line);
                     }
                 });
