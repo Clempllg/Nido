@@ -139,6 +139,7 @@ impl CatalogService {
 
         let mut set = JoinSet::new();
         for (repo, cat) in pool {
+            self.hf().pace_background("api").await;
             let svc = self.clone();
             set.spawn(async move { svc.evaluate(&repo, cat, context_length, &env).await });
         }

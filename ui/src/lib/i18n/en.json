@@ -195,6 +195,7 @@
   },
   "marketplace": {
     "title": "Marketplace",
+    "retryIn": "Hugging Face rate limit reached. Retrying in {count} seconds.",
     "tabs": {
       "label": "Marketplace sections",
       "recommended": "Recommended",

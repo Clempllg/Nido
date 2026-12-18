@@ -39,3 +39,7 @@ export function quickRating(repoId: string): Promise<QuickRating> {
 export function getRecommendations(): Promise<RecommendationSection[]> {
   return call<RecommendationSection[]>('get_recommendations');
 }
+
+export function hfRetryAfterSeconds(): Promise<number> {
+  return call<number>('hf_retry_after_seconds');
+}

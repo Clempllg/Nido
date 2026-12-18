@@ -125,6 +125,7 @@ pub fn run() {
             commands::hardware::get_hardware_profile,
             commands::hardware::get_memory_snapshot,
             commands::hardware::rescan_hardware,
+            commands::catalog::hf_retry_after_seconds,
             commands::catalog::search_models,
             commands::catalog::get_model_details,
             commands::catalog::estimate_variant,
