@@ -40,5 +40,26 @@ pub async fn update_settings(
             })?;
         }
     }
-    state.settings.update(patch).await
+    if let Some(dir) = patch.pointer("/models/directory").and_then(Value::as_str) {
+        let path = std::path::Path::new(dir);
+        if !path.is_absolute() {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "The models folder must be an absolute path",
+            ));
+        }
+        std::fs::create_dir_all(path).map_err(|e| {
+            AppError::new(ErrorCode::Io, "Could not create the models folder")
+                .with_details(e.to_string())
+        })?;
+    }
+    let settings = state.settings.update(patch).await?;
+    // New downloads use the new folder and the new limit; running ones are unaffected.
+    state
+        .downloads
+        .set_models_dir(std::path::PathBuf::from(&settings.models.directory));
+    state
+        .downloads
+        .set_concurrency(usize::from(settings.downloads.concurrent));
+    Ok(settings)
 }

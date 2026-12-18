@@ -837,7 +837,7 @@ async fn cancel_deletes_partial_files_and_the_job() {
     assert!(!fx.models_dir.join(INCOMPLETE_DIR).join(&id.0).exists());
     assert!(downloads_repo::list(&fx.db).unwrap().is_empty());
     let mut saw_removed = false;
-    while let Ok(ev) = events.try_recv() {
+    while let Some(ev) = events.try_next() {
         saw_removed |= matches!(ev, DownloadEvent::Removed { id: ref r } if *r == id);
     }
     assert!(saw_removed);
@@ -942,7 +942,7 @@ async fn progress_events_are_throttled_per_job() {
     wait_state(&fx.manager, &id, is_completed).await;
     let elapsed = started.elapsed().as_secs_f64();
     let mut downloading = 0;
-    while let Ok(ev) = rx.try_recv() {
+    while let Some(ev) = rx.try_next() {
         if matches!(ev, DownloadEvent::Updated { job } if matches!(job.state, DownloadState::Downloading { .. }))
         {
             downloading += 1;

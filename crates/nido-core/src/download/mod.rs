@@ -103,6 +103,34 @@ pub struct DownloadManager {
     inner: Arc<Inner>,
 }
 
+/// Receiver of [`DownloadEvent`]s.
+pub struct EventStream(broadcast::Receiver<DownloadEvent>);
+
+impl EventStream {
+    /// Next event, or `None` once the manager is gone. A slow consumer that missed events
+    /// simply continues: every event carries a full job snapshot.
+    pub async fn next(&mut self) -> Option<DownloadEvent> {
+        loop {
+            match self.0.recv().await {
+                Ok(event) => return Some(event),
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    }
+
+    /// Next event if one is already queued (tests).
+    pub fn try_next(&mut self) -> Option<DownloadEvent> {
+        loop {
+            match self.0.try_recv() {
+                Ok(event) => return Some(event),
+                Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+}
+
 /// How a worker ended.
 pub(crate) enum Outcome {
     Completed,
@@ -166,8 +194,8 @@ impl DownloadManager {
     }
 
     /// Subscribes to job changes.
-    pub fn subscribe(&self) -> broadcast::Receiver<DownloadEvent> {
-        self.inner.events.subscribe()
+    pub fn subscribe(&self) -> EventStream {
+        EventStream(self.inner.events.subscribe())
     }
 
     /// Changes the folder used by *new* jobs; existing jobs keep the folder they started in.

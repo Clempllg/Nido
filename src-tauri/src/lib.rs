@@ -7,7 +7,10 @@ mod state;
 use std::sync::Arc;
 
 use nido_core::catalog::{CatalogService, HfClient};
+use nido_core::download::DownloadManager;
 use nido_core::hardware::HardwareService;
+use nido_core::models::ModelsService;
+use nido_core::secrets::{KeychainStore, SecretStore};
 use nido_core::settings::SettingsService;
 use nido_core::storage::Database;
 use tauri::Manager;
@@ -24,6 +27,7 @@ pub fn core_version() -> &'static str {
 pub fn run() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             None::<Vec<&str>>,
@@ -41,16 +45,30 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let _ = warm.profile().await;
             });
-            // No Hugging Face token yet: Keychain storage arrives with the downloads milestone.
-            let catalog = CatalogService::new(
+            // The Hugging Face token lives in the macOS Keychain only (SPEC §10).
+            let secrets: Arc<dyn SecretStore> = Arc::new(KeychainStore::hf_token());
+            let token = secrets.get().unwrap_or(None);
+            let hf = HfClient::new(token).map_err(|e| e.to_string())?;
+            let catalog = CatalogService::new(Arc::clone(&db), Arc::clone(&hardware), hf.clone());
+            let settings = Arc::new(SettingsService::new(Arc::clone(&db), &data_dir));
+            let current = tauri::async_runtime::block_on(settings.get())?;
+            let downloads = DownloadManager::new(
                 Arc::clone(&db),
-                Arc::clone(&hardware),
-                HfClient::new(None).map_err(|e| e.to_string())?,
-            );
+                hf,
+                std::path::PathBuf::from(&current.models.directory),
+                usize::from(current.downloads.concurrent),
+            )?;
+            let models = ModelsService::new(Arc::clone(&db));
+            // Unfinished downloads come back paused; models whose files vanished are flagged.
+            tauri::async_runtime::block_on(downloads.restore())?;
+            tauri::async_runtime::block_on(models.reconcile())?;
             app.manage(AppState {
                 catalog,
                 hardware,
-                settings: Arc::new(SettingsService::new(db, &data_dir)),
+                settings,
+                downloads,
+                models,
+                secrets,
             });
             app.set_menu(menu::build(app.handle())?)?;
             Ok(())
@@ -66,6 +84,21 @@ pub fn run() {
             commands::catalog::estimate_variants,
             commands::catalog::quick_rating,
             commands::catalog::get_recommendations,
+            commands::downloads::start_download,
+            commands::downloads::pause_download,
+            commands::downloads::resume_download,
+            commands::downloads::cancel_download,
+            commands::downloads::list_downloads,
+            commands::downloads::subscribe_downloads,
+            commands::downloads::cleanup_incomplete_downloads,
+            commands::models::list_installed_models,
+            commands::models::delete_model,
+            commands::models::reveal_model_in_finder,
+            commands::models::get_disk_usage,
+            commands::models::reveal_models_directory,
+            commands::models::pick_models_directory,
+            commands::models::set_hf_token,
+            commands::models::has_hf_token,
             commands::settings::get_settings,
             commands::settings::update_settings,
         ])
