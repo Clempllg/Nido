@@ -6,6 +6,7 @@ mod state;
 
 use std::sync::Arc;
 
+use nido_core::catalog::{CatalogService, HfClient};
 use nido_core::hardware::HardwareService;
 use nido_core::settings::SettingsService;
 use nido_core::storage::Database;
@@ -28,7 +29,11 @@ pub fn run() {
             None::<Vec<&str>>,
         ))
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
+            // `NIDO_DATA_DIR` lets developers run against a scratch directory.
+            let data_dir = match std::env::var_os("NIDO_DATA_DIR") {
+                Some(dir) => std::path::PathBuf::from(dir),
+                None => app.path().app_data_dir()?,
+            };
             let db = Arc::new(Database::open(&data_dir.join("nido.db"))?);
             let hardware = Arc::new(HardwareService::system());
             // Warm the hardware cache in the background; system_profiler is slow.
@@ -36,7 +41,14 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let _ = warm.profile().await;
             });
+            // No Hugging Face token yet: Keychain storage arrives with the downloads milestone.
+            let catalog = CatalogService::new(
+                Arc::clone(&db),
+                Arc::clone(&hardware),
+                HfClient::new(None).map_err(|e| e.to_string())?,
+            );
             app.manage(AppState {
+                catalog,
                 hardware,
                 settings: Arc::new(SettingsService::new(db, &data_dir)),
             });
@@ -48,6 +60,12 @@ pub fn run() {
             commands::hardware::get_hardware_profile,
             commands::hardware::get_memory_snapshot,
             commands::hardware::rescan_hardware,
+            commands::catalog::search_models,
+            commands::catalog::get_model_details,
+            commands::catalog::estimate_variant,
+            commands::catalog::estimate_variants,
+            commands::catalog::quick_rating,
+            commands::catalog::get_recommendations,
             commands::settings::get_settings,
             commands::settings::update_settings,
         ])
