@@ -20,3 +20,16 @@ export const easingFn = {
   emphasized: (t: number): number => 1 - Math.pow(1 - t, 5),
   exit: (t: number): number => t * t * t
 } as const;
+
+/**
+ * "Streaming text" (transitions.dev): words of a streamed answer resolve in order through opacity
+ * plus a small blur. `gap` is the delay between words, `fade` how long one word takes.
+ */
+export const streamText = {
+  gap: 60,
+  fade: 350,
+  blur: 1,
+  /** Longest a word may wait behind the ones before it, so a fast stream never lags far behind. */
+  maxLag: 500,
+  ease: 'cubic-bezier(0.22, 1, 0.36, 1)'
+} as const;
