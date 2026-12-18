@@ -158,6 +158,15 @@ impl Runtime {
         ChatStream::open(&self.inner.http, &endpoint, request).await
     }
 
+    /// OS process id of the current server, if any.
+    pub fn server_pid(&self) -> Option<u32> {
+        self.inner
+            .running
+            .lock()
+            .ok()
+            .and_then(|r| r.as_ref().and_then(|r| r.handle.pid))
+    }
+
     /// Last stderr lines of the current server (diagnostics).
     pub fn stderr_tail(&self, lines: usize) -> String {
         self.inner
