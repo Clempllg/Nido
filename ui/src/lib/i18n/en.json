@@ -87,8 +87,8 @@
       "placeholderNoModel": "Message",
       "send": "Send",
       "attachImage": "Attach images",
-      "attachedImage": "Attached image",
-      "removeImage": "Remove image",
+      "attachedImage": "Attached image {n}",
+      "removeImage": "Remove image {n}",
       "invalidImage": "Choose PNG or JPEG images up to 5 MiB.",
       "unreadablePaste": "The clipboard files could not be read.",
       "imagesUnsupported": "This model does not accept images.",
@@ -123,6 +123,7 @@
     "copyCode": "Copy code",
     "info": "{model} · {quant} · {preset} · {speed} tok/s",
     "tokenUsage": "Token usage",
+    "imageUnavailable": "Image unavailable",
     "promptTokens": "Prompt tokens: {count}",
     "generatedTokens": "Generated tokens: {count}",
     "infoNoSpeed": "{model} · {quant} · {preset}",
@@ -515,7 +516,17 @@
       "diskIncomplete": "{size} in incomplete downloads",
       "diskUnknown": "Not measured yet",
       "cleanupDone": "Freed {size}.",
-      "cleanupNothing": "No incomplete downloads to clean up."
+      "cleanupNothing": "No incomplete downloads to clean up.",
+      "cleanupConfirm": {
+        "title": "Clean up incomplete downloads?",
+        "description": "Partial files of cancelled or interrupted downloads ({size}) will be deleted from the models folder. Downloads in progress are not affected.",
+        "confirm": "Clean up"
+      },
+      "changeConfirm": {
+        "title": "Change the models folder?",
+        "description": "New downloads will be saved in the folder you choose. Models in the current folder are not moved or deleted.",
+        "confirm": "Choose folder…"
+      }
     },
     "engine": {
       "contextLength": "Context length",
@@ -549,6 +560,11 @@
       "tokenSave": "Save",
       "tokenAdded": "Token saved to the Keychain.",
       "tokenRemoved": "Token removed.",
+      "removeTokenConfirm": {
+        "title": "Remove the Hugging Face token?",
+        "description": "The token will be deleted from your Keychain. Gated models will not download until you add a token again.",
+        "confirm": "Remove"
+      },
       "concurrentHint": "How many models download at the same time."
     },
     "providers": {
@@ -741,6 +757,11 @@
     "pause": "Pause",
     "resume": "Resume",
     "cancel": "Cancel download",
+    "cancelConfirm": {
+      "title": "Cancel the download of {name}?",
+      "description": "The part already downloaded ({size}) will be deleted.",
+      "confirm": "Discard download"
+    },
     "dismiss": "Dismiss",
     "retry": "Retry",
     "progressLabel": "Download progress of {name}",
@@ -753,6 +774,7 @@
     "nidoIdle": "No model loaded",
     "trigger": "Choose a model",
     "label": "Model picker",
+    "listLabel": "Model picker · {name}",
     "search": "Search models",
     "recent": "Recent",
     "installed": "Installed",

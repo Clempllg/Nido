@@ -139,7 +139,6 @@
           >
             <input
               type="checkbox"
-              id="import-{c.key}"
               aria-label={t('settings.providers.import.select', { name: c.displayName })}
               checked={selected.has(c.key)}
               disabled={c.alreadyImported}

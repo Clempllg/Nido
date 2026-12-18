@@ -60,7 +60,7 @@
         {@const isSelected = variant.quant === selected}
         <!-- Row clicks are a mouse convenience; the Select button in the row is the keyboard path. -->
         <tr
-          aria-selected={isSelected}
+          aria-current={isSelected ? 'true' : undefined}
           onclick={() => onselect(variant.quant)}
           class={cn(
             'cursor-pointer border-t border-border transition-colors duration-(--dur-fast) ease-standard',

@@ -50,10 +50,15 @@
         step="1"
         aria-label={t('settings.engine.gpuCount')}
         value={e.gpuLayers}
-        onchange={(ev) =>
-          settings.update({
-            engine: { gpuLayers: Math.max(0, Math.round(ev.currentTarget.valueAsNumber || 0)) }
-          })}
+        onchange={(ev) => {
+          const typed = ev.currentTarget.valueAsNumber;
+          // An empty field is not "0 layers" (CPU only): keep the previous value.
+          if (!Number.isFinite(typed)) {
+            ev.currentTarget.value = String(e.gpuLayers);
+            return;
+          }
+          void settings.update({ engine: { gpuLayers: Math.max(0, Math.round(typed)) } });
+        }}
         class="h-(--control-h-sm) w-20 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums"
       />
     {/if}

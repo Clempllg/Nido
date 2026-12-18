@@ -304,7 +304,7 @@
     <ul
       id="model-picker-list"
       role="listbox"
-      aria-label={t('picker.label') + ' · ' + listboxLabel}
+      aria-label={t('picker.listLabel', { name: listboxLabel })}
       class="max-h-72 overflow-y-auto p-1"
     >
       {#if external}
