@@ -1,0 +1,60 @@
+<script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { duration, scaleFade } from '#lib/motion';
+  import { cn } from '#lib/utils/cn';
+  import ProgressRing from './ProgressRing.svelte';
+
+  interface Props {
+    status: 'loading' | 'ready' | 'error' | 'idle';
+    /** Load progress, 0 to 100, shown on the ring while `status` is `loading`. */
+    progress?: number | null;
+    /** Accessible name of the ring while loading. */
+    label?: string;
+    class?: string;
+  }
+
+  let { status, progress = null, label, class: className }: Props = $props();
+
+  // When a load finishes the ring first completes (and turns green), then it is swapped for the
+  // status dot with a short scale-fade, so the end of the loop reads as "now ready".
+  let finishing = $state(false);
+  let previous: Props['status'] | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  $effect(() => {
+    const current = status;
+    if (previous === 'loading' && current === 'ready') {
+      finishing = true;
+      timer = setTimeout(() => (finishing = false), duration.base + duration.fast);
+    } else if (current !== 'ready') {
+      finishing = false;
+      clearTimeout(timer);
+    }
+    previous = current;
+  });
+
+  onDestroy(() => clearTimeout(timer));
+
+  const dotColor = $derived(
+    status === 'ready' ? 'bg-good' : status === 'error' ? 'bg-poor' : 'bg-wont'
+  );
+</script>
+
+<span class={cn('relative inline-grid size-3.5 shrink-0 place-items-center', className)}>
+  {#if status === 'loading' || finishing}
+    <span class="col-start-1 row-start-1" out:scaleFade={{ start: 0.5 }}>
+      <ProgressRing
+        value={finishing ? 100 : progress}
+        tone={finishing ? 'good' : 'accent'}
+        size={14}
+        {label}
+      />
+    </span>
+  {:else}
+    <span
+      aria-hidden="true"
+      class={cn('col-start-1 row-start-1 size-2 rounded-full', dotColor)}
+      in:scaleFade={{ start: 0.3 }}
+    ></span>
+  {/if}
+</span>

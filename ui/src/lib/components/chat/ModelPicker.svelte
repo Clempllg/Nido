@@ -14,7 +14,7 @@
   import { formatSpeed } from '#lib/utils/format';
   import { formatShortcut, shortcuts } from '#lib/utils/keyboard';
   import RatingBadge from '../marketplace/RatingBadge.svelte';
-  import { ConfirmDialog, Kbd, Popover, ProgressRing, Switch } from '../ui';
+  import { ConfirmDialog, Kbd, Popover, StatusDot, Switch } from '../ui';
 
   interface Props {
     /** The model of the open chat. */
@@ -162,21 +162,15 @@
         : t('picker.trigger')}
       class="inline-flex h-(--control-h) max-w-64 items-center gap-2 rounded-md px-2 text-sm text-fg-secondary transition-colors duration-(--dur-fast) ease-standard hover:bg-elevated hover:text-fg"
     >
-      {#if loadingThis}
-        <ProgressRing
-          value={runtime.progress}
-          size={14}
-          label={t('picker.loading', { model: current?.displayName ?? '' })}
-        />
-      {:else}
-        <span
-          aria-hidden="true"
-          class={cn(
-            'size-2 shrink-0 rounded-full',
-            runtime.isReady && runtime.activeModel === modelId ? 'bg-good' : 'bg-wont'
-          )}
-        ></span>
-      {/if}
+      <StatusDot
+        status={loadingThis
+          ? 'loading'
+          : runtime.isReady && runtime.activeModel === modelId
+            ? 'ready'
+            : 'idle'}
+        progress={runtime.progress}
+        label={t('picker.loading', { model: current?.displayName ?? '' })}
+      />
       <span class="min-w-0 truncate">{current?.displayName ?? t('picker.trigger')}</span>
       <ChevronDown class="size-3.5 shrink-0" aria-hidden="true" />
     </button>

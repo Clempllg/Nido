@@ -23,3 +23,4 @@ export { default as Switch } from './Switch.svelte';
 export { default as Toast } from './Toast.svelte';
 export { default as Toaster } from './Toaster.svelte';
 export { default as Tooltip } from './Tooltip.svelte';
+export { default as StatusDot } from './StatusDot.svelte';
