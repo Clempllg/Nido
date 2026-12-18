@@ -111,7 +111,7 @@ impl GenerationOptions {
 /// preset switches to the preset that matches, or `Custom`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
-#[ts(export, rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase", optional_fields)]
 pub struct OptionsPatch {
     /// Preset to apply.
     pub preset: Option<Preset>,
@@ -128,7 +128,7 @@ pub struct OptionsPatch {
     /// Repetition penalty.
     pub repeat_penalty: Option<f32>,
     /// Random seed.
-    #[ts(type = "number | null")]
+    #[ts(type = "number", optional)]
     pub seed: Option<i64>,
     /// Maximum response length (0 = unlimited).
     pub max_tokens: Option<u32>,

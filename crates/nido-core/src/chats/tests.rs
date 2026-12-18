@@ -368,6 +368,26 @@ async fn option_resolution_chain_and_presets() {
     assert_eq!((r.preset, r.options.temperature), (Preset::Precise, 0.2));
     assert_eq!(r.options.system_prompt.as_deref(), Some("model prompt"));
 
+    // Patching merges into the saved defaults instead of replacing them.
+    let merged = f
+        .service
+        .patch_model_defaults(
+            "a/b:Q4_K_M",
+            OptionsPatch {
+                max_tokens: Some(99),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        merged.generation.system_prompt.as_deref(),
+        Some("model prompt")
+    );
+    assert_eq!(merged.generation.max_tokens, Some(99));
+    assert_eq!(merged.load.unwrap().context_length, 2048);
+
     // Chat override wins; presets apply instantly; editing a value goes Custom.
     let r = f
         .service

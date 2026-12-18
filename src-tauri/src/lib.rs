@@ -132,6 +132,7 @@ pub fn run() {
             commands::chats::reset_chat_options,
             commands::chats::get_model_defaults,
             commands::chats::set_model_defaults,
+            commands::chats::patch_model_defaults,
             commands::chats::send_message,
             commands::chats::stop_generation,
             commands::settings::get_settings,

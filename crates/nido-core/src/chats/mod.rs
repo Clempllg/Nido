@@ -309,6 +309,22 @@ impl ChatService {
             .await
     }
 
+    /// Merges generation and/or load options into a model's saved defaults.
+    pub async fn patch_model_defaults(
+        &self,
+        model_id: &str,
+        patch: OptionsPatch,
+        load: Option<LoadOptions>,
+    ) -> Result<ModelDefaults, AppError> {
+        let current = self.get_model_defaults(model_id).await?;
+        let next = ModelDefaults {
+            generation: current.generation.merged_with(&patch),
+            load: load.or(current.load),
+        };
+        self.set_model_defaults(model_id, next.clone()).await?;
+        Ok(next)
+    }
+
     /// Loads an installed model. Without `options`, uses the model's saved load options, then
     /// the Settings > Engine values.
     pub async fn load_model(

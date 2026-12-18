@@ -11,40 +11,40 @@ export type OptionsPatch = {
 /**
  * Preset to apply.
  */
-preset: Preset | null, 
+preset?: Preset, 
 /**
  * System prompt (empty string clears it).
  */
-systemPrompt: string | null, 
+systemPrompt?: string, 
 /**
  * Sampling temperature.
  */
-temperature: number | null, 
+temperature?: number, 
 /**
  * Nucleus sampling.
  */
-topP: number | null, 
+topP?: number, 
 /**
  * Top-k sampling.
  */
-topK: number | null, 
+topK?: number, 
 /**
  * Min-p sampling.
  */
-minP: number | null, 
+minP?: number, 
 /**
  * Repetition penalty.
  */
-repeatPenalty: number | null, 
+repeatPenalty?: number, 
 /**
  * Random seed.
  */
-seed: number | null, 
+seed?: number, 
 /**
  * Maximum response length (0 = unlimited).
  */
-maxTokens: number | null, 
+maxTokens?: number, 
 /**
  * Thinking toggle.
  */
-thinking: boolean | null, };
+thinking?: boolean, };

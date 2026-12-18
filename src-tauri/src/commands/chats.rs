@@ -6,7 +6,7 @@ use nido_core::chats::{
     Chat, ChatSummary, ChatWithMessages, GenerationEvent, GenerationSink, Message,
 };
 use nido_core::error::AppError;
-use nido_core::options::{ModelDefaults, OptionsPatch, ResolvedOptions};
+use nido_core::options::{LoadOptions, ModelDefaults, OptionsPatch, ResolvedOptions};
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -118,5 +118,17 @@ pub async fn send_message(
 #[tauri::command]
 pub async fn stop_generation(state: State<'_, AppState>, chat_id: String) -> Result<(), AppError> {
     state.chats.stop_generation(&chat_id);
+    Ok(())
+}
+
+/// Merges generation and/or load options into a model's saved defaults.
+#[tauri::command]
+pub async fn patch_model_defaults(
+    state: State<'_, AppState>,
+    id: String,
+    patch: OptionsPatch,
+    load: Option<LoadOptions>,
+) -> Result<(), AppError> {
+    state.chats.patch_model_defaults(&id, patch, load).await?;
     Ok(())
 }
