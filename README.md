@@ -54,7 +54,9 @@ otherwise.
   supported.
 - **Downloads**: resumable and pausable, with checksum verification.
 - **Local chat**: streaming answers, Markdown and code blocks, reasoning blocks, per-model
-  options, chat history and search.
+  options, chat history and search. Long code pastes become reviewable snippets. Use **Attach
+  source files** to add UTF-8 files up to 256 KB each. Open a snippet to inspect, highlight or
+  copy the code before sending and from chat history.
 - **Private by design**: no telemetry; your Hugging Face token (optional, for gated models)
   and any provider API key are stored in the macOS Keychain only. Connections to providers
   are off until you add one, and Nido warns when a provider is not on your Mac.

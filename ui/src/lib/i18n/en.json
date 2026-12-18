@@ -79,6 +79,12 @@
       "cta": "Browse the Marketplace",
       "connect": "Connect a provider"
     },
+    "snippets": {
+      "attach": "Attach source files",
+      "fileError": "Choose a non-empty UTF-8 source file up to 256 KB.",
+      "pasted": "Pasted code",
+      "remove": "Remove {name}"
+    },
     "composer": {
       "disabledReason": "Load a model to start chatting",
       "label": "Message",

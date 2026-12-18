@@ -55,8 +55,8 @@ const aliases: Record<string, string> = {
 /** Canonical grammar name for a fence label, or `null` when it is not supported. */
 export function resolveLanguage(label: string | undefined): string | null {
   const name = (label ?? '').trim().toLowerCase().split(/\s+/)[0] ?? '';
-  const canonical = aliases[name] ?? name;
-  return canonical in languages ? canonical : null;
+  const canonical = Object.hasOwn(aliases, name) ? aliases[name]! : name;
+  return Object.hasOwn(languages, canonical) ? canonical : null;
 }
 
 let highlighter: Promise<HighlighterCore> | null = null;

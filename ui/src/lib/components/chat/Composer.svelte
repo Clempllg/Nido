@@ -1,10 +1,18 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { ArrowUp, Square } from '@lucide/svelte';
+  import { ArrowUp, FileCode, Square } from '@lucide/svelte';
+  import {
+    composeSnippetMessage,
+    MAX_SOURCE_BYTES,
+    readSourceFile,
+    snippetFromPaste,
+    type CodeSnippet
+  } from '#lib/markdown/snippets';
   import { t } from '#lib/i18n/t';
   import { cn } from '#lib/utils/cn';
   import { formatShortcut, shortcuts } from '#lib/utils/keyboard';
   import { IconButton } from '../ui';
+  import SnippetCard from './SnippetCard.svelte';
 
   interface Props {
     /** Disables the input and explains why. */
@@ -33,7 +41,44 @@
 
   let value = $state('');
   let input = $state<HTMLTextAreaElement>();
-  const canSend = $derived(!disabledReason && value.trim().length > 0 && !generating);
+  let sourcePicker = $state<HTMLInputElement>();
+  let snippets = $state<(CodeSnippet & { id: number })[]>([]);
+  let fileError = $state('');
+  let readingFiles = $state(false);
+  let nextId = 0;
+  const canSend = $derived(
+    !disabledReason &&
+      !generating &&
+      !readingFiles &&
+      (value.trim().length > 0 || snippets.length > 0)
+  );
+
+  function onpaste(event: ClipboardEvent) {
+    // Let the browser handle ordinary clipboard text and other attachment types.
+    const text = event.clipboardData?.getData('text/plain') ?? '';
+    if (text.length > MAX_SOURCE_BYTES) return;
+    const snippet = snippetFromPaste(text);
+    if (!snippet) return;
+    event.preventDefault();
+    snippets.push({ ...snippet, id: nextId++ });
+  }
+
+  async function addSourceFiles(event: Event) {
+    const picker = event.currentTarget as HTMLInputElement;
+    const files = Array.from(picker.files ?? []);
+    picker.value = '';
+    if (!files.length) return;
+    readingFiles = true;
+    const results = await Promise.allSettled(files.map(readSourceFile));
+    for (const result of results) {
+      if (result.status === 'fulfilled') snippets.push({ ...result.value, id: nextId++ });
+    }
+    fileError = results.some((result) => result.status === 'rejected')
+      ? t('chat.snippets.fileError')
+      : '';
+    readingFiles = false;
+    focus();
+  }
 
   /** Grows the textarea from 1 to 10 lines, then scrolls. */
   function resize() {
@@ -50,8 +95,10 @@
 
   function submit() {
     if (!canSend) return;
-    const text = value;
+    const text = composeSnippetMessage(value, snippets);
     value = '';
+    snippets = [];
+    fileError = '';
     onsend(text);
   }
 
@@ -75,10 +122,27 @@
       {@render reasonAction?.()}
     </div>
   {/if}
+  {#if snippets.length}
+    <div class="grid max-h-60 gap-2 overflow-auto px-4 pt-3">
+      {#each snippets as snippet (snippet.id)}
+        <SnippetCard
+          {snippet}
+          onremove={() => {
+            snippets = snippets.filter((item) => item.id !== snippet.id);
+            focus();
+          }}
+        />
+      {/each}
+    </div>
+  {/if}
+  {#if fileError}
+    <p role="alert" class="px-4 pt-3 text-sm text-poor-text">{fileError}</p>
+  {/if}
   <textarea
     bind:this={input}
     bind:value
     {onkeydown}
+    {onpaste}
     rows="1"
     disabled={!!disabledReason}
     {placeholder}
@@ -86,7 +150,17 @@
     class="block max-h-60 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-base text-fg outline-none placeholder:text-fg-secondary disabled:opacity-50 nido-bare-focus"
   ></textarea>
   <div class="flex items-center gap-1 px-2 pb-2">
-    <div class="flex min-w-0 flex-1 items-center gap-1">{@render controls?.()}</div>
+    <div class="flex min-w-0 flex-1 items-center gap-1">
+      {@render controls?.()}
+      <input bind:this={sourcePicker} type="file" multiple hidden onchange={addSourceFiles} />
+      <IconButton
+        label={t('chat.snippets.attach')}
+        disabled={!!disabledReason || generating || readingFiles}
+        onclick={() => sourcePicker?.click()}
+      >
+        <FileCode class="size-4" aria-hidden="true" />
+      </IconButton>
+    </div>
     {#if generating}
       <IconButton
         label="{t('chat.composer.stop')} ({formatShortcut(shortcuts.stopGeneration[0])})"
