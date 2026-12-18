@@ -974,6 +974,9 @@ impl Generation {
                             reasoning.push_str(&text);
                             (self.sink)(GenerationEvent::ReasoningDelta { text });
                         }
+                        Ok(Some(StreamItem::TokenProgress(generated_token_count))) => {
+                            (self.sink)(GenerationEvent::TokenProgress { generated_token_count });
+                        }
                         Ok(Some(StreamItem::Done { tokens_per_second, token_count, prompt_token_count, generated_token_count })) => {
                             break Outcome::Complete { tokens_per_second, token_count, prompt_token_count, generated_token_count };
                         }

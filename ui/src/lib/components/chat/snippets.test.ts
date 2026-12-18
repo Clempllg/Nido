@@ -74,6 +74,49 @@ describe('code snippets', () => {
     });
   });
 
+  it('previews mixed pasted attachments from the clipboard item list', async () => {
+    const onsend = vi.fn();
+    render(Host, {
+      component: Composer,
+      childProps: {
+        placeholder: 'Message',
+        generating: false,
+        allowImages: true,
+        onsend,
+        onstop: vi.fn()
+      }
+    });
+    const files = [
+      new File(['print(42)'], 'example.py', { type: 'text/plain' }),
+      new File(['image'], 'photo.JPG'),
+      new File([new Uint8Array([0, 159])], 'document.pdf', { type: 'application/pdf' })
+    ];
+    const input = screen.getByRole('textbox');
+    await fireEvent.paste(input, {
+      clipboardData: {
+        files: [],
+        items: files.map((file) => ({ kind: 'file', getAsFile: () => file })),
+        getData: () => code
+      }
+    });
+    await screen.findByText('example.py');
+    await screen.findByRole('img');
+    expect(screen.getByRole('alert')).toHaveTextContent('UTF-8');
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(readSnippetMessage(onsend.mock.calls[0]![0]).snippets).toEqual([
+      { code: 'print(42)', language: 'python', filename: 'example.py' }
+    ]);
+    expect(onsend.mock.calls[0]![1]).toEqual(['data:image/jpeg;base64,aW1hZ2U=']);
+  });
+
+  it('leaves ordinary text insertion to the browser', async () => {
+    const { input } = composer();
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: { getData: () => 'normal text' } });
+    await fireEvent(input, event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
   it('keeps code and images together through a rejected send and retry', async () => {
     const onsend = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     render(Host, {

@@ -499,6 +499,9 @@ function stream(chat: Chat, prompt: string, onEvent: (event: GenerationEvent) =>
     let answer = '';
     let reasoning = '';
     let reasoningMs: number | null = null;
+    let generatedTokenCount = 0;
+    const reportToken = () =>
+      onEvent({ kind: 'tokenProgress', generatedTokenCount: ++generatedTokenCount });
     const thinkStart = Date.now();
     // Like a Qwen3-style template: thinking is on unless the user turned it off.
     const supports = mockListInstalled().find((m) => m.id === chat.modelId)?.supportsThinking;
@@ -507,6 +510,7 @@ function stream(chat: Chat, prompt: string, onEvent: (event: GenerationEvent) =>
         if (stopped) break;
         reasoning += word;
         onEvent({ kind: 'reasoningDelta', text: word });
+        reportToken();
         await delay(pause);
       }
       reasoningMs = Date.now() - thinkStart;
@@ -516,6 +520,7 @@ function stream(chat: Chat, prompt: string, onEvent: (event: GenerationEvent) =>
       if (stopped) break;
       answer += word;
       onEvent({ kind: 'contentDelta', text: word });
+      reportToken();
       await delay(pause);
     }
     stops.delete(chatId);
@@ -532,7 +537,7 @@ function stream(chat: Chat, prompt: string, onEvent: (event: GenerationEvent) =>
       tokensPerSecond: stopped ? null : tps,
       tokenCount: stopped ? null : words.length,
       promptTokenCount: null,
-      generatedTokenCount: null,
+      generatedTokenCount: stopped ? null : generatedTokenCount,
       status: stopped ? 'stopped' : 'complete',
       createdAt: Date.now(),
       reasoningMs
@@ -544,7 +549,7 @@ function stream(chat: Chat, prompt: string, onEvent: (event: GenerationEvent) =>
       tokensPerSecond: stopped ? null : tps,
       tokenCount: stopped ? null : words.length,
       promptTokenCount: null,
-      generatedTokenCount: null,
+      generatedTokenCount: stopped ? null : generatedTokenCount,
       stopped
     });
   })();

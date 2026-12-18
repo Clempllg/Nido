@@ -219,6 +219,11 @@ pub enum GenerationEvent {
         /// Text to append.
         text: String,
     },
+    /// Server-reported output tokens so far, including reasoning.
+    TokenProgress {
+        /// Cumulative number of generated tokens.
+        generated_token_count: u32,
+    },
     /// Generation ended (the message is persisted).
     Finished {
         /// Generation speed.

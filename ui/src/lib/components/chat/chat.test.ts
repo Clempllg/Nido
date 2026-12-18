@@ -121,7 +121,20 @@ describe('Composer', () => {
     expect(onsend).toHaveBeenCalledWith('', ['data:image/png;base64,aW1hZ2U=']);
     expect(screen.getByRole('img', { name: 'Attached image' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Send' }));
-    expect(screen.queryByRole('img', { name: 'Attached image' })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('img', { name: 'Attached image' })).toBeNull());
+  });
+
+  it('removes the last image preview when its remove button is clicked', async () => {
+    const { user, onsend } = setup({ allowImages: true });
+    const file = new File(['image'], 'clipboard.png', { type: 'image/png' });
+    await fireEvent.paste(screen.getByRole('textbox'), {
+      clipboardData: { files: [file], getData: () => '' }
+    });
+    const preview = await screen.findByRole('img', { name: 'Attached image' });
+    await user.click(screen.getByRole('button', { name: 'Remove image' }));
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    await waitFor(() => expect(preview).not.toBeInTheDocument());
+    expect(onsend).not.toHaveBeenCalled();
   });
 
   it('sends on Enter and keeps Shift+Enter for new lines', async () => {

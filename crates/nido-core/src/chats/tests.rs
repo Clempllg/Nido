@@ -102,7 +102,15 @@ async fn sends_a_message_streams_and_persists_everything() {
             message_id: id.clone()
         }
     );
-    assert!(seen.contains(&GenerationEvent::ReasoningDelta { text: "hmm".into() }));
+    assert_eq!(
+        seen[1..3],
+        [
+            GenerationEvent::ReasoningDelta { text: "hmm".into() },
+            GenerationEvent::TokenProgress {
+                generated_token_count: 1
+            }
+        ]
+    );
     assert!(seen.contains(&GenerationEvent::ContentDelta {
         text: " world".into()
     }));

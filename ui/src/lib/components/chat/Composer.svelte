@@ -9,6 +9,7 @@
     type CodeSnippet
   } from '#lib/markdown/snippets';
   import { t, type MessageKey } from '#lib/i18n/t';
+  import { scaleFade } from '#lib/motion';
   import { cn } from '#lib/utils/cn';
   import { formatShortcut, shortcuts } from '#lib/utils/keyboard';
   import { IconButton } from '../ui';
@@ -77,13 +78,13 @@
     });
   }
 
+  function isSupportedImage(file: File): boolean {
+    return MIME_TYPES.includes(file.type) && file.size > 0 && file.size <= MAX_IMAGE_BYTES;
+  }
+
   async function attach(files: File[]) {
     if (!canAttach || !files.length) return;
-    if (
-      files.some(
-        (file) => !MIME_TYPES.includes(file.type) || !file.size || file.size > MAX_IMAGE_BYTES
-      )
-    ) {
+    if (!files.every(isSupportedImage)) {
       imageError = 'chat.composer.invalidImage';
       return;
     }
@@ -104,29 +105,69 @@
   }
 
   function onpaste(event: ClipboardEvent) {
-    if (sending) return;
-    const files = Array.from(event.clipboardData?.files ?? []).filter((file) =>
-      file.type.startsWith('image/')
-    );
-    if (files.length && canAttach) {
-      event.preventDefault();
-      void attach(files);
+    if (sending || disabledReason || !event.clipboardData) return;
+    const clipboard = event.clipboardData;
+    // The file list and item list can describe the same clipboard entries.
+    const files = Array.from(clipboard.files ?? []);
+    if (!files.length) {
+      for (const item of Array.from(clipboard.items ?? [])) {
+        if (item.kind !== 'file') continue;
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+
+    if (!files.length) {
+      if (Array.from(clipboard.types ?? []).includes('Files')) {
+        event.preventDefault();
+        fileError = t('chat.composer.unreadablePaste');
+        return;
+      }
+      const text = clipboard.getData('text/plain');
+      const snippet = text.length <= MAX_SOURCE_BYTES ? snippetFromPaste(text) : null;
+      if (snippet) {
+        event.preventDefault();
+        snippets.push({ ...snippet, id: nextId++ });
+      }
       return;
     }
-    // Let the browser handle ordinary clipboard text and other attachment types.
-    const text = event.clipboardData?.getData('text/plain') ?? '';
-    if (text.length > MAX_SOURCE_BYTES) return;
-    const snippet = snippetFromPaste(text);
-    if (!snippet) return;
+
     event.preventDefault();
-    snippets.push({ ...snippet, id: nextId++ });
+    if (generating) return;
+    const pastedImages: File[] = [];
+    const pastedSources: File[] = [];
+    for (const file of files) {
+      let type = file.type;
+      if (!type || type === 'application/octet-stream') {
+        if (/\.png$/i.test(file.name)) type = 'image/png';
+        if (/\.jpe?g$/i.test(file.name)) type = 'image/jpeg';
+      }
+      if (type.startsWith('image/')) {
+        pastedImages.push(type === file.type ? file : new File([file], file.name, { type }));
+      } else {
+        pastedSources.push(file);
+      }
+    }
+    if (pastedImages.length && !allowImages) {
+      imageError = 'chat.composer.imagesUnsupported';
+    } else if (pastedImages.length) {
+      const validImages = pastedImages.filter(isSupportedImage);
+      if (validImages.length) void attach(validImages);
+      if (validImages.length !== pastedImages.length) imageError = 'chat.composer.invalidImage';
+    }
+    if (pastedSources.length) void attachSources(pastedSources);
   }
 
-  async function addSourceFiles(event: Event) {
+  function addSourceFiles(event: Event) {
     const picker = event.currentTarget as HTMLInputElement;
     const files = Array.from(picker.files ?? []);
     picker.value = '';
-    if (!files.length) return;
+    if (files.length) void attachSources(files);
+    focus();
+  }
+
+  async function attachSources(files: File[]) {
+    if (readingFiles) return;
     readingFiles = true;
     const results = await Promise.allSettled(files.map(readSourceFile));
     for (const result of results) {
@@ -136,7 +177,6 @@
       ? t('chat.snippets.fileError')
       : '';
     readingFiles = false;
-    focus();
   }
 
   /** Grows the textarea from 1 to 10 lines, then scrolls. */
@@ -191,30 +231,28 @@
       {@render reasonAction?.()}
     </div>
   {/if}
-  {#if images.length}
-    <div class="flex flex-wrap gap-2 px-4 pt-3">
-      {#each images as image (image.id)}
-        <div class="relative">
-          <img
-            src={image.source}
-            alt={t('chat.composer.attachedImage')}
-            class="size-20 rounded-md object-cover"
-          />
-          <IconButton
-            label={t('chat.composer.removeImage')}
-            class="absolute end-0 top-0 bg-surface"
-            disabled={sending}
-            onclick={() => {
-              images = images.filter((entry) => entry.id !== image.id);
-              imageError = undefined;
-            }}
-          >
-            <X class="size-4" aria-hidden="true" />
-          </IconButton>
-        </div>
-      {/each}
-    </div>
-  {/if}
+  <div class="flex flex-wrap gap-2 px-4 pt-3 empty:hidden">
+    {#each images as image (image.id)}
+      <div class="relative" transition:scaleFade={{ start: 0.92 }}>
+        <img
+          src={image.source}
+          alt={t('chat.composer.attachedImage')}
+          class="size-20 rounded-md object-cover"
+        />
+        <IconButton
+          label={t('chat.composer.removeImage')}
+          class="absolute end-0 top-0 bg-surface"
+          disabled={sending}
+          onclick={() => {
+            images = images.filter((entry) => entry.id !== image.id);
+            imageError = undefined;
+          }}
+        >
+          <X class="size-4" aria-hidden="true" />
+        </IconButton>
+      </div>
+    {/each}
+  </div>
   {#if imageError}
     <p class="px-4 pt-2 text-sm text-fg-secondary" role="status">{t(imageError)}</p>
   {/if}

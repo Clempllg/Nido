@@ -82,7 +82,7 @@
     },
     "snippets": {
       "attach": "Attach source files",
-      "fileError": "Choose a non-empty UTF-8 source file up to 256 KB.",
+      "fileError": "Source attachments must be non-empty UTF-8 files up to 256 KB.",
       "pasted": "Pasted code",
       "remove": "Remove {name}"
     },
@@ -96,6 +96,8 @@
       "attachedImage": "Attached image",
       "removeImage": "Remove image",
       "invalidImage": "Choose PNG or JPEG images up to 5 MiB.",
+      "unreadablePaste": "The clipboard files could not be read.",
+      "imagesUnsupported": "This model does not accept images.",
       "imageLimit": "You can attach up to four images per message.",
       "stop": "Stop generating",
       "loading": "Loading {model}…",

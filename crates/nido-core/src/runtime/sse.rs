@@ -45,7 +45,7 @@ fn find_event_end(buf: &[u8]) -> Option<(usize, usize)> {
     })
 }
 
-/// Timings reported with the final chunk.
+/// Timings reported by the server, optionally on each chunk.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 pub struct Timings {
     /// Server-measured generation speed.
@@ -63,7 +63,7 @@ pub struct ChunkInfo {
     pub reasoning: Option<String>,
     /// Set on the last content chunk.
     pub finish_reason: Option<String>,
-    /// Present on the last chunk.
+    /// Present on the last chunk or on intermediate chunks when requested.
     pub timings: Option<Timings>,
     /// `usage.completion_tokens`, sent by OpenAI-compatible servers (Ollama, LM Studio, ...).
     pub completion_tokens: Option<u32>,

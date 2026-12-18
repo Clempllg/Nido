@@ -300,6 +300,9 @@ class ChatsStore {
           live.content += event.text;
         }
         break;
+      case 'tokenProgress':
+        if (live) live.generatedTokenCount = event.generatedTokenCount;
+        break;
       case 'finished':
       case 'error':
         if (event.kind === 'error' && !this.#deleting.has(chatId))

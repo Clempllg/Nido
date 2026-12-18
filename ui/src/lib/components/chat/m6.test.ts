@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultSettings } from '#lib/api';
@@ -12,6 +13,7 @@ import { settings } from '#lib/stores/settings.svelte';
 import { ui } from '#lib/stores/ui.svelte';
 import Host from '#lib/testing/TestHost.svelte';
 import EngineSection from '../settings/sections/EngineSection.svelte';
+import ChatView from './ChatView.svelte';
 import FindBar from './FindBar.svelte';
 import MessageItem from './MessageItem.svelte';
 import ModelOptions from './ModelOptions.svelte';
@@ -76,6 +78,21 @@ beforeEach(async () => {
 });
 
 describe('MessageItem', () => {
+  it('updates the generated token count while the reasoning is collapsed', async () => {
+    const message = answer({
+      streaming: true,
+      content: '',
+      reasoning: 'Let me think',
+      generatedTokenCount: 4
+    });
+    const { rerender } = render(Host, { component: MessageItem, childProps: { message } });
+    const usage = screen.getByRole('list', { name: 'Token usage' });
+    expect(usage).toHaveTextContent('Generated tokens: 4');
+    expect(screen.getByRole('button', { expanded: false })).toBeVisible();
+    await rerender({ childProps: { message: { ...message, generatedTokenCount: 12 } } });
+    expect(usage).toHaveTextContent('Generated tokens: 12');
+  });
+
   it('displays the reported token counts even when the model information is unavailable', () => {
     render(Host, {
       component: MessageItem,
@@ -234,6 +251,125 @@ describe('FindBar', () => {
     expect(screen.getByRole('button', { name: 'Next match' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Close search' }));
     expect(search.open).toBe(false);
+  });
+});
+
+describe('ChatView scrolling', () => {
+  function showChat(id: string) {
+    chats.current = {
+      chat: {
+        id,
+        title: id,
+        modelId: null,
+        providerId: null,
+        optionsOverride: null,
+        createdAt: 1,
+        updatedAt: 1
+      },
+      messages: [answer({ id: `${id}-message`, chatId: id, role: 'user' })],
+      options: { preset: 'balanced', options: {} as never }
+    };
+  }
+
+  it('opens at the bottom, follows layout growth, and respects reading position until switching chats', async () => {
+    let height = 1000;
+    let scrollTop = 0;
+    const heightSpy = vi
+      .spyOn(Element.prototype, 'scrollHeight', 'get')
+      .mockImplementation(() => height);
+    const viewportSpy = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(200);
+    const scrollTopSetter = vi
+      .spyOn(Element.prototype, 'scrollTop', 'set')
+      .mockImplementation((value) => {
+        scrollTop = Math.min(value, height - 200);
+      });
+    const scrollTopGetter = vi
+      .spyOn(Element.prototype, 'scrollTop', 'get')
+      .mockImplementation(() => scrollTop);
+    let resize = () => {};
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe() {}
+        disconnect = disconnect;
+      }
+    );
+
+    try {
+      showChat('first');
+      const { unmount } = render(Host, { component: ChatView });
+      const scroller = screen.getByRole('log').parentElement!.parentElement!;
+      expect(scroller.scrollTop).toBe(800);
+
+      height = 1400;
+      resize();
+      expect(scroller.scrollTop).toBe(1200);
+
+      scroller.scrollTop = 400;
+      await fireEvent.scroll(scroller);
+      height = 1600;
+      resize();
+      expect(scroller.scrollTop).toBe(400);
+      expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeVisible();
+
+      showChat('second');
+      await tick();
+      expect(scroller.scrollTop).toBe(1400);
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull()
+      );
+
+      unmount();
+      expect(disconnect).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+      heightSpy.mockRestore();
+      viewportSpy.mockRestore();
+      scrollTopSetter.mockRestore();
+      scrollTopGetter.mockRestore();
+    }
+  });
+
+  it('reveals a pending search result when its chat opens', () => {
+    const reveal = vi.fn();
+    const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      value: reveal,
+      configurable: true
+    });
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = observe;
+        disconnect = disconnect;
+      }
+    );
+    vi.stubGlobal('CSS', { escape: (value: string) => value });
+    try {
+      showChat('result');
+      search.open = true;
+      search.query = 'hello';
+      search.pendingMessageId = 'result-message';
+      const { unmount } = render(Host, { component: ChatView });
+
+      const target = screen.getByText('Hello there').closest('[data-message-id]');
+      expect(target).toHaveAttribute('data-message-id', 'result-message');
+      expect(reveal.mock.contexts[0]).toBe(target);
+      expect(reveal).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }));
+      expect(search.pendingMessageId).toBeNull();
+      expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeVisible();
+      unmount();
+    } finally {
+      if (descriptor) Object.defineProperty(Element.prototype, 'scrollIntoView', descriptor);
+      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      vi.unstubAllGlobals();
+    }
   });
 });
 

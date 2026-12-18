@@ -47,6 +47,7 @@ async fn collect(stream: &mut ChatStream) -> (String, String, Option<StreamItem>
         match item {
             StreamItem::Content(t) => content.push_str(&t),
             StreamItem::Reasoning(t) => reasoning.push_str(&t),
+            StreamItem::TokenProgress(_) => {}
             d @ StreamItem::Done { .. } => done = Some(d),
         }
     }

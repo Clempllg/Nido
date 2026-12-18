@@ -77,6 +77,7 @@ impl ChatRequest {
         }
         match &self.model {
             None => {
+                body["timings_per_token"] = json!(true);
                 if let Some(thinking) = o.thinking {
                     body["chat_template_kwargs"] = json!({ "enable_thinking": thinking });
                 }
@@ -98,6 +99,8 @@ pub enum StreamItem {
     Reasoning(String),
     /// Answer text.
     Content(String),
+    /// Generated tokens reported so far, including reasoning.
+    TokenProgress(u32),
     /// The stream ended normally.
     Done {
         /// Server-reported (or computed) speed.
@@ -122,6 +125,7 @@ pub struct ChatStream {
     first_delta: Option<Instant>,
     last_timings: Option<super::sse::Timings>,
     completion_tokens: Option<u32>,
+    reported_progress: u32,
     prompt_tokens: Option<u32>,
     last_delta: Option<Instant>,
 }
@@ -179,6 +183,7 @@ impl ChatStream {
             first_delta: None,
             last_timings: None,
             completion_tokens: None,
+            reported_progress: 0,
             prompt_tokens: None,
             last_delta: None,
         })
@@ -252,6 +257,14 @@ impl ChatStream {
                         } else {
                             StreamItem::Content(text)
                         });
+                    }
+                }
+                if let Some(count) =
+                    completion_tokens.or_else(|| timings.and_then(|t| t.predicted_n))
+                {
+                    if count > self.reported_progress {
+                        self.reported_progress = count;
+                        self.queue.push_back(StreamItem::TokenProgress(count));
                     }
                 }
             }

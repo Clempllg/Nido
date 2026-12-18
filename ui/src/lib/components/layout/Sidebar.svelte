@@ -108,7 +108,6 @@
     <SidebarItem href="/marketplace/recommended" active={inMarketplace} {pill}>
       {#snippet icon()}<Store class="size-4" aria-hidden="true" />{/snippet}
       {t('sidebar.marketplace')}
-      {#snippet trailing()}<Kbd>{formatShortcut(shortcuts.marketplace[0])}</Kbd>{/snippet}
     </SidebarItem>
     {#if downloads.activeCount > 0}
       <SidebarDownloads />
@@ -165,8 +164,7 @@
       class="flex items-center gap-2 rounded-md px-2 py-(--row-py) text-sm text-fg-secondary transition-colors duration-(--dur-fast) ease-standard hover:bg-surface hover:text-fg"
     >
       <Settings class="size-4 shrink-0" aria-hidden="true" />
-      <span class="flex-1 text-left">{t('sidebar.settings')}</span>
-      <Kbd>{formatShortcut(shortcuts.settings[0])}</Kbd>
+      {t('sidebar.settings')}
     </button>
   </div>
 </nav>

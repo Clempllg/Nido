@@ -22,6 +22,7 @@
   import RuntimeBanner from './RuntimeBanner.svelte';
 
   let scroller = $state<HTMLDivElement>();
+  let messageContent = $state<HTMLDivElement>();
   let composer = $state<ReturnType<typeof Composer>>();
   let stick = $state(true);
   let optionsOpen = $state(false);
@@ -99,21 +100,7 @@
     }
   ];
 
-  // Follow the bottom while an answer streams, unless the user scrolled up. One scroll per
-  // animation frame, however many tokens arrive.
-  let scrollFrame = 0;
-  $effect(() => {
-    void [stored.length, live?.content.length, live?.reasoning?.length];
-    if (!stick || scrollFrame) return;
-    scrollFrame = requestAnimationFrame(() => {
-      scrollFrame = 0;
-      if (scroller) scroller.scrollTop = scroller.scrollHeight;
-    });
-  });
-  onDestroy(() => {
-    if (scrollFrame) cancelAnimationFrame(scrollFrame);
-    cancelGlide();
-  });
+  onDestroy(() => cancelGlide());
 
   // Announce the end of an answer once (never per token, SPEC 6.10).
   let wasGenerating = false;
@@ -133,6 +120,16 @@
     wasGenerating = now;
   });
 
+  // A different chat starts at the bottom.
+  $effect(() => {
+    void chat?.id;
+    cancelGlide();
+    stick = true;
+    optionsOpen = false;
+    renaming = false;
+    announcement = '';
+  });
+
   // Jump to the match of the in-chat search (or of a clicked search result).
   $effect(() => {
     const id = chat?.id;
@@ -144,12 +141,12 @@
   });
   $effect(() => {
     const id = search.activeMessageId;
-    if (!id || !scroller) return;
+    const target = id && scroller?.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
+    if (!target) return;
+    cancelGlide();
     stick = false;
     const reveal = () =>
-      scroller
-        ?.querySelector(`[data-message-id="${CSS.escape(id)}"]`)
-        ?.scrollIntoView({ block: 'center', behavior: reduced.current ? 'auto' : 'smooth' });
+      target.scrollIntoView({ block: 'center', behavior: reduced.current ? 'auto' : 'smooth' });
     reveal();
     // Lazily rendered answers above may still be growing; settle once more.
     const timer = setTimeout(reveal, 150);
@@ -190,13 +187,20 @@
     }
   });
 
-  // A different chat starts at the bottom.
+  // Open at the bottom and keep it in view as messages, images, and Markdown are laid out.
   $effect(() => {
     void chat?.id;
-    stick = true;
-    optionsOpen = false;
-    renaming = false;
-    announcement = '';
+    const viewport = scroller;
+    const content = messageContent;
+    if (!viewport || !content) return;
+    const keepBottomVisible = () => {
+      if (stick) viewport.scrollTop = viewport.scrollHeight;
+    };
+    untrack(keepBottomVisible);
+    const observer = new ResizeObserver(keepBottomVisible);
+    observer.observe(content);
+    observer.observe(viewport);
+    return () => observer.disconnect();
   });
 
   function onscroll() {
@@ -300,14 +304,21 @@
 <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcement}</div>
 
 <div class="relative flex min-h-0 flex-1 flex-col">
-  <div bind:this={scroller} {onscroll} class="min-h-0 flex-1 overflow-y-auto">
+  <div
+    bind:this={scroller}
+    {onscroll}
+    class="min-h-0 flex-1 overflow-y-auto"
+    style:overflow-anchor={stick ? 'none' : null}
+  >
     {#if empty}
       <div class="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
         <h2 class="text-2xl font-semibold text-fg">{t('chat.greeting')}</h2>
         {#if !ready}<p class="text-sm text-fg-secondary">{t('chat.greetingHint')}</p>{/if}
       </div>
     {:else}
-      <MessageList messages={stored} {live} />
+      <div bind:this={messageContent}>
+        <MessageList messages={stored} {live} />
+      </div>
     {/if}
   </div>
 

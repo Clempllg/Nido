@@ -240,6 +240,7 @@ async fn serve(
         return;
     }
     let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let timings_per_token = value["timings_per_token"] == true;
     script.requests.lock().unwrap().push(value);
     if sock
         .write_all(
@@ -260,6 +261,11 @@ async fn serve(
     }
     for t in &tokens {
         events.push(json!({"choices":[{"index":0,"delta":{"content": t}}]}));
+    }
+    if timings_per_token {
+        for (count, event) in events.iter_mut().enumerate().skip(1) {
+            event["timings"] = json!({"predicted_n": count});
+        }
     }
     let hang = *script.hang_after_tokens.lock().unwrap();
     for ev in events {

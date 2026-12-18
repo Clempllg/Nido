@@ -79,7 +79,11 @@
     <SidebarItem href="/chat/{chat.id}" {active} {pill}>
       {title}
       {#snippet trailing()}
-        {#if !engaged}
+        {#if engaged}
+          <!-- Match the width of the two sibling buttons and their gap. -->
+          <span aria-hidden="true" class="block w-[calc(2*var(--control-h-sm)+--spacing(1.5))]"
+          ></span>
+        {:else}
           <StatusDot
             status={activity}
             tone="accent"
