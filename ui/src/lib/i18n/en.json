@@ -756,6 +756,8 @@
     }
   },
   "picker": {
+    "nidoReady": "Ready",
+    "nidoIdle": "No model loaded",
     "trigger": "Choose a model",
     "label": "Model picker",
     "search": "Search models",

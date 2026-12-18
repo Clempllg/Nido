@@ -168,8 +168,8 @@ describe('ModelPicker provider switch', () => {
     expect(
       within(menu)
         .getAllByRole('menuitemradio', { hidden: true })
-        .map((i) => i.textContent?.trim())
-    ).toEqual(['Nido', 'Ollama']);
+        .map((i) => i.textContent?.replace(/\s+/g, ' ').trim())
+    ).toEqual(['Nido No model loaded', 'Ollama Not checked yet']);
     await user.click(
       within(menu)
         .getAllByRole('menuitemradio', { hidden: true })
