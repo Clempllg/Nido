@@ -7,9 +7,11 @@ mod state;
 use std::sync::Arc;
 
 use nido_core::catalog::{CatalogService, HfClient};
+use nido_core::chats::ChatService;
 use nido_core::download::DownloadManager;
 use nido_core::hardware::HardwareService;
 use nido_core::models::ModelsService;
+use nido_core::runtime::{kill_stale_server, ProcessLauncher, Runtime, RuntimeConfig};
 use nido_core::secrets::{KeychainStore, SecretStore};
 use nido_core::settings::SettingsService;
 use nido_core::storage::Database;
@@ -62,12 +64,29 @@ pub fn run() {
             // Unfinished downloads come back paused; models whose files vanished are flagged.
             tauri::async_runtime::block_on(downloads.restore())?;
             tauri::async_runtime::block_on(models.reconcile())?;
+            // Inference runtime: kill a llama-server left over by a crash, then manage a new one.
+            let pid_file = data_dir.join("llama-server.pid");
+            tauri::async_runtime::block_on(kill_stale_server(&pid_file));
+            let launcher = ProcessLauncher::new(
+                sidecar_path(app.handle()),
+                nido_core::hardware::performance_cores(),
+            )
+            .with_pid_file(pid_file);
+            let runtime = Runtime::new(Arc::new(launcher), RuntimeConfig::default());
+            let chats = ChatService::new(
+                Arc::clone(&db),
+                runtime,
+                models.clone(),
+                Arc::clone(&settings),
+            );
+            tauri::async_runtime::block_on(chats.prune_empty())?;
             app.manage(AppState {
                 catalog,
                 hardware,
                 settings,
                 downloads,
                 models,
+                chats,
                 secrets,
             });
             app.set_menu(menu::build(app.handle())?)?;
@@ -99,14 +118,63 @@ pub fn run() {
             commands::models::pick_models_directory,
             commands::models::set_hf_token,
             commands::models::has_hf_token,
+            commands::runtime::get_runtime_state,
+            commands::runtime::subscribe_runtime,
+            commands::runtime::load_model,
+            commands::runtime::unload_model,
+            commands::chats::list_chats,
+            commands::chats::create_chat,
+            commands::chats::get_chat,
+            commands::chats::rename_chat,
+            commands::chats::delete_chat,
+            commands::chats::set_chat_model,
+            commands::chats::set_chat_options,
+            commands::chats::reset_chat_options,
+            commands::chats::get_model_defaults,
+            commands::chats::set_model_defaults,
+            commands::chats::send_message,
+            commands::chats::stop_generation,
             commands::settings::get_settings,
             commands::settings::update_settings,
         ])
-        .run(tauri::generate_context!());
-    if let Err(err) = result {
-        eprintln!("error while running Nido: {err}");
-        std::process::exit(1);
+        .build(tauri::generate_context!());
+    match result {
+        Ok(app) => app.run(|handle, event| {
+            // Never leave a llama-server behind.
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = handle.try_state::<AppState>() {
+                    let runtime = state.chats.runtime().clone();
+                    tauri::async_runtime::block_on(runtime.shutdown());
+                }
+            }
+        }),
+        Err(err) => {
+            eprintln!("error while running Nido: {err}");
+            std::process::exit(1);
+        }
     }
+}
+
+/// Location of the bundled `llama-server`. `NIDO_LLAMA_SERVER` overrides it. In a bundle (and in
+/// dev builds, where Tauri copies it) it sits next to the executable; as a last resort the
+/// `binaries/` folder of the source tree is used.
+fn sidecar_path(_app: &tauri::AppHandle) -> std::path::PathBuf {
+    if let Some(path) = std::env::var_os("NIDO_LLAMA_SERVER") {
+        return std::path::PathBuf::from(path);
+    }
+    let beside_exe = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("llama-server")));
+    let in_tree = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("binaries")
+        .join("llama-server-aarch64-apple-darwin");
+    let usable = |p: &std::path::Path| p.metadata().map(|m| m.len() > 0).unwrap_or(false);
+    [beside_exe.clone(), Some(in_tree.clone())]
+        .into_iter()
+        .flatten()
+        .find(|p| usable(p))
+        .or(beside_exe)
+        .unwrap_or(in_tree)
 }
 
 #[cfg(test)]
