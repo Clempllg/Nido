@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use nido_core::chats::{
-    Chat, ChatDocument, ChatSearchHit, ChatSummary, ChatWithMessages, GenerationEvent,
-    GenerationSink, Message,
+    Chat, ChatDocument, ChatSearchHit, ChatSummary, ChatWithMessages, FolderSummary,
+    GenerationEvent, GenerationSink, Message,
 };
 use nido_core::error::{AppError, ErrorCode};
 use nido_core::options::{LoadOptions, ModelDefaults, OptionsPatch, ResolvedOptions};
@@ -86,6 +86,40 @@ pub async fn reset_chat_options(
     id: String,
 ) -> Result<ResolvedOptions, AppError> {
     state.chats.reset_chat_options(&id).await
+}
+
+/// Attaches a local folder to a chat as extra context, or detaches it with `None`.
+#[tauri::command]
+pub async fn set_chat_folder(
+    state: State<'_, AppState>,
+    id: String,
+    path: Option<String>,
+) -> Result<Option<FolderSummary>, AppError> {
+    state.chats.set_chat_folder(&id, path).await
+}
+
+/// What Nido reads from the chat's folder; `None` when the chat has no folder.
+#[tauri::command]
+pub async fn get_chat_folder(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<FolderSummary>, AppError> {
+    state.chats.chat_folder_summary(&id).await
+}
+
+/// Opens a native folder picker for a chat folder; `None` if cancelled.
+#[tauri::command]
+pub async fn pick_chat_folder(app: AppHandle) -> Result<Option<String>, AppError> {
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
+            .await
+            .map_err(|e| {
+                AppError::new(ErrorCode::Io, "Could not open the folder picker")
+                    .with_details(e.to_string())
+            })?;
+    Ok(picked
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned()))
 }
 
 /// Saved defaults of a model.

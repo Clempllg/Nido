@@ -98,6 +98,9 @@ pub struct Chat {
     /// Last activity (unix ms).
     #[ts(type = "number")]
     pub updated_at: i64,
+    /// Local folder whose files are extra context for this chat (absolute path).
+    #[serde(default)]
+    pub context_folder: Option<String>,
 }
 
 /// A chat as listed in the sidebar.

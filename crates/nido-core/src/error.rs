@@ -16,6 +16,8 @@ pub enum ErrorCode {
     DocumentTooLarge,
     /// An external provider was selected for a document conversation.
     DocumentsLocalOnly,
+    /// The folder attached to a chat is missing or cannot be read.
+    FolderUnavailable,
     /// Hardware could not be detected.
     HardwareDetectionFailed,
     /// No network connection.

@@ -32,4 +32,8 @@ createdAt: number,
 /**
  * Last activity (unix ms).
  */
-updatedAt: number, };
+updatedAt: number, 
+/**
+ * Local folder whose files are extra context for this chat (absolute path).
+ */
+contextFolder: string | null, };

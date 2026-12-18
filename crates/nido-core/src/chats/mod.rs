@@ -5,6 +5,7 @@
 
 mod documents;
 mod export;
+mod folder;
 mod types;
 
 use std::collections::HashMap;
@@ -13,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{watch, Mutex as AsyncMutex};
 
 pub use documents::{read_document, ChatDocument, DocumentSection};
+pub use folder::FolderSummary;
 
 pub use types::{
     Chat, ChatSearchHit, ChatSummary, ChatWithMessages, GenerationEvent, Message, MessageRole,
@@ -51,6 +53,8 @@ struct Inner {
     active: Mutex<HashMap<String, ActiveGeneration>>,
     /// Serialize generation setup with chat mutations that would invalidate its history.
     setup: AsyncMutex<()>,
+    /// Extracted text of the files in chat folders.
+    folders: folder::FolderCache,
 }
 
 struct ActiveGeneration {
@@ -99,6 +103,7 @@ impl ChatService {
                 providers,
                 active: Mutex::new(HashMap::new()),
                 setup: AsyncMutex::new(()),
+                folders: folder::FolderCache::default(),
             }),
         }
     }
@@ -165,6 +170,7 @@ impl ChatService {
             options_override: None,
             created_at: now,
             updated_at: now,
+            context_folder: None,
         };
         let stored = chat.clone();
         self.db(move |db| chats_repo::insert(db, &stored)).await?;
@@ -347,6 +353,50 @@ impl ChatService {
             ..chat
         })
         .await
+    }
+
+    /// Attaches a local folder to a chat as extra context, or detaches it with `None`, and
+    /// returns what Nido can read from it. Folder chats only run on Nido's local runtime.
+    pub async fn set_chat_folder(
+        &self,
+        chat_id: &str,
+        path: Option<String>,
+    ) -> Result<Option<FolderSummary>, AppError> {
+        let _setup = self.inner.setup.lock().await;
+        let chat = self.chat(chat_id).await?;
+        let summary = match &path {
+            Some(path) => {
+                if chat.provider_id.is_some() {
+                    return Err(documents::local_documents_only());
+                }
+                Some(self.inner.folders.read(path).await?.1)
+            }
+            None => None,
+        };
+        let id = chat.id.clone();
+        self.db(move |db| chats_repo::set_context_folder(db, &id, path.as_deref()))
+            .await?;
+        Ok(summary)
+    }
+
+    /// What Nido currently reads from the chat's folder; `None` when it has no folder.
+    pub async fn chat_folder_summary(
+        &self,
+        chat_id: &str,
+    ) -> Result<Option<FolderSummary>, AppError> {
+        let chat = self.chat(chat_id).await?;
+        match chat.context_folder {
+            Some(path) => Ok(Some(self.inner.folders.read(&path).await?.1)),
+            None => Ok(None),
+        }
+    }
+
+    /// The files of the chat's folder, read again so the model sees their current content.
+    async fn folder_documents(&self, chat: &Chat) -> Result<Vec<ChatDocument>, AppError> {
+        match &chat.context_folder {
+            Some(path) => Ok(self.inner.folders.read(path).await?.0),
+            None => Ok(Vec::new()),
+        }
     }
 
     /// Drops the chat's override ("Reset to defaults") and returns the resolved options.
@@ -613,6 +663,7 @@ impl ChatService {
         if provider_id.is_some() {
             let key = chat_id.to_string();
             if attaching_documents
+                || self.chat(chat_id).await?.context_folder.is_some()
                 || self
                     .db(move |db| messages_repo::has_documents(db, &key))
                     .await?
@@ -786,6 +837,8 @@ impl ChatService {
         model_id: &str,
     ) -> Result<PreparedGeneration, AppError> {
         let resolved = self.resolve_options(chat).await?;
+        // Read the folder first: a missing folder must not leave a stored, unanswered message.
+        let folder = self.folder_documents(chat).await?;
         let key = chat.id.clone();
         if !images.is_empty()
             || self
@@ -841,7 +894,7 @@ impl ChatService {
             content: user_model_content(&user),
             images: user.images.clone(),
         });
-        let sources = add_document_context(&mut messages, &history, Some(&user));
+        let sources = add_document_context(&mut messages, &history, Some(&user), &folder);
         let snapshot = resolved.options.clone();
         Ok(PreparedGeneration {
             request: ChatRequest {
@@ -871,7 +924,8 @@ impl ChatService {
             })
             .await?;
         let mut messages = history_messages(&history);
-        let sources = add_document_context(&mut messages, &history, None);
+        let folder = self.folder_documents(chat).await?;
+        let sources = add_document_context(&mut messages, &history, None, &folder);
         let snapshot = resolved.options.clone();
         Ok(PreparedGeneration {
             request: ChatRequest {
@@ -995,11 +1049,12 @@ fn add_document_context(
     messages: &mut [ChatMessage],
     history: &[Message],
     pending: Option<&Message>,
+    folder: &[ChatDocument],
 ) -> Vec<ChatDocument> {
     let Some(user) = messages.iter_mut().rfind(|message| message.role == "user") else {
         return Vec::new();
     };
-    let sources = documents::excerpts(history, pending);
+    let sources = documents::excerpts(history, pending, folder);
     if !sources.is_empty() {
         let mut excerpts = String::new();
         for document in &sources {
