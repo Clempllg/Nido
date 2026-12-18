@@ -1,0 +1,124 @@
+<script lang="ts">
+  import { Check } from '@lucide/svelte';
+  import type { Quant, QuantVariant, VariantEstimate } from '#lib/api';
+  import { t } from '#lib/i18n/t';
+  import { cn } from '#lib/utils/cn';
+  import { formatApprox, formatBytes, formatSpeed } from '#lib/utils/format';
+  import { Badge, Button, Skeleton } from '../ui';
+  import RatingBadge from './RatingBadge.svelte';
+
+  interface Props {
+    variants: QuantVariant[];
+    estimates: VariantEstimate[];
+    selected: Quant | null;
+    /** True while the estimates are being recomputed (the old numbers stay, dimmed). */
+    busy?: boolean;
+    onselect: (quant: Quant) => void;
+  }
+
+  let { variants, estimates, selected, busy = false, onselect }: Props = $props();
+
+  const rows = $derived(
+    variants.map((variant) => ({
+      variant,
+      estimate: estimates.find((e) => e.quant === variant.quant)
+    }))
+  );
+</script>
+
+<div class="overflow-x-auto">
+  <table
+    aria-label={t('marketplace.detail.variantTable')}
+    aria-busy={busy}
+    class={cn(
+      'w-full border-collapse text-sm transition-opacity duration-(--dur-fast) ease-standard',
+      busy && 'opacity-60'
+    )}
+  >
+    <thead>
+      <tr class="text-left text-xs text-fg-secondary">
+        <th scope="col" class="px-2 py-1.5 font-medium">{t('marketplace.detail.columns.quant')}</th>
+        <th scope="col" class="px-2 py-1.5 font-medium">{t('marketplace.detail.columns.size')}</th>
+        <th scope="col" class="px-2 py-1.5 font-medium">
+          {t('marketplace.detail.columns.memory')}
+        </th>
+        <th scope="col" class="px-2 py-1.5 font-medium">{t('marketplace.detail.columns.speed')}</th>
+        <th scope="col" class="px-2 py-1.5 font-medium">
+          {t('marketplace.detail.columns.rating')}
+        </th>
+        <th scope="col" class="px-2 py-1.5 text-right font-medium">
+          {t('marketplace.detail.columns.action')}
+        </th>
+      </tr>
+    </thead>
+    <tbody>
+      {#each rows as { variant, estimate } (variant.quant)}
+        {@const isSelected = variant.quant === selected}
+        <!-- Row clicks are a mouse convenience; the Select button in the row is the keyboard path. -->
+        <tr
+          aria-selected={isSelected}
+          onclick={() => onselect(variant.quant)}
+          class={cn(
+            'cursor-pointer border-t border-border transition-colors duration-(--dur-fast) ease-standard',
+            isSelected ? 'bg-accent-subtle' : 'hover:bg-surface'
+          )}
+        >
+          <th scope="row" class="px-2 py-2 text-left font-medium text-fg">
+            <span class="inline-flex flex-wrap items-center gap-1.5">
+              {variant.quant}
+              {#if estimate?.recommended}
+                <Badge tone="accent">{t('marketplace.detail.recommended')}</Badge>
+              {/if}
+            </span>
+          </th>
+          <td class="px-2 py-2 whitespace-nowrap text-fg-secondary">
+            {formatBytes(variant.totalSize)}
+          </td>
+          <td class="px-2 py-2 whitespace-nowrap text-fg-secondary">
+            {#if estimate}
+              {formatApprox(
+                formatBytes(estimate.estimate.totalBytes),
+                estimate.estimate.isApproximate
+              )}
+            {:else}
+              <Skeleton class="h-4 w-14" />
+            {/if}
+          </td>
+          <td class="px-2 py-2 whitespace-nowrap text-fg-secondary">
+            {#if estimate}
+              {formatSpeed(estimate.estimate.tokensPerSecond, estimate.estimate.isApproximate) ??
+                t('marketplace.detail.speedUnknown')}
+            {:else}
+              <Skeleton class="h-4 w-12" />
+            {/if}
+          </td>
+          <td class="px-2 py-2">
+            {#if estimate}
+              <RatingBadge
+                rating={estimate.estimate.rating}
+                approximate={estimate.estimate.isApproximate}
+              />
+            {:else}
+              <Skeleton class="h-5 w-16" />
+            {/if}
+          </td>
+          <td class="px-2 py-2 text-right">
+            <Button
+              size="sm"
+              variant={isSelected ? 'primary' : 'ghost'}
+              aria-pressed={isSelected}
+              aria-label={t('marketplace.detail.select', { quant: variant.quant })}
+              onclick={(e: MouseEvent) => {
+                e.stopPropagation();
+                onselect(variant.quant);
+              }}
+            >
+              {#if isSelected}<Check class="size-3.5" aria-hidden="true" />{/if}
+              {isSelected ? t('marketplace.detail.selected') : t('marketplace.detail.selectShort')}
+            </Button>
+          </td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+</div>

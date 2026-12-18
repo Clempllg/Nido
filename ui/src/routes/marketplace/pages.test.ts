@@ -1,0 +1,118 @@
+import { render, screen, waitFor, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { defaultSettings } from '#lib/api';
+import { explore } from '#lib/stores/explore.svelte';
+import { hardware } from '#lib/stores/hardware.svelte';
+import { modelDetail } from '#lib/stores/modelDetail.svelte';
+import { ratings } from '#lib/stores/ratings.svelte';
+import { recommendations } from '#lib/stores/recommendations.svelte';
+import { settings } from '#lib/stores/settings.svelte';
+import Host from '#lib/testing/TestHost.svelte';
+import ExplorePage from './explore/+page.svelte';
+import RecommendedPage from './recommended/+page.svelte';
+
+beforeEach(async () => {
+  localStorage.clear();
+  ratings.reset();
+  await settings.update(structuredClone(defaultSettings));
+  modelDetail.close();
+  Object.assign(explore, {
+    query: '',
+    sort: 'downloads',
+    task: 'all',
+    size: 'any',
+    compat: 'all',
+    items: [],
+    nextCursor: null,
+    loaded: false,
+    loading: false,
+    error: null,
+    moreError: null,
+    stale: false
+  });
+  Object.assign(recommendations, { sections: [], loaded: false, error: null });
+  hardware.profile = null;
+});
+
+describe('Explore page', () => {
+  it('lists models with lazy ratings and keeps loading pages until the end', async () => {
+    render(Host, { component: ExplorePage });
+    expect(await screen.findByRole('list', { name: 'Models' })).toBeInTheDocument();
+    // The mock serves 6 per page and the observer-less test environment keeps scrolling.
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(12), {
+      timeout: 3000
+    });
+    expect(await screen.findByText('End of results')).toBeInTheDocument();
+    await waitFor(
+      () => expect(screen.getAllByText(/^~(Good|Fair|Poor|Won't fit)$/).length).toBe(12),
+      {
+        timeout: 3000
+      }
+    );
+  });
+
+  it('searches with a debounce and shows the empty state', async () => {
+    const user = userEvent.setup();
+    render(Host, { component: ExplorePage });
+    await screen.findByRole('list', { name: 'Models' });
+    await user.type(screen.getByRole('searchbox'), 'zzzz');
+    expect(await screen.findByText('No models found', {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it('shows the Offline pill for cached results', async () => {
+    localStorage.setItem('nido.mock.offline', '1');
+    render(Host, { component: ExplorePage });
+    expect(await screen.findByText('Offline')).toBeInTheDocument();
+  });
+
+  it('rates every model for the compatibility filter, then lists only matches', async () => {
+    explore.compat = 'good';
+    render(Host, { component: ExplorePage });
+    await waitFor(() => expect(explore.loaded && explore.nextCursor === null).toBe(true), {
+      timeout: 4000
+    });
+    await waitFor(() => expect(explore.pendingRatings).toBe(0), { timeout: 4000 });
+    const list = await screen.findByRole('list', { name: 'Models' });
+    const badges = within(list).getAllByText(/^~(Good|Fair|Poor|Won't fit)$/);
+    expect(badges.length).toBeGreaterThan(0);
+    expect(badges.map((b) => b.textContent?.trim())).toEqual(badges.map(() => '~Good'));
+    expect(within(list).getAllByRole('listitem').length).toBeLessThan(12);
+  });
+
+  it('opens the detail panel store when a card is clicked', async () => {
+    const user = userEvent.setup();
+    render(Host, { component: ExplorePage });
+    await user.click(await screen.findByRole('button', { name: 'Open Qwen3-8B-GGUF' }));
+    expect(modelDetail.open).toBe(true);
+    expect(modelDetail.summary?.repoId).toBe('Qwen/Qwen3-8B-GGUF');
+  });
+});
+
+describe('Recommended page', () => {
+  it('shows the hardware card and the recommendation sections', async () => {
+    render(Host, { component: RecommendedPage });
+    expect(await screen.findByText(/13\.5 GB usable for models/)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Best for this Mac' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Fast & light' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Most capable that fits' })).toBeInTheDocument();
+    const best = screen.getByRole('list', { name: 'Best for this Mac' });
+    expect(within(best).getAllByRole('listitem').length).toBeLessThanOrEqual(6);
+    expect(within(best).getAllByText(/^~(Good|Fair)$/).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Offline')).not.toBeInTheDocument();
+  });
+
+  it('flags cached recommendations as offline', async () => {
+    localStorage.setItem('nido.mock.offline', '1');
+    render(Host, { component: RecommendedPage });
+    expect(await screen.findByText('Offline')).toBeInTheDocument();
+  });
+
+  it('opens a model from a recommendation', async () => {
+    const user = userEvent.setup();
+    render(Host, { component: RecommendedPage });
+    const best = await screen.findByRole('list', { name: 'Best for this Mac' });
+    await user.click(within(best).getAllByRole('button')[0]!);
+    expect(modelDetail.open).toBe(true);
+  });
+});
