@@ -1134,3 +1134,55 @@ async fn deleting_a_generating_chat_ends_quietly() {
     assert!(!f.service.is_generating(&chat.id));
     assert!(f.service.get_chat(&chat.id).await.is_err());
 }
+
+fn user_with_images(text: &str, images: Vec<String>) -> Message {
+    Message {
+        id: uuid_v7(),
+        chat_id: "c".into(),
+        role: MessageRole::User,
+        content: text.into(),
+        images: Some(images),
+        reasoning: None,
+        model_id: None,
+        options_snapshot: None,
+        tokens_per_second: None,
+        token_count: None,
+        prompt_token_count: None,
+        generated_token_count: None,
+        status: MessageStatus::Complete,
+        created_at: 0,
+        reasoning_ms: None,
+    }
+}
+
+#[test]
+fn history_images_are_capped_newest_first_and_revalidated() {
+    const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLpQAAAAASUVORK5CYII=";
+    let history: Vec<Message> = (0..5)
+        .map(|i| user_with_images(&format!("m{i}"), vec![PNG.to_string(); 3]))
+        .collect();
+    let sent = super::history_messages(&history);
+    let kept: usize = sent
+        .iter()
+        .map(|m| m.images.as_ref().map_or(0, Vec::len))
+        .sum();
+    assert_eq!(kept, 8, "at most 8 images are replayed");
+    assert!(
+        sent[4].images.as_ref().unwrap().len() == 3,
+        "newest message keeps its images"
+    );
+    assert!(sent[0].images.is_none());
+    assert!(sent[0].content.contains("omitted"));
+
+    let bad = vec![user_with_images(
+        "hi",
+        vec![
+            "data:image/svg+xml;base64,PHN2Zz4=".into(),
+            "data:image/png;base64,not base64!".into(),
+            PNG.into(),
+        ],
+    )];
+    let sent = super::history_messages(&bad);
+    assert_eq!(sent[0].images.as_ref().unwrap().len(), 1);
+    assert!(sent[0].content.starts_with("[2 earlier image(s) omitted]"));
+}
