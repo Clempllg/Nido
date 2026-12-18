@@ -26,6 +26,8 @@ vi.mock('#lib/markdown/chat', async (original) => {
  * are generous (CI machines vary); the point is to fail on an accidental O(n) render per token
  * or per row, not to benchmark.
  */
+/** Shared CI runners are several times slower than a Mac: scale wall-clock budgets there. */
+const budget = (ms: number) => ms * (process.env.CI ? 4 : 1);
 const message = (i: number, over: Partial<UiMessage> = {}): UiMessage => ({
   id: `m${i}`,
   chatId: 'c',
@@ -77,7 +79,7 @@ describe('long chat', () => {
     const elapsed = performance.now() - start;
     expect(screen.getAllByRole('article')).toHaveLength(750);
     expect(parse.calls).toHaveLength(0);
-    expect(elapsed, `rendered in ${Math.round(elapsed)} ms`).toBeLessThan(4000);
+    expect(elapsed, `rendered in ${Math.round(elapsed)} ms`).toBeLessThan(budget(4000));
     // Assistive technology still reads the plain text of lazily rendered answers.
     expect(screen.getByText(/Answer 1499: \*\*bold\*\*/)).toBeInTheDocument();
   });
@@ -113,7 +115,7 @@ describe('long chat', () => {
     const elapsed = performance.now() - start;
     // Every parse during streaming belongs to the live answer.
     expect(parse.calls.every((s) => s.startsWith('token0 '))).toBe(true);
-    expect(elapsed, `300 tokens in ${Math.round(elapsed)} ms`).toBeLessThan(2000);
+    expect(elapsed, `300 tokens in ${Math.round(elapsed)} ms`).toBeLessThan(budget(2000));
     expect(chats.stored).toHaveLength(400);
   });
 
@@ -166,7 +168,7 @@ describe('large lists', () => {
     const { container } = render(Host, { component: Sidebar as never });
     const elapsed = performance.now() - start;
     expect(container.querySelectorAll('li.nido-row')).toHaveLength(3000);
-    expect(elapsed, `sidebar in ${Math.round(elapsed)} ms`).toBeLessThan(6000);
+    expect(elapsed, `sidebar in ${Math.round(elapsed)} ms`).toBeLessThan(budget(6000));
   });
 
   it('renders 600 model cards, each skippable by the browser', () => {
@@ -193,6 +195,6 @@ describe('large lists', () => {
     });
     const elapsed = performance.now() - start;
     expect(container.querySelectorAll('li.nido-card')).toHaveLength(600);
-    expect(elapsed, `grid in ${Math.round(elapsed)} ms`).toBeLessThan(6000);
+    expect(elapsed, `grid in ${Math.round(elapsed)} ms`).toBeLessThan(budget(6000));
   });
 });
