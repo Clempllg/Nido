@@ -43,5 +43,11 @@ function restrict({
   const patterns = tauri
     ? [{ group: ['@tauri-apps/*'], message: 'Call the backend only through #lib/api.' }]
     : [];
-  return { files, ignores, rules: { 'no-restricted-imports': ['error', { paths, patterns }] } };
+  return {
+    files,
+    ignores,
+    rules: {
+      'no-restricted-imports': /** @type {['error', object]} */ (['error', { paths, patterns }])
+    }
+  };
 }
