@@ -11,6 +11,25 @@ export {
   quickRating,
   getRecommendations
 } from './catalog';
+export {
+  startDownload,
+  pauseDownload,
+  resumeDownload,
+  cancelDownload,
+  listDownloads,
+  cleanupIncompleteDownloads,
+  subscribeDownloads
+} from './downloads';
+export {
+  listInstalledModels,
+  deleteModel,
+  revealModelInFinder,
+  getDiskUsage,
+  revealModelsDirectory,
+  pickModelsDirectory,
+  setHfToken,
+  hasHfToken
+} from './models';
 export { onMenuAction } from './events';
 export type { MenuAction } from './events';
 export { setNativeTheme, openExternal } from './system';
@@ -27,6 +46,13 @@ export type { ReduceMotion } from './types/ReduceMotion';
 export type { TextSize } from './types/TextSize';
 export type { DefaultPreset } from './types/DefaultPreset';
 export type { NewChatModel } from './types/NewChatModel';
+export type { DiskUsage } from './types/DiskUsage';
+export type { DownloadEvent } from './types/DownloadEvent';
+export type { DownloadJob } from './types/DownloadJob';
+export type { DownloadState } from './types/DownloadState';
+export type { InstalledFile } from './types/InstalledFile';
+export type { InstalledModel } from './types/InstalledModel';
+export type { JobId } from './types/JobId';
 export type { Estimate } from './types/Estimate';
 export type { ModelDetails } from './types/ModelDetails';
 export type { ModelSummary } from './types/ModelSummary';
