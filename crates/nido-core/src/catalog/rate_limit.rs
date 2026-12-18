@@ -118,6 +118,23 @@ impl RateLimits {
             .cloned()
     }
 
+    /// Longest remaining block over the named buckets, for display only.
+    ///
+    /// Buckets stay independent for enforcement; this only reports the
+    /// furthest deadline so a countdown reflects any active cooldown.
+    pub fn max_blocked_remaining(&self, names: &[&str], now: Instant) -> Duration {
+        let buckets = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        names
+            .iter()
+            .filter_map(|name| buckets.get(&name.to_ascii_lowercase())?.blocked_until)
+            .filter_map(|until| until.checked_duration_since(now))
+            .max()
+            .unwrap_or_default()
+    }
+
     /// Extends a bucket's blocked deadline without shortening an existing block.
     pub fn block_until(&self, name: &str, until: Instant) {
         let mut buckets = self
@@ -184,5 +201,51 @@ mod tests {
             Some(now + Duration::from_secs(5))
         );
         assert!(clone.bucket("resolvers").is_none());
+    }
+
+    #[test]
+    fn blocking_one_bucket_leaves_the_other_unblocked() {
+        let limits = RateLimits::default();
+        let now = Instant::now();
+        limits.block_until("resolvers", now + Duration::from_secs(9));
+        assert!(limits.bucket("api").is_none());
+        assert_eq!(limits.max_blocked_remaining(&["api"], now), Duration::ZERO);
+    }
+
+    #[test]
+    fn countdown_takes_the_longest_remaining_block() {
+        let now = Instant::now();
+        let names = ["api", "resolvers"];
+        let none = RateLimits::default();
+        assert_eq!(none.max_blocked_remaining(&names, now), Duration::ZERO);
+
+        let api_only = RateLimits::default();
+        api_only.block_until("api", now + Duration::from_secs(4));
+        assert_eq!(
+            api_only.max_blocked_remaining(&names, now),
+            Duration::from_secs(4)
+        );
+
+        let resolvers_only = RateLimits::default();
+        resolvers_only.block_until("resolvers", now + Duration::from_secs(7));
+        assert_eq!(
+            resolvers_only.max_blocked_remaining(&names, now),
+            Duration::from_secs(7)
+        );
+
+        let both = RateLimits::default();
+        both.block_until("api", now + Duration::from_secs(4));
+        both.block_until("resolvers", now + Duration::from_secs(7));
+        assert_eq!(
+            both.max_blocked_remaining(&names, now),
+            Duration::from_secs(7)
+        );
+
+        let expired = RateLimits::default();
+        expired.block_until("api", now);
+        assert_eq!(
+            expired.max_blocked_remaining(&names, now + Duration::from_secs(1)),
+            Duration::ZERO
+        );
     }
 }
