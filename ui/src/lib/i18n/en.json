@@ -327,7 +327,7 @@
       "noVariants": "This repository has no GGUF files Nido can use.",
       "download": "Download",
       "gatedAction": "Requires access on Hugging Face",
-      "gatedHint": "Accept the license on Hugging Face, then add a token in Settings → Downloads.",
+      "gatedHint": "Accept the license on Hugging Face, then add a token in Settings → Models & Storage.",
       "readme": "README",
       "noReadme": "No README available.",
       "loadError": "The model details could not be loaded.",
@@ -380,6 +380,7 @@
   },
   "settings": {
     "title": "Settings",
+    "titleWithSection": "Settings — {section}",
     "sectionsLabel": "Settings sections",
     "comingSoon": "This section is not available yet. Its controls arrive in a later release.",
     "sections": {
@@ -388,7 +389,6 @@
       "accessibility": "Accessibility",
       "models": "Models & Storage",
       "engine": "Engine",
-      "downloads": "Downloads",
       "hardware": "Hardware",
       "about": "About"
     },
