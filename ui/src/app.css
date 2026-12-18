@@ -426,42 +426,6 @@ html[data-reduce-motion='true'] .nido-think-text::before {
   }
 }
 
-/* Route changes (View Transitions API). Reduce motion keeps a plain fade only. */
-@keyframes nido-vt-out {
-  to {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-}
-@keyframes nido-vt-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-}
-@keyframes nido-vt-fade-out {
-  to {
-    opacity: 0;
-  }
-}
-@keyframes nido-vt-fade-in {
-  from {
-    opacity: 0;
-  }
-}
-::view-transition-old(root) {
-  animation: nido-vt-out var(--dur-fast) var(--ease-exit) both;
-}
-::view-transition-new(root) {
-  animation: nido-vt-in var(--dur-base) var(--ease-standard) both;
-}
-html[data-reduce-motion='true']::view-transition-old(root) {
-  animation: nido-vt-fade-out var(--dur-fade-reduced) linear both;
-}
-html[data-reduce-motion='true']::view-transition-new(root) {
-  animation: nido-vt-fade-in var(--dur-fade-reduced) linear both;
-}
-
 html[data-reduce-motion='true'] .nido-spin,
 html[data-reduce-motion='true'] .nido-shimmer {
   animation: none;
