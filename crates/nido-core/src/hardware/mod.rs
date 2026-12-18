@@ -112,8 +112,20 @@ pub struct MemorySnapshot {
 
 impl MemorySnapshot {
     /// Reads the current memory state (refreshed on every call).
+    ///
+    /// If the system cannot be queried, reports zero memory (the most
+    /// conservative reading) and logs a warning.
     pub fn current() -> Self {
-        let mut sys = System::new();
+        let mut sys = match System::new() {
+            Ok(sys) => sys,
+            Err(e) => {
+                tracing::warn!("cannot read system memory: {e}");
+                return Self {
+                    available_bytes: 0,
+                    used_bytes: 0,
+                };
+            }
+        };
         sys.refresh_memory();
         Self {
             available_bytes: sys.available_memory(),
