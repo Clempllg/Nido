@@ -35,7 +35,7 @@
         'inline-flex shrink-0 items-center justify-center rounded-md text-fg-secondary',
         'transition-colors duration-(--dur-fast) ease-standard hover:bg-surface hover:text-fg',
         'disabled:pointer-events-none disabled:opacity-50',
-        size === 'md' ? 'size-(--control-h)' : 'size-(--control-h-sm)',
+        size === 'md' ? 'size-(--control-h)' : 'nido-hit size-(--control-h-sm)',
         className
       )}
     >

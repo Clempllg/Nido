@@ -132,7 +132,7 @@
       <div
         role="group"
         aria-label={t('chat.actions')}
-        class="mt-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--dur-fast) ease-standard group-focus-within:opacity-100 group-hover:opacity-100"
+        class="mt-1 flex items-center gap-1.5 opacity-0 transition-opacity duration-(--dur-fast) ease-standard group-focus-within:opacity-100 group-hover:opacity-100"
       >
         <IconButton label={copied ? t('chat.copied') : t('chat.copy')} size="sm" onclick={copy}>
           {#if copied}
@@ -170,7 +170,7 @@
                 type="button"
                 {...props}
                 aria-label={info}
-                class="inline-flex size-(--control-h-sm) items-center justify-center rounded-md text-fg-secondary hover:bg-surface hover:text-fg"
+                class="nido-hit inline-flex size-(--control-h-sm) items-center justify-center rounded-md text-fg-secondary hover:bg-surface hover:text-fg"
               >
                 <Info class="size-3.5" aria-hidden="true" />
               </button>

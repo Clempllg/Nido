@@ -91,7 +91,7 @@
       {/snippet}
     </SidebarItem>
     {#if engaged}
-      <div class="absolute inset-y-0 right-1 flex items-center gap-0.5">
+      <div class="absolute inset-y-0 right-1 flex items-center gap-1.5">
         <IconButton label={t('sidebar.chat.rename')} size="sm" onclick={startRename}>
           <Pencil class="size-3.5" aria-hidden="true" />
         </IconButton>

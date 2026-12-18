@@ -25,7 +25,7 @@
     'inline-flex shrink-0 items-center justify-center gap-2 rounded-md border px-3 text-sm font-medium',
     'transition-colors duration-(--dur-fast) ease-standard',
     'disabled:pointer-events-none disabled:opacity-50',
-    size === 'md' ? 'h-(--control-h)' : 'h-(--control-h-sm) px-2 text-xs',
+    size === 'md' ? 'h-(--control-h)' : 'nido-hit h-(--control-h-sm) px-2 text-xs',
     variants[variant],
     className
   )}

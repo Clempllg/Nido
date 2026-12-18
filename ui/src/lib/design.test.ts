@@ -195,3 +195,21 @@ describe('coding conventions (CLAUDE.md)', () => {
     expect(offenders).toEqual([]);
   });
 });
+
+describe('minimum hit area', () => {
+  const px = (rem: string) => parseFloat(rem) * 16;
+
+  it('documents the macOS 28px minimum pointer target', () => {
+    const tokens = vars(':root');
+    expect(px(tokens['--hit-min'])).toBe(28);
+    // Small controls keep their visual size and are expanded to the minimum by .nido-hit.
+    expect(px(tokens['--control-h-sm'])).toBeLessThan(28);
+    expect(css).toMatch(/\.nido-hit::after\s*\{[^}]*max\(100%, var\(--hit-min\)\)/);
+  });
+
+  it('applies the expansion to every small button primitive', () => {
+    const read = (f: string) => readFileSync(join(root, 'lib/components', f), 'utf8');
+    expect(read('ui/IconButton.svelte')).toContain('nido-hit size-(--control-h-sm)');
+    expect(read('ui/Button.svelte')).toContain('nido-hit h-(--control-h-sm)');
+  });
+});

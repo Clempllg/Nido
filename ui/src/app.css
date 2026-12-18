@@ -87,6 +87,9 @@
   --sidebar-width: 260px;
   --control-h: 2rem;
   --control-h-sm: 1.5rem;
+  /* Minimum pointer hit area of any control (macOS default control size, 28px). Small controls
+     keep their visual size and reach it through .nido-hit. */
+  --hit-min: 1.75rem;
   --row-py: 0.375rem;
   --section-gap: 1.25rem;
 
@@ -503,6 +506,21 @@ html[data-reduce-motion='true'] .nido-shimmer {
 }
 .nido-spin {
   animation: nido-spin 0.9s linear infinite;
+}
+
+/* Invisible hit-area expansion: the visual size is unchanged, the clickable area grows to at least
+   --hit-min in both axes. Neighboring controls need a gap of (--hit-min - size) to not overlap. */
+.nido-hit {
+  position: relative;
+}
+.nido-hit::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-min));
+  height: max(100%, var(--hit-min));
+  transform: translate(-50%, -50%);
 }
 
 /* Hover lift is a transform, so it is dropped when motion is reduced. */
