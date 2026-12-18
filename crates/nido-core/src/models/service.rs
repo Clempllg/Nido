@@ -39,9 +39,8 @@ pub fn system_disk_space(path: &Path) -> Option<DiskSpace> {
             return None;
         }
     };
-    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
     disks
-        .list()
         .iter()
         .filter(|d| resolved.starts_with(d.mount_point()))
         .max_by_key(|d| d.mount_point().as_os_str().len())
