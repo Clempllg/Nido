@@ -12,4 +12,6 @@ name = "nido-cli"
 path = "src/main.rs"
 
 [dependencies]
+anyhow = "1.0.105"
 nido-core = { path = "../nido-core" }
+tokio = { version = "1.53.4", features = ["rt-multi-thread", "macros"] }
