@@ -392,6 +392,7 @@ mod tests {
         let launcher = ProcessLauncher::new(PathBuf::from("/x/llama-server"), None);
         let spec = LaunchSpec {
             model_path: PathBuf::from("/m/a.gguf"),
+            mmproj_path: None,
             load_options: LoadOptions::default(),
         };
         let ours = format!(
