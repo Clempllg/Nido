@@ -110,3 +110,59 @@ Several agents shared one IP, so the A2 burst also consumed the quota of the oth
 window; rate-limit readings during the A2 window are not representative. B10 was measured with
 the app's own code path (`nido-cli recommend`) against a local counting stub that serves the
 recorded fixtures, not against Hugging Face.
+
+## Follow-up review (issue #23, 2026-12-18)
+
+Review of the combined fixes #12 to #22 on `integration/hf-api-fixes`.
+
+### Drift check
+
+`scripts/hf-audit.sh` was re-run anonymously on 2026-12-18. Nothing changed against the
+fixtures: same buckets and policies (`api` q=500 w=300, `resolvers` q=3000 w=300), `/raw/`
+still counted in `resolvers`, `/resolve/` still a 302 with `x-repo-commit`, `x-linked-size`
+and `x-linked-etag`, unknown repository still 401 `Invalid username or password.` with no
+`X-Error-Code`, bad revision still 404 `RevisionNotFound`, the 65.4 GB single file still
+served (302, then 206 `bytes 0-0/65369017728`). Payload keys of the list, `expand[]=gguf`,
+`?blobs=true` and `/tree` answers match the recorded fixtures.
+
+### HTTP calls per action (after the fixes)
+
+Counted from the code paths and the wiremock tests; CDN requests are not counted by HF (A5).
+
+| Action | `api` | `resolvers` | Notes |
+|---|---|---|---|
+| First launch | 0 | 0 | no Hugging Face request until the Marketplace is used |
+| Recommended open | 0 | 0 | bundled snapshot plus local cache |
+| Recommended background pass | at most 13 | 0 | 30 s after opening; at most 6 repositories (`model_info`, plus `/tree` only when the commit changed), one every 10 s, then the "top downloads" list when expired; stops on the first transient error; one pass at a time |
+| One Marketplace page of 30 | 1 | 0 | card ratings make no request |
+| Opening a card (cold) | 2 | 2 | `model_info` + `/tree` (one per commit, cached forever); README via `/raw/` and one `/resolve/` for the GGUF header, then `Range` reads on the CDN |
+| Opening a card (warm) | 0 | 0 | everything keyed by commit; the head is re-read after its jittered TTL |
+
+Before this review a cold card open sent `model_info` twice (details and estimates load in
+parallel); it is now single-flight. All of the above is far below 500 calls / 5 min.
+
+### Checklist
+
+| Item | Result |
+|---|---|
+| gzip on, Range downloads hash correctly (#12) | done: `gzip` feature on; downloads and header reads send `Accept-Encoding: identity`, covered by tests |
+| No per-card `/tree`, one tree fetch per repository (#13) | done: cards rate from cache or the name size; concurrent tree misses share one fetch |
+| 429 handling (#14) | done: waits `t` + 1 s + jitter per bucket, retries only after the reset, no body read on errors so the IP in the 429 body is never logged. Review fixes: `/raw/` now uses the `resolvers` bucket, and a response reporting `r=0` blocks its bucket until the reset instead of spending a guaranteed 429 |
+| Recommended snapshot and TTL jitter (#15) | done: TTLs jittered per repository in [75 %, 100 %] of 24 h |
+| Search (#16) | done: Enter or 600 ms idle, 3 characters minimum, superseded searches cancelled in the backend, loaded cards filtered locally |
+| Error mapping (#17) | done: `X-Error-Code` / `X-Error-Message` first, then status; 402 → egress limit, anonymous 401 → unavailable or private; redirects followed on the API, token stripped cross-host |
+| Tolerant serde (#18) | done; review fix: `tags: null` and loosely typed `gguf` fields no longer fail `model_info` |
+| Revision pinning (#19) | done: sidecar `revision.json` (commit, size, sha256), re-resolve on every attempt, 401/403/410 from the CDN re-resolves, 416 verifies the hash instead of restarting |
+| Header reads (#20) | done: one `/resolve/` then direct CDN ranges, no HEAD |
+| Large-file warning (#21) | done: warning only, split variant preferred at ≥ 50 GB, 400 kept as a safety net |
+| Token UX (#22) | done: validated with `whoami-v2` before it is stored, Keychain only, never logged |
+| CLAUDE.md rules | no `unsafe`, `nido-core` has no Tauri dependency, SQL only in `storage`, UI strings via i18n, tokens and motion helpers respected. Review fixes: the rate-limit countdown no longer re-announces every second to screen readers, and the rate-limit message no longer promises a one-minute wait |
+
+### Still open
+
+- **A6**: quota with a token (1000 / 5 min?) is still unmeasured; the UI does not promise it.
+- **50 GB threshold**: no 400 observed above 50 GB (65.4 GB served on 2026-12-18 again);
+  the warning and the 400 mapping stay defensive.
+- **402 body**: never observed; the mapping relies on status and `X-Error-Code` only.
+- Also unverified: unknown repository with a valid token, disabled repository, `/tree`
+  above 1000 entries, natural expiry of a signed URL after one hour.
