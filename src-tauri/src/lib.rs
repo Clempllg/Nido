@@ -111,7 +111,7 @@ pub fn run() {
             let (app_menu, menu_handles) = menu::build(app.handle())?;
             app.set_menu(app_menu)?;
             app.manage(menu_handles);
-            // SIGTERM / Ctrl-C leave through the normal exit path, which stops the sidecar.
+            // Termination signals leave through the normal exit path, which stops the sidecar.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 termination_signal().await;
@@ -248,6 +248,7 @@ fn resolve_sidecar(
 }
 
 /// Resolves when the process receives SIGTERM or SIGINT (Ctrl-C).
+#[cfg(unix)]
 async fn termination_signal() {
     use tokio::signal::unix::{signal, SignalKind};
     let (Ok(mut term), Ok(mut int)) = (
@@ -260,6 +261,15 @@ async fn termination_signal() {
     tokio::select! {
         _ = term.recv() => {}
         _ = int.recv() => {}
+    }
+}
+
+/// Resolves when the process receives Ctrl-C on Windows.
+#[cfg(windows)]
+async fn termination_signal() {
+    if let Err(error) = tokio::signal::ctrl_c().await {
+        tracing::warn!(%error, "could not install the Ctrl-C handler");
+        std::future::pending::<()>().await;
     }
 }
 

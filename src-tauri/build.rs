@@ -7,9 +7,14 @@ use std::path::PathBuf;
 fn main() {
     let target = std::env::var("TARGET").unwrap_or_default();
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
-    let sidecar = manifest
-        .join("binaries")
-        .join(format!("llama-server-{target}"));
+    let sidecar = manifest.join("binaries").join(format!(
+        "llama-server-{target}{}",
+        if target.contains("windows") {
+            ".exe"
+        } else {
+            ""
+        }
+    ));
     println!("cargo:rerun-if-changed={}", sidecar.display());
     let release = std::env::var("PROFILE").as_deref() == Ok("release");
     if release {
