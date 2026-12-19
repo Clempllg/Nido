@@ -14,10 +14,12 @@
     selected: Quant | null;
     /** True while the estimates are being recomputed (the old numbers stay, dimmed). */
     busy?: boolean;
+    /** Quants of this repository already on the Mac. */
+    installed?: Quant[];
     onselect: (quant: Quant) => void;
   }
 
-  let { variants, estimates, selected, busy = false, onselect }: Props = $props();
+  let { variants, estimates, selected, busy = false, installed = [], onselect }: Props = $props();
 
   const rows = $derived(
     variants.map((variant) => ({
@@ -79,6 +81,9 @@
             {/if}
             {#if estimate?.recommended}
               <Badge tone="accent" class="mt-1">{t('marketplace.detail.recommended')}</Badge>
+            {/if}
+            {#if installed.includes(variant.quant)}
+              <Badge tone="good" class="mt-1">{t('marketplace.detail.installed')}</Badge>
             {/if}
           </th>
           <td

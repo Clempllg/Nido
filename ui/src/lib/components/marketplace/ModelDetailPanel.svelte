@@ -229,6 +229,9 @@
                 estimates={modelDetail.estimates}
                 selected={modelDetail.selectedQuant}
                 busy={modelDetail.estimating}
+                installed={details.variants
+                  .filter((v) => models.isInstalled(summary.repoId, v.quant))
+                  .map((v) => v.quant)}
                 onselect={(quant) => modelDetail.select(quant)}
               />
               {#if modelDetail.recommended}

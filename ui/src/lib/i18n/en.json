@@ -404,8 +404,8 @@
         "rating": "Rating",
         "actions": "Actions"
       },
-      "never": "Never",
-      "justNow": "Just now",
+      "never": "Never used",
+      "justNow": "just now",
       "missing": "Files missing",
       "missingHint": "Some files of this model are no longer on disk.",
       "chat": "Chat",
@@ -428,7 +428,35 @@
         "description": "Nido stops listing this model. Its file stays where it is ({source}) and is not deleted.",
         "confirm": "Remove"
       },
-      "removed": "Removed {name} from Nido."
+      "removed": "Removed {name} from Nido.",
+      "usedAt": "Used {time}",
+      "selectModel": "Select {name}",
+      "sort": {
+        "label": "Sort by",
+        "lastUsed": "Last used",
+        "size": "Size",
+        "name": "Name"
+      },
+      "selection": {
+        "count": {
+          "one": "{count} model selected",
+          "other": "{count} models selected"
+        },
+        "delete": "Delete…",
+        "clear": "Clear selection"
+      },
+      "batchConfirm": {
+        "title": {
+          "one": "Delete {count} model?",
+          "other": "Delete {count} models?"
+        },
+        "description": "Downloaded files ({size}) are deleted from your Mac. Imported models are only removed from Nido; their files stay where they are.",
+        "confirm": "Delete"
+      },
+      "batchDeleted": {
+        "one": "Deleted {count} model.",
+        "other": "Deleted {count} models."
+      }
     }
   },
   "settings": {

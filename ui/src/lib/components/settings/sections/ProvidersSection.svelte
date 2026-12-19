@@ -162,6 +162,7 @@
   title={t('settings.providers.removeConfirm.title', { name: removing?.name ?? removingName })}
   description={t('settings.providers.removeConfirm.description')}
   confirmLabel={t('settings.providers.removeConfirm.confirm')}
+  destructive
   onconfirm={confirmRemove}
   oncancel={() => (removing = null)}
 />

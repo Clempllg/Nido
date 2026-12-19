@@ -174,6 +174,7 @@
   title={t('chat.delete.title')}
   description={t('chat.delete.description', { title: pendingTitle })}
   confirmLabel={t('chat.delete.confirm')}
+  destructive
   onconfirm={confirmDelete}
   oncancel={() => (ui.chatPendingDelete = null)}
 />

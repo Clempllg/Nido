@@ -179,6 +179,7 @@
     size: formatBytes(disk?.incompleteBytes ?? 0)
   })}
   confirmLabel={t('settings.models.cleanupConfirm.confirm')}
+  destructive
   onconfirm={cleanup}
   oncancel={() => (confirming = null)}
 />
@@ -187,6 +188,7 @@
   title={t('settings.downloads.removeTokenConfirm.title')}
   description={t('settings.downloads.removeTokenConfirm.description')}
   confirmLabel={t('settings.downloads.removeTokenConfirm.confirm')}
+  destructive
   onconfirm={remove}
   oncancel={() => (confirming = null)}
 />

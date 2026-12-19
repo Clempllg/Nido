@@ -123,6 +123,7 @@
   title={t('downloads.cancelConfirm.title', { name })}
   description={t('downloads.cancelConfirm.description', { size: formatBytes(bytes?.done ?? 0) })}
   confirmLabel={t('downloads.cancelConfirm.confirm')}
+  destructive
   onconfirm={() => {
     confirmingCancel = false;
     void downloads.cancel(job.id);
