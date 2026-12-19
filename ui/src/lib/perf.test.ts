@@ -28,6 +28,8 @@ vi.mock('#lib/markdown/chat', async (original) => {
  */
 /** Shared CI runners are several times slower than a Mac: scale wall-clock budgets there. */
 const budget = (ms: number) => ms * (process.env.CI ? 4 : 1);
+// The default 5 s test timeout must stretch with the budgets.
+vi.setConfig({ testTimeout: budget(10_000) });
 const message = (i: number, over: Partial<UiMessage> = {}): UiMessage => ({
   id: `m${i}`,
   chatId: 'c',
