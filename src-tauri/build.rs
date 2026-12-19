@@ -20,9 +20,14 @@ fn main() {
     if release {
         // A placeholder left over from a debug build must never be bundled.
         let usable = sidecar.metadata().map(|m| m.len() > 0).unwrap_or(false);
+        let build_script = if target.contains("windows") {
+            "scripts/build-llama-server.ps1"
+        } else {
+            "scripts/build-llama-server.sh"
+        };
         assert!(
             usable,
-            "release builds need the real llama-server sidecar at {}: run scripts/build-llama-server.sh",
+            "release builds need the real llama-server sidecar at {}: run {build_script}",
             sidecar.display()
         );
     } else if !sidecar.exists() {
