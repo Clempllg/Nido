@@ -39,14 +39,16 @@ impl HardwareDetector for FakeMac {
             machine_name: "Test Mac".into(),
             model_identifier: "Mac0,0".into(),
             chip_name: "Apple Test".into(),
-            chip: None,
             cpu_performance_cores: 6,
             cpu_efficiency_cores: 6,
             gpu_cores: Some(18),
-            total_memory_bytes: 18 * GIB,
-            gpu_working_set_bytes: 12 * GIB,
+            memory_topology: nido_core::hardware::MemoryTopology::Unified {
+                total_bytes: 18 * GIB,
+                usable_bytes: 12 * GIB,
+            },
             memory_bandwidth_gbps: Some(150.0),
-            macos_version: "15.0".into(),
+            os_name: "macOS".into(),
+            os_version: "15.0".into(),
         })
     }
 }

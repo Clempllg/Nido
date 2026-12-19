@@ -55,46 +55,95 @@ pub fn performance_cores() -> Option<u32> {
         .filter(|n| *n > 0)
 }
 
-/// Static description of this Mac.
+/// Physical arrangement of system and accelerator memory.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export)]
+pub enum MemoryTopology {
+    /// A shared memory pool, with a conservative accelerator budget.
+    Unified {
+        /// Total shared RAM.
+        #[ts(type = "number")]
+        total_bytes: u64,
+        /// Capacity available to the model estimator.
+        #[ts(type = "number")]
+        usable_bytes: u64,
+    },
+    /// Independent system and accelerator memory pools.
+    Discrete {
+        /// System RAM capacity.
+        #[ts(type = "number")]
+        ram_bytes: u64,
+        /// Dedicated GPU memory capacity.
+        #[ts(type = "number")]
+        vram_bytes: u64,
+    },
+    /// System memory without a dedicated accelerator.
+    CpuOnly {
+        /// System RAM capacity.
+        #[ts(type = "number")]
+        ram_bytes: u64,
+    },
+}
+
+/// Static description of the machine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
 pub struct HardwareProfile {
+    /// Physical memory configuration.
+    pub memory_topology: MemoryTopology,
     /// Marketing machine name, e.g. "MacBook Pro".
     pub machine_name: String,
     /// Model identifier, e.g. "Mac15,7".
     pub model_identifier: String,
     /// CPU brand string, e.g. "Apple M3 Pro".
     pub chip_name: String,
-    /// Parsed chip, `None` if unknown.
-    pub chip: Option<AppleChip>,
     /// Performance core count.
     pub cpu_performance_cores: u32,
     /// Efficiency core count.
     pub cpu_efficiency_cores: u32,
     /// GPU core count, when known.
     pub gpu_cores: Option<u32>,
-    /// Total unified memory in bytes.
-    #[ts(type = "number")]
-    pub total_memory_bytes: u64,
-    /// Metal `recommendedMaxWorkingSetSize` in bytes.
-    #[ts(type = "number")]
-    pub gpu_working_set_bytes: u64,
-    /// Memory bandwidth in GB/s, `None` if the chip is unknown.
+    /// Bandwidth in GB/s for the memory used by the current estimator.
     pub memory_bandwidth_gbps: Option<f64>,
-    /// macOS version, e.g. "15.1".
-    pub macos_version: String,
+    /// Operating system name, e.g. "macOS".
+    pub os_name: String,
+    /// Operating system version, e.g. "15.1".
+    pub os_version: String,
 }
 
 impl HardwareProfile {
-    /// Memory usable by models for stable marketplace ratings (Metal's recommended maximum).
-    pub fn usable_bytes(&self) -> u64 {
-        self.gpu_working_set_bytes
+    /// System RAM capacity, including the shared pool on unified systems.
+    pub fn total_memory_bytes(&self) -> u64 {
+        match self.memory_topology {
+            MemoryTopology::Unified { total_bytes, .. } => total_bytes,
+            MemoryTopology::Discrete { ram_bytes, .. } | MemoryTopology::CpuOnly { ram_bytes } => {
+                ram_bytes
+            }
+        }
     }
 
-    /// Live budget: `min(usable, available + loaded_model_bytes)`.
+    /// Static capacity used by the current single-pool model estimator.
+    pub fn usable_bytes(&self) -> u64 {
+        match self.memory_topology {
+            MemoryTopology::Unified { usable_bytes, .. } => usable_bytes,
+            MemoryTopology::Discrete { vram_bytes, .. } => vram_bytes,
+            MemoryTopology::CpuOnly { ram_bytes } => ram_bytes,
+        }
+    }
+
+    /// Live budget for system RAM. Dedicated VRAM uses its static capacity until a VRAM
+    /// snapshot is available, since system RAM availability does not constrain that pool.
     pub fn effective_budget(&self, snapshot: &MemorySnapshot, loaded_model_bytes: u64) -> u64 {
-        effective_budget(self.usable_bytes(), snapshot, loaded_model_bytes)
+        match self.memory_topology {
+            MemoryTopology::Discrete { vram_bytes, .. } => vram_bytes,
+            _ => effective_budget(self.usable_bytes(), snapshot, loaded_model_bytes),
+        }
     }
 }
 
@@ -144,7 +193,7 @@ pub fn effective_budget(
     usable_bytes.min(snapshot.available_bytes.saturating_add(loaded_model_bytes))
 }
 
-/// Raw values gathered from the system, before they are turned into a [`HardwareProfile`].
+/// Raw macOS values gathered from the system, before they are turned into a [`HardwareProfile`].
 #[derive(Debug, Clone)]
 pub struct RawHardware {
     /// `hw.model`
@@ -166,7 +215,7 @@ pub struct RawHardware {
 }
 
 impl HardwareProfile {
-    /// Builds a profile from raw values (pure, unit-testable).
+    /// Builds a unified-memory profile from raw macOS values (pure, unit-testable).
     ///
     /// When Metal is unavailable, the working set falls back to Metal's usual default:
     /// 2/3 of memory up to 36 GiB, 3/4 above.
@@ -182,20 +231,22 @@ impl HardwareProfile {
             }
         });
         Self {
+            memory_topology: MemoryTopology::Unified {
+                total_bytes: raw.total_memory_bytes,
+                usable_bytes: working_set,
+            },
             machine_name: raw
                 .profiler
                 .machine_name
                 .unwrap_or_else(|| "Mac".to_string()),
             model_identifier: raw.model_identifier,
-            chip,
             memory_bandwidth_gbps: chip.and_then(|c| memory_bandwidth_gbps(c, gpu_cores)),
             chip_name: raw.chip_name,
             cpu_performance_cores: raw.cpu_performance_cores,
             cpu_efficiency_cores: raw.cpu_efficiency_cores,
             gpu_cores,
-            total_memory_bytes: raw.total_memory_bytes,
-            gpu_working_set_bytes: working_set,
-            macos_version: raw.macos_version,
+            os_name: "macOS".into(),
+            os_version: raw.macos_version,
         }
     }
 }
@@ -269,7 +320,7 @@ impl HardwareService {
             .map_err(|e| HardwareError::Task(e.to_string()))??;
         tracing::info!(
             chip = %profile.chip_name,
-            memory_bytes = profile.total_memory_bytes,
+            memory_bytes = profile.total_memory_bytes(),
             "hardware detected"
         );
         let profile = Arc::new(profile);
@@ -311,7 +362,7 @@ mod tests {
     #[test]
     fn profile_from_raw_known_chip() {
         let p = HardwareProfile::from_raw(raw("Apple M3 Pro", 36 * GIB, Some(18), Some(27 * GIB)));
-        assert_eq!(p.chip.unwrap().generation, 3);
+        assert_eq!(parse_chip_name(&p.chip_name).unwrap().generation, 3);
         assert_eq!(p.memory_bandwidth_gbps, Some(150.0));
         assert_eq!(p.usable_bytes(), 27 * GIB);
         assert_eq!(p.machine_name, "MacBook Pro");
@@ -320,16 +371,16 @@ mod tests {
     #[test]
     fn profile_unknown_chip_has_no_bandwidth() {
         let p = HardwareProfile::from_raw(raw("Apple M99 Mega", 16 * GIB, None, None));
-        assert!(p.chip.is_none());
+        assert!(parse_chip_name(&p.chip_name).is_none());
         assert!(p.memory_bandwidth_gbps.is_none());
     }
 
     #[test]
     fn working_set_fallback() {
         let small = HardwareProfile::from_raw(raw("Apple M1", 16 * GIB, None, None));
-        assert_eq!(small.gpu_working_set_bytes, 16 * GIB / 3 * 2);
+        assert_eq!(small.usable_bytes(), 16 * GIB / 3 * 2);
         let large = HardwareProfile::from_raw(raw("Apple M2 Max", 64 * GIB, Some(38), None));
-        assert_eq!(large.gpu_working_set_bytes, 48 * GIB);
+        assert_eq!(large.usable_bytes(), 48 * GIB);
     }
 
     #[test]
@@ -346,6 +397,51 @@ mod tests {
         assert_eq!(effective_budget(12 * GIB, &snap, 5 * GIB), 12 * GIB);
         // No overflow.
         assert_eq!(effective_budget(u64::MAX, &snap, u64::MAX), u64::MAX);
+    }
+
+    struct MockDetector(MemoryTopology);
+
+    impl HardwareDetector for MockDetector {
+        fn detect(&self) -> Result<HardwareProfile, HardwareError> {
+            Ok(HardwareProfile {
+                memory_topology: self.0.clone(),
+                machine_name: "Test PC".into(),
+                model_identifier: "test-pc".into(),
+                chip_name: "Test CPU".into(),
+                cpu_performance_cores: 8,
+                cpu_efficiency_cores: 0,
+                gpu_cores: None,
+                memory_bandwidth_gbps: None,
+                os_name: "Windows".into(),
+                os_version: "11".into(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn mock_detector_supports_discrete_and_cpu_only_memory() {
+        let snapshot = MemorySnapshot {
+            available_bytes: 4 * GIB,
+            used_bytes: 28 * GIB,
+        };
+        let discrete = MemoryTopology::Discrete {
+            ram_bytes: 32 * GIB,
+            vram_bytes: 12 * GIB,
+        };
+        let cpu_only = MemoryTopology::CpuOnly {
+            ram_bytes: 32 * GIB,
+        };
+        for (topology, usable, live) in [
+            (discrete, 12 * GIB, 12 * GIB),
+            (cpu_only, 32 * GIB, 4 * GIB),
+        ] {
+            let service = HardwareService::new(Arc::new(MockDetector(topology.clone())));
+            let profile = service.profile().await.unwrap();
+            assert_eq!(profile.memory_topology, topology);
+            assert_eq!(profile.total_memory_bytes(), 32 * GIB);
+            assert_eq!(profile.usable_bytes(), usable);
+            assert_eq!(profile.effective_budget(&snapshot, 0), live);
+        }
     }
 
     struct Counting(AtomicUsize);
