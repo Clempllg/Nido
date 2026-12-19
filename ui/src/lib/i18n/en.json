@@ -565,6 +565,10 @@
       "bandwidthValue": "~{value} GB/s",
       "os": "Operating system",
       "explanation": "Nido rates models against the memory available to the GPU. Ratings shown in the Marketplace use this stable figure.",
+      "preview": {
+        "machine": "Browser preview",
+        "chip": "Simulated processor"
+      },
       "rescan": "Rescan Hardware",
       "rescanning": "Scanning…",
       "rescanned": "Hardware re-scanned",

@@ -54,7 +54,9 @@ describe('browser fallback (outside Tauri)', () => {
 
   it('returns a hardware profile', async () => {
     const profile = await getHardwareProfile();
-    expect(profile.chipName).toBe('Apple M3 Pro');
+    expect(profile.machineName).toBe('Browser preview');
+    expect(profile.chipName).toBe('Simulated processor');
+    expect(profile.osName).toBe('Unknown');
   });
 
   it('rejects unknown commands with an AppError', async () => {
