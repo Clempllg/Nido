@@ -56,6 +56,8 @@ function rated(
       memoryRatio: 0.3,
       tokensPerSecond: tps,
       rating,
+
+      gpuLayers: null,
       isApproximate: true,
       contextLength: 8192
     }

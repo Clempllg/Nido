@@ -254,10 +254,7 @@ impl CatalogService {
 
     async fn env(&self) -> Result<EstimateEnv, CatalogError> {
         let profile = self.inner.hardware.profile().await?;
-        Ok(EstimateEnv {
-            budget_bytes: profile.usable_bytes(),
-            bandwidth_gbps: profile.memory_bandwidth_gbps,
-        })
+        Ok(EstimateEnv::from_profile(&profile, None, 0))
     }
 
     /// `search_models`: searches repositories by model format.
@@ -911,6 +908,7 @@ mod key_tests {
         let env = EstimateEnv {
             budget_bytes: 150_000_000_000,
             bandwidth_gbps: None,
+            discrete: None,
         };
         let estimates = variant_estimates(&metadata, true, &variants, 4096, &env).unwrap();
         assert_eq!(
@@ -920,6 +918,7 @@ mod key_tests {
         let constrained = EstimateEnv {
             budget_bytes: 100_000_000_000,
             bandwidth_gbps: None,
+            discrete: None,
         };
         let variants = vec![
             variant("Q8_0", 60_000_000_000, false),
@@ -929,6 +928,48 @@ mod key_tests {
         assert_eq!(
             estimates.iter().find(|e| e.recommended).unwrap().quant,
             Quant::new("Q8_0")
+        );
+    }
+
+    #[test]
+    fn variant_estimates_prefer_fully_offloaded_good_variant() {
+        use crate::estimate::DiscreteMemory;
+        let metadata = approximate_metadata(7.0);
+        let variant = |quant, size| QuantVariant {
+            quant: Quant::new(quant),
+            total_size: size,
+            files: vec![GgufFile {
+                path: "m.gguf".into(),
+                size,
+                sha256: None,
+                split: None,
+            }],
+        };
+        let variants = vec![
+            variant("Q8_0", 8_000_000_000),
+            variant("Q4_K_M", 4_000_000_000),
+        ];
+        let env = EstimateEnv {
+            budget_bytes: 32_000_000_000,
+            bandwidth_gbps: None,
+            discrete: Some(DiscreteMemory {
+                budget_bytes: 8_000_000_000,
+                bandwidth_gbps: Some(400.0),
+            }),
+        };
+        let estimates = variant_estimates(&metadata, true, &variants, 4096, &env).unwrap();
+        assert_eq!(
+            estimates.iter().find(|e| e.recommended).unwrap().quant,
+            Quant::new("Q4_K_M")
+        );
+        assert_eq!(
+            estimates
+                .iter()
+                .find(|e| e.quant == Quant::new("Q8_0"))
+                .unwrap()
+                .estimate
+                .tokens_per_second,
+            None
         );
     }
 

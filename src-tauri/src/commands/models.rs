@@ -25,10 +25,7 @@ pub async fn list_installed_models(
     let context = state.settings.get().await?.engine.estimate_context_length;
     // Ratings are optional: without a hardware profile the list is still returned.
     let env = match state.hardware.profile().await {
-        Ok(p) => Some(EstimateEnv {
-            budget_bytes: p.usable_bytes(),
-            bandwidth_gbps: p.memory_bandwidth_gbps,
-        }),
+        Ok(p) => Some(EstimateEnv::from_profile(&p, None, 0)),
         Err(_) => None,
     };
     Ok(state.models.list(env, context).await?)
@@ -43,10 +40,7 @@ pub async fn scan_importable_models(
 ) -> Result<ImportScan, AppError> {
     let context = state.settings.get().await?.engine.estimate_context_length;
     let env = match state.hardware.profile().await {
-        Ok(p) => Some(EstimateEnv {
-            budget_bytes: p.usable_bytes(),
-            bandwidth_gbps: p.memory_bandwidth_gbps,
-        }),
+        Ok(p) => Some(EstimateEnv::from_profile(&p, None, 0)),
         Err(_) => None,
     };
     let home = std::env::var_os("HOME")
@@ -111,10 +105,7 @@ pub async fn estimate_installed_models(
         Some(id) => state.models.get(&id).await.map_or(0, |r| r.total_bytes),
         None => 0,
     };
-    let env = EstimateEnv {
-        budget_bytes: profile.effective_budget(&MemorySnapshot::current(), loaded_bytes),
-        bandwidth_gbps: profile.memory_bandwidth_gbps,
-    };
+    let env = EstimateEnv::from_profile(&profile, Some(&MemorySnapshot::current()), loaded_bytes);
     Ok(state.models.estimate_installed(env, context).await?)
 }
 

@@ -232,6 +232,8 @@ function estimateOf(s: Seed, weights: number, context: number, approximate: bool
     memoryRatio: total / BUDGET,
     tokensPerSecond: tps,
     rating: rate(total, tps),
+
+    gpuLayers: null,
     isApproximate: approximate,
     contextLength: ctx
   };

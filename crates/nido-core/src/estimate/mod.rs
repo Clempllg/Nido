@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::gguf::GgufMetadata;
+use crate::hardware::{effective_budget, HardwareProfile, MemorySnapshot, MemoryTopology};
 
 pub use memory::{
     effective_context, kv_cache_bytes, overhead_bytes, KvCacheType, OVERHEAD_BASE_BYTES,
@@ -55,6 +56,49 @@ pub struct EstimateEnv {
     pub budget_bytes: u64,
     /// Memory bandwidth in GB/s, `None` if unknown.
     pub bandwidth_gbps: Option<f64>,
+    /// Independent GPU memory and bandwidth, absent for a single memory pool.
+    pub discrete: Option<DiscreteMemory>,
+}
+
+/// Dedicated GPU tier; `EstimateEnv::budget_bytes` is the usable system RAM budget.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DiscreteMemory {
+    /// Dedicated GPU capacity.
+    pub budget_bytes: u64,
+    /// Dedicated GPU bandwidth in GB/s, if measured.
+    pub bandwidth_gbps: Option<f64>,
+}
+
+impl EstimateEnv {
+    /// Builds an environment from a hardware profile. The profile bandwidth describes the
+    /// current estimator's memory, which is the dedicated GPU on discrete machines.
+    pub fn from_profile(
+        profile: &HardwareProfile,
+        snapshot: Option<&MemorySnapshot>,
+        loaded_bytes: u64,
+    ) -> Self {
+        match profile.memory_topology {
+            MemoryTopology::Discrete {
+                ram_bytes,
+                vram_bytes,
+            } => Self {
+                budget_bytes: snapshot
+                    .map_or(ram_bytes, |s| effective_budget(ram_bytes, s, loaded_bytes)),
+                bandwidth_gbps: None,
+                discrete: Some(DiscreteMemory {
+                    budget_bytes: vram_bytes,
+                    bandwidth_gbps: profile.memory_bandwidth_gbps,
+                }),
+            },
+            _ => Self {
+                budget_bytes: snapshot.map_or(profile.usable_bytes(), |s| {
+                    profile.effective_budget(s, loaded_bytes)
+                }),
+                bandwidth_gbps: profile.memory_bandwidth_gbps,
+                discrete: None,
+            },
+        }
+    }
 }
 
 /// Result of an estimate.
@@ -83,6 +127,9 @@ pub struct Estimate {
     pub tokens_per_second: Option<f32>,
     /// Resulting rating.
     pub rating: Rating,
+    /// Number of model layers estimated to fit in dedicated GPU memory.
+    /// Absent for unified-memory and CPU-only systems.
+    pub gpu_layers: Option<u32>,
     /// True when the metadata was guessed.
     pub is_approximate: bool,
     /// Context length actually used (after clamping).
@@ -98,21 +145,79 @@ pub fn estimate(input: &EstimateInput<'_>, env: &EstimateEnv) -> Result<Estimate
         .weights_bytes
         .saturating_add(kv)
         .saturating_add(overhead);
-    let tps = tokens_per_second(env.bandwidth_gbps, input.weights_bytes);
-    let memory_ratio = if env.budget_bytes == 0 {
+    let (budget, tps, gpu_layers, rating) = if let Some(gpu) = env.discrete {
+        let budget = env.budget_bytes.saturating_add(gpu.budget_bytes);
+        // Reserve runtime and KV memory in VRAM first, spilling any excess to RAM.
+        let available = gpu.budget_bytes.saturating_sub(kv.saturating_add(overhead));
+        let blocks = input.metadata.block_count;
+        let layers = if input.weights_bytes == 0 || blocks == 0 {
+            0
+        } else {
+            ((u128::from(available) * u128::from(blocks) / u128::from(input.weights_bytes))
+                .min(u128::from(blocks))) as u32
+        };
+        let gpu_weights = if blocks == 0 {
+            0
+        } else {
+            (u128::from(input.weights_bytes) * u128::from(layers) / u128::from(blocks)) as u64
+        };
+        let cpu_weights = input.weights_bytes - gpu_weights;
+        let read_time = |bytes: u64, bw: Option<f64>| -> Option<f64> {
+            if bytes == 0 {
+                return Some(0.0);
+            }
+            let bw = bw.filter(|b| b.is_finite() && *b > 0.0)?;
+            Some(bytes as f64 / (bw * 1e9))
+        };
+        let tps = match (
+            read_time(gpu_weights, gpu.bandwidth_gbps),
+            read_time(cpu_weights, env.bandwidth_gbps),
+        ) {
+            (Some(a), Some(b)) if a + b > 0.0 => Some((EFFICIENCY / (a + b)) as f32),
+            _ => None,
+        };
+        let gpu_used = kv
+            .saturating_add(overhead)
+            .min(gpu.budget_bytes)
+            .saturating_add(gpu_weights);
+        let base_rating = if total.saturating_sub(gpu_used) > env.budget_bytes {
+            Rating::WontFit
+        } else {
+            rate(total, budget, tps)
+        };
+        let rating = if base_rating == Rating::Good && (layers < blocks || blocks == 0) {
+            Rating::Fair
+        } else {
+            base_rating
+        };
+        (budget, tps, Some(layers), rating)
+    } else {
+        (
+            env.budget_bytes,
+            tokens_per_second(env.bandwidth_gbps, input.weights_bytes),
+            None,
+            rate(
+                total,
+                env.budget_bytes,
+                tokens_per_second(env.bandwidth_gbps, input.weights_bytes),
+            ),
+        )
+    };
+    let memory_ratio = if budget == 0 {
         f32::INFINITY
     } else {
-        (total as f64 / env.budget_bytes as f64) as f32
+        (total as f64 / budget as f64) as f32
     };
     Ok(Estimate {
         weights_bytes: input.weights_bytes,
         kv_cache_bytes: kv,
         overhead_bytes: overhead,
         total_bytes: total,
-        budget_bytes: env.budget_bytes,
+        budget_bytes: budget,
         memory_ratio,
         tokens_per_second: tps,
-        rating: rate(total, env.budget_bytes, tps),
+        rating,
+        gpu_layers,
         is_approximate: input.is_approximate,
         context_length,
     })
@@ -209,11 +314,86 @@ mod tests {
     }
 
     #[test]
+    fn discrete_tiers_and_unknown_bandwidth() {
+        let m = meta();
+        let env = EstimateEnv {
+            budget_bytes: 32 * GIB,
+            bandwidth_gbps: Some(50.0),
+            discrete: Some(DiscreteMemory {
+                budget_bytes: 16 * GIB,
+                bandwidth_gbps: Some(400.0),
+            }),
+        };
+        let full = estimate(&input(&m, 8 * GIB, 8192), &env).unwrap();
+        assert_eq!(full.gpu_layers, Some(32));
+        assert_eq!(full.rating, Rating::Good);
+        let partial_env = EstimateEnv {
+            discrete: Some(DiscreteMemory {
+                budget_bytes: 6 * GIB,
+                bandwidth_gbps: Some(400.0),
+            }),
+            ..env
+        };
+        let partial = estimate(&input(&m, 8 * GIB, 8192), &partial_env).unwrap();
+        let layers = partial.gpu_layers.unwrap();
+        assert!(layers > 0 && layers < 32);
+        let gpu = 8.0 * GIB as f64 * layers as f64 / 32.0;
+        let cpu = 8.0 * GIB as f64 - gpu;
+        let expected = EFFICIENCY / (gpu / 400e9 + cpu / 50e9);
+        assert!((partial.tokens_per_second.unwrap() as f64 - expected).abs() < 0.001);
+        assert_ne!(partial.rating, Rating::Good);
+        let unknown = estimate(
+            &input(&m, 8 * GIB, 8192),
+            &EstimateEnv {
+                bandwidth_gbps: None,
+                ..partial_env
+            },
+        )
+        .unwrap();
+        assert_eq!(unknown.tokens_per_second, None);
+        let cpu = estimate(
+            &input(&m, 8 * GIB, 8192),
+            &EstimateEnv {
+                discrete: Some(DiscreteMemory {
+                    budget_bytes: 0,
+                    bandwidth_gbps: None,
+                }),
+                ..env
+            },
+        )
+        .unwrap();
+        assert_eq!(cpu.gpu_layers, Some(0));
+        assert!(cpu.tokens_per_second.is_some());
+        let no_fit = estimate(&input(&m, 64 * GIB, 8192), &env).unwrap();
+        assert_eq!(no_fit.rating, Rating::WontFit);
+    }
+
+    #[test]
+    fn discrete_best_variant_uses_tiered_ratings() {
+        let m = meta();
+        let env = EstimateEnv {
+            budget_bytes: 32 * GIB,
+            bandwidth_gbps: None,
+            discrete: Some(DiscreteMemory {
+                budget_bytes: 8 * GIB,
+                bandwidth_gbps: Some(400.0),
+            }),
+        };
+        let variants = [v("Q8_0", 8), v("Q4_K_M", 4)];
+        let (index, result) = best_variant(&m, &variants, 8192, KvCacheType::F16, &env)
+            .unwrap()
+            .unwrap();
+        assert_eq!(index, 1);
+        assert_eq!(result.rating, Rating::Good);
+    }
+
+    #[test]
     fn breakdown_adds_up() {
         let m = meta();
         let env = EstimateEnv {
             budget_bytes: 24 * GIB,
             bandwidth_gbps: Some(150.0),
+            discrete: None,
         };
         let e = estimate(&input(&m, 5_000_000_000, 8192), &env).unwrap();
         assert_eq!(e.kv_cache_bytes, GIB);
@@ -238,6 +418,7 @@ mod tests {
         let env = EstimateEnv {
             budget_bytes: 24 * GIB,
             bandwidth_gbps: None,
+            discrete: None,
         };
         let e = estimate(&input(&m, GIB, 8192), &env).unwrap();
         assert_eq!(e.context_length, 4096);
@@ -250,6 +431,7 @@ mod tests {
         let env = EstimateEnv {
             budget_bytes: 100 * GIB,
             bandwidth_gbps: None,
+            discrete: None,
         };
         let e = estimate(&input(&m, 5 * GIB, 8192), &env).unwrap();
         assert_eq!(e.tokens_per_second, None);
@@ -262,6 +444,7 @@ mod tests {
         let env = EstimateEnv {
             budget_bytes: 4 * GIB,
             bandwidth_gbps: Some(400.0),
+            discrete: None,
         };
         assert_eq!(
             estimate(&input(&m, 8 * GIB, 8192), &env).unwrap().rating,
@@ -270,6 +453,7 @@ mod tests {
         let zero = EstimateEnv {
             budget_bytes: 0,
             bandwidth_gbps: None,
+            discrete: None,
         };
         let e = estimate(&input(&m, GIB, 8192), &zero).unwrap();
         assert_eq!(e.rating, Rating::WontFit);
@@ -282,6 +466,7 @@ mod tests {
         let env = EstimateEnv {
             budget_bytes: 24 * GIB,
             bandwidth_gbps: None,
+            discrete: None,
         };
         let mut i = input(&m, GIB, 8192);
         i.is_approximate = true;
@@ -301,6 +486,7 @@ mod tests {
         let env = EstimateEnv {
             budget_bytes: 24 * GIB,
             bandwidth_gbps: None,
+            discrete: None,
         };
         let variants = [v("Q3_K_S", 3), v("Q8_0", 8), v("Q4_K_M", 5), v("Q6_K", 6)];
         let (i, e) = best_variant(&m, &variants, 8192, KvCacheType::F16, &env)
@@ -317,6 +503,7 @@ mod tests {
         let env = EstimateEnv {
             budget_bytes: 10 * GIB,
             bandwidth_gbps: None,
+            discrete: None,
         };
         // Q8_0 does not fit, Q6_K is Fair (6+1+1.3=8.3 > 7), Q4_K_M is Good (4+1+1.2 = 6.2),
         // Q2_K would be Good but is never recommended.
@@ -333,6 +520,7 @@ mod tests {
         let env = EstimateEnv {
             budget_bytes: 17 * GIB / 2,
             bandwidth_gbps: None,
+            discrete: None,
         };
         let variants = [v("Q6_K", 6), v("Q5_K_M", 5)];
         let (i, e) = best_variant(&m, &variants, 8192, KvCacheType::F16, &env)
@@ -349,6 +537,7 @@ mod tests {
         let env = EstimateEnv {
             budget_bytes: 2 * GIB,
             bandwidth_gbps: None,
+            discrete: None,
         };
         assert!(best_variant(
             &m,

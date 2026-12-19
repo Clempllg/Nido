@@ -199,10 +199,7 @@ async fn cmd_estimate(args: &[String]) -> Result<()> {
     if groups.is_empty() {
         bail!("no GGUF files found in {repo}");
     }
-    let env = EstimateEnv {
-        budget_bytes: hw.usable_bytes(),
-        bandwidth_gbps: hw.memory_bandwidth_gbps,
-    };
+    let env = EstimateEnv::from_profile(&hw, None, 0);
 
     let chosen: &QuantVariant = match &quant {
         Some(q) => groups.iter().find(|g| &g.quant == q).ok_or_else(|| {
