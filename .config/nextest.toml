@@ -1,0 +1,9 @@
+# cargo-nextest configuration (https://nexte.st). CI runs `cargo nextest run --profile ci`.
+
+[profile.ci]
+# Report every failure in one run instead of stopping at the first one.
+fail-fast = false
+# Print failing output at the end, where it is easy to find in the log.
+failure-output = "immediate-final"
+# Flag slow tests after 30 s and kill hung ones after 2 minutes.
+slow-timeout = { period = "30s", terminate-after = 4 }
