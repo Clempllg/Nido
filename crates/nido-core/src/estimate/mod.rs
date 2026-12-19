@@ -83,7 +83,8 @@ impl EstimateEnv {
                 vram_bytes,
             } => Self {
                 budget_bytes: snapshot
-                    .map_or(ram_bytes, |s| effective_budget(ram_bytes, s, loaded_bytes)),
+                    // Only the total loaded file size is known. Its RAM share is unknown.
+                    .map_or(ram_bytes, |s| effective_budget(ram_bytes, s, 0)),
                 bandwidth_gbps: None,
                 discrete: Some(DiscreteMemory {
                     budget_bytes: vram_bytes,
@@ -146,40 +147,34 @@ pub fn estimate(input: &EstimateInput<'_>, env: &EstimateEnv) -> Result<Estimate
         .saturating_add(kv)
         .saturating_add(overhead);
     let (budget, tps, gpu_layers, rating) = if let Some(gpu) = env.discrete {
-        let budget = env.budget_bytes.saturating_add(gpu.budget_bytes);
-        // Reserve runtime and KV memory in VRAM first, spilling any excess to RAM.
-        let available = gpu.budget_bytes.saturating_sub(kv.saturating_add(overhead));
+        let available = gpu.budget_bytes.saturating_sub(overhead);
         let blocks = input.metadata.block_count;
+        let layer_bytes = u128::from(input.weights_bytes) + u128::from(kv);
         let layers = if input.weights_bytes == 0 || blocks == 0 {
             0
         } else {
-            ((u128::from(available) * u128::from(blocks) / u128::from(input.weights_bytes))
-                .min(u128::from(blocks))) as u32
+            ((u128::from(available) * u128::from(blocks) / layer_bytes).min(u128::from(blocks)))
+                as u32
         };
-        let gpu_weights = if blocks == 0 {
-            0
-        } else {
-            (u128::from(input.weights_bytes) * u128::from(layers) / u128::from(blocks)) as u64
+        let proportion = |bytes: u64| {
+            (u128::from(bytes) * u128::from(layers) / u128::from(blocks.max(1))) as u64
         };
+        let gpu_weights = proportion(input.weights_bytes);
         let cpu_weights = input.weights_bytes - gpu_weights;
-        let read_time = |bytes: u64, bw: Option<f64>| -> Option<f64> {
-            if bytes == 0 {
-                return Some(0.0);
-            }
-            let bw = bw.filter(|b| b.is_finite() && *b > 0.0)?;
-            Some(bytes as f64 / (bw * 1e9))
+        let tps = speed::split_tokens_per_second(
+            gpu_weights,
+            gpu.bandwidth_gbps,
+            cpu_weights,
+            env.bandwidth_gbps,
+        );
+        let (budget, gpu_used) = if layers == 0 {
+            (env.budget_bytes, 0)
+        } else {
+            (
+                env.budget_bytes.saturating_add(gpu.budget_bytes),
+                overhead + gpu_weights + proportion(kv),
+            )
         };
-        let tps = match (
-            read_time(gpu_weights, gpu.bandwidth_gbps),
-            read_time(cpu_weights, env.bandwidth_gbps),
-        ) {
-            (Some(a), Some(b)) if a + b > 0.0 => Some((EFFICIENCY / (a + b)) as f32),
-            _ => None,
-        };
-        let gpu_used = kv
-            .saturating_add(overhead)
-            .min(gpu.budget_bytes)
-            .saturating_add(gpu_weights);
         let base_rating = if total.saturating_sub(gpu_used) > env.budget_bytes {
             Rating::WontFit
         } else {
@@ -192,15 +187,12 @@ pub fn estimate(input: &EstimateInput<'_>, env: &EstimateEnv) -> Result<Estimate
         };
         (budget, tps, Some(layers), rating)
     } else {
+        let tps = tokens_per_second(env.bandwidth_gbps, input.weights_bytes);
         (
             env.budget_bytes,
-            tokens_per_second(env.bandwidth_gbps, input.weights_bytes),
+            tps,
             None,
-            rate(
-                total,
-                env.budget_bytes,
-                tokens_per_second(env.bandwidth_gbps, input.weights_bytes),
-            ),
+            rate(total, env.budget_bytes, tps),
         )
     };
     let memory_ratio = if budget == 0 {
@@ -366,6 +358,24 @@ mod tests {
         assert!(cpu.tokens_per_second.is_some());
         let no_fit = estimate(&input(&m, 64 * GIB, 8192), &env).unwrap();
         assert_eq!(no_fit.rating, Rating::WontFit);
+    }
+
+    #[test]
+    fn vram_without_room_for_a_layer_does_not_increase_cpu_budget() {
+        let m = meta();
+        let weights = 8 * GIB;
+        let env = EstimateEnv {
+            budget_bytes: 10 * GIB,
+            bandwidth_gbps: Some(50.0),
+            discrete: Some(DiscreteMemory {
+                budget_bytes: overhead_bytes(weights),
+                bandwidth_gbps: Some(400.0),
+            }),
+        };
+        let estimate = estimate(&input(&m, weights, 8192), &env).unwrap();
+        assert_eq!(estimate.gpu_layers, Some(0));
+        assert_eq!(estimate.budget_bytes, 10 * GIB);
+        assert_eq!(estimate.rating, Rating::WontFit);
     }
 
     #[test]
