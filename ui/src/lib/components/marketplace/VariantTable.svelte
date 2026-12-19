@@ -4,6 +4,7 @@
   import { t } from '#lib/i18n/t';
   import { cn } from '#lib/utils/cn';
   import { formatApprox, formatBytes, formatSpeed } from '#lib/utils/format';
+  import { quantQuality, speedFeel } from '#lib/utils/quant';
   import { Badge, Button, Skeleton } from '../ui';
   import RatingBadge from './RatingBadge.svelte';
 
@@ -58,6 +59,7 @@
     <tbody>
       {#each rows as { variant, estimate } (variant.quant)}
         {@const isSelected = variant.quant === selected}
+        {@const quality = quantQuality(variant.quant)}
         <!-- Row clicks are a mouse convenience; the Select button in the row is the keyboard path. -->
         <tr
           aria-current={isSelected ? 'true' : undefined}
@@ -68,12 +70,16 @@
           )}
         >
           <th scope="row" class="px-2 py-2 text-left font-medium text-fg">
-            <span class="inline-flex flex-wrap items-center gap-1.5">
-              {variant.quant}
-              {#if estimate?.recommended}
-                <Badge tone="accent">{t('marketplace.detail.recommended')}</Badge>
-              {/if}
-            </span>
+            {quality ? t(`quant.quality.${quality}`) : variant.quant}
+            <!-- The exact code stays visible for people who know what it means. -->
+            {#if quality}
+              <span class="block font-mono text-xs font-normal text-fg-secondary">
+                {variant.quant}
+              </span>
+            {/if}
+            {#if estimate?.recommended}
+              <Badge tone="accent" class="mt-1">{t('marketplace.detail.recommended')}</Badge>
+            {/if}
           </th>
           <td
             class={cn(
@@ -111,8 +117,13 @@
             title={estimate?.estimate.isApproximate ? t('rating.estimateHint') : undefined}
           >
             {#if estimate}
-              {formatSpeed(estimate.estimate.tokensPerSecond, estimate.estimate.isApproximate) ??
-                t('marketplace.detail.speedUnknown')}
+              {@const feel = speedFeel(estimate.estimate.tokensPerSecond)}
+              {feel ? t(`quant.speed.${feel}`) : t('marketplace.detail.speedUnknown')}
+              {#if feel}
+                <span class="block text-xs text-fg-secondary">
+                  {formatSpeed(estimate.estimate.tokensPerSecond, estimate.estimate.isApproximate)}
+                </span>
+              {/if}
             {:else}
               <Skeleton class="h-4 w-12" />
             {/if}
@@ -130,7 +141,8 @@
           <td class="px-2 py-2 text-right">
             <Button
               size="sm"
-              variant={isSelected ? 'primary' : 'ghost'}
+              variant="ghost"
+              class={isSelected ? 'text-accent-text' : undefined}
               aria-pressed={isSelected}
               aria-label={isSelected
                 ? t('marketplace.detail.selectedQuant', { quant: variant.quant })

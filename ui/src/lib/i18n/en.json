@@ -364,10 +364,10 @@
       "variantTable": "Quantization variants",
       "largeFileWarning": "Large single file; consider a split variant if available.",
       "columns": {
-        "quant": "Quantization",
+        "quant": "Quality",
         "size": "Size",
         "memory": "Memory needed",
-        "speed": "Est. speed",
+        "speed": "Speed",
         "rating": "Rating",
         "action": "Action"
       },
@@ -384,16 +384,14 @@
       "speedUnknown": "Unknown",
       "selected": "Selected",
       "selectShort": "Select",
-      "downloadQuant": "Download {quant}",
       "installed": "Installed",
       "openInChat": "Open in chat",
-      "downloading": "Downloading {quant}…",
-      "downloadingProgress": "{percent}% · {quant}",
-      "paused": "Paused · {percent}%",
-      "queued": "Queued",
-      "verifying": "Verifying…",
       "gatedWithToken": "This model is gated. Make sure you accepted its license on Hugging Face.",
-      "selectedQuant": "Selected {quant}"
+      "selectedQuant": "Selected {quant}",
+      "downloadSize": "Download ({size})",
+      "recommendedWhy": "Recommended is the highest quality that runs well on this Mac.",
+      "higherQuality": "{quality} ({quant}) also fits, but it runs slower or leaves less memory free.",
+      "selectHigherQuality": "Choose it instead"
     },
     "installed": {
       "diskUsage": "{used} used by models · {free} free",
@@ -922,5 +920,20 @@
   "network": {
     "offline": "You are offline",
     "offlineHint": "Showing saved data. Downloads and searches resume when you reconnect."
+  },
+  "quant": {
+    "quality": {
+      "full": "Full quality",
+      "nearFull": "Near-full quality",
+      "high": "High quality",
+      "balanced": "Balanced",
+      "reduced": "Reduced quality",
+      "lowest": "Lowest quality"
+    },
+    "speed": {
+      "fast": "Fast",
+      "usable": "Usable",
+      "slow": "Slow"
+    }
   }
 }

@@ -79,11 +79,13 @@ describe('ModelCard', () => {
       }
     });
     expect(screen.getByText('Good')).toBeInTheDocument();
-    expect(screen.getByText('Q4_K_M')).toBeInTheDocument();
+    // Plain words lead; the quant code and t/s stay available.
+    expect(screen.getByText('Balanced')).toHaveAttribute('title', 'Best variant: Q4_K_M');
     expect(screen.getByText('28 t/s')).toBeInTheDocument();
+    expect(screen.getByText(/Fast/)).toBeInTheDocument();
     expect(screen.getByText('1M downloads')).toBeInTheDocument();
     expect(ratings.get(summary.repoId)).toBeUndefined();
-    await userEvent.setup().click(screen.getByRole('button', { name: /Qwen3-8B-GGUF/ }));
+    await userEvent.setup().click(screen.getByRole('button', { name: /Qwen3-8B/ }));
     expect(onopen).toHaveBeenCalledWith(summary);
   });
 
@@ -232,7 +234,7 @@ describe('ModelDetailPanel', () => {
     renderPanel();
     void modelDetail.show(await summaryOf('Qwen/Qwen3-8B-GGUF'));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: 'Qwen3-8B-GGUF' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Qwen3-8B' })).toBeInTheDocument();
     expect(await within(dialog).findByRole('table')).toBeInTheDocument();
     await waitFor(() =>
       expect(within(dialog).getAllByText(/^(Good|Fair|Poor|Won't fit)$/).length).toBeGreaterThan(3)
@@ -255,7 +257,16 @@ describe('ModelDetailPanel', () => {
     // Selecting another variant moves the gauge.
     await user.click(within(dialog).getByRole('button', { name: 'Select Q8_0' }));
     expect(modelDetail.selectedQuant).toBe('Q8_0');
-    expect(within(dialog).getByRole('button', { name: 'Download Q8_0' })).toBeInTheDocument();
+    // The button names the size; the plain quality and the exact code sit beside it.
+    expect(
+      within(dialog).getByRole('button', { name: /^Download \(.+ GB\)$/ })
+    ).toBeInTheDocument();
+    expect(within(dialog).getByTestId('download-action').textContent).toContain(
+      'Near-full quality · Q8_0'
+    );
+    // Rows lead with a plain quality and keep the code for experts.
+    expect(within(dialog).getAllByText('Q8_0').length).toBeGreaterThan(0);
+    expect(within(dialog).getByText(/highest quality that runs well/)).toBeInTheDocument();
   });
 
   it('renders the README as sanitized Markdown', async () => {

@@ -83,7 +83,7 @@ describe('Explore page', () => {
   it('opens the detail panel store when a card is clicked', async () => {
     const user = userEvent.setup();
     render(Host, { component: ExplorePage });
-    await user.click(await screen.findByRole('button', { name: /Qwen3-8B-GGUF/ }));
+    await user.click(await screen.findByRole('button', { name: /^Qwen3-8B\b/ }));
     expect(modelDetail.open).toBe(true);
     expect(modelDetail.summary?.repoId).toBe('Qwen/Qwen3-8B-GGUF');
   });

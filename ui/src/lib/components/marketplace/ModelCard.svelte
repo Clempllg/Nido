@@ -6,7 +6,8 @@
   import { models } from '#lib/stores/models.svelte';
   import { ratings } from '#lib/stores/ratings.svelte';
   import { cn } from '#lib/utils/cn';
-  import { formatCount, formatSpeed } from '#lib/utils/format';
+  import { formatCount, formatSpeed, modelName } from '#lib/utils/format';
+  import { quantQuality, speedFeel } from '#lib/utils/quant';
   import { inView } from '#lib/utils/inView';
   import { Badge, Skeleton } from '../ui';
   import RatingBadge from './RatingBadge.svelte';
@@ -32,6 +33,9 @@
     estimate ? formatSpeed(estimate.tokensPerSecond, estimate.isApproximate) : null
   );
   const failed = $derived(state?.status === 'error');
+  const quality = $derived(shown?.quant ? quantQuality(shown.quant) : null);
+  const feel = $derived(estimate ? speedFeel(estimate.tokensPerSecond) : null);
+  const name = $derived(modelName(summary.name));
 
   function onEnter() {
     if (!rating) ratings.request(summary);
@@ -49,7 +53,7 @@
   )}
 >
   <div class="min-w-0">
-    <p class="truncate text-sm font-semibold text-fg" title={summary.name}>{summary.name}</p>
+    <p class="truncate text-sm font-semibold text-fg" title={summary.repoId}>{name}</p>
     <p class="truncate text-xs text-fg-secondary">{summary.author}</p>
   </div>
 
@@ -61,7 +65,7 @@
           class="text-xs text-fg-secondary"
           title={t('marketplace.card.bestVariant', { quant: shown.quant })}
         >
-          {shown.quant}
+          {quality ? t(`quant.quality.${quality}`) : shown.quant}
         </span>
       {/if}
       {#if speed}
@@ -69,7 +73,9 @@
           class="ml-auto text-xs font-medium text-fg tabular-nums"
           title={estimate.isApproximate ? t('rating.estimateHint') : undefined}
         >
-          {speed}
+          {#if feel}{t(`quant.speed.${feel}`)}
+            <span class="font-normal text-fg-secondary">{speed}</span>
+          {:else}{speed}{/if}
         </span>
       {/if}
     {:else if shown?.noVariants}

@@ -9,12 +9,13 @@
   import { downloads } from '#lib/stores/downloads.svelte';
   import { modelDetail } from '#lib/stores/modelDetail.svelte';
   import { models } from '#lib/stores/models.svelte';
-  import { formatContext, formatCount, percent } from '#lib/utils/format';
+  import { formatBytes, formatContext, formatCount, modelName } from '#lib/utils/format';
+  import { quantQuality } from '#lib/utils/quant';
+  import { DownloadRow } from '../downloads';
   import {
     Badge,
     Button,
     IconButton,
-    ProgressBar,
     SegmentedControl,
     SlideOver,
     SlideOverTitle,
@@ -28,9 +29,16 @@
   const summary = $derived(modelDetail.summary);
   const details = $derived(modelDetail.details);
   const selected = $derived(modelDetail.selected);
-  const readmeHtml = $derived(
-    details?.readmeMarkdown ? renderMarkdown(details.readmeMarkdown) : null
-  );
+  // Most model cards open with an H1 that repeats the repository name shown in the header.
+  const readmeHtml = $derived.by(() => {
+    const markdown = details?.readmeMarkdown;
+    if (!markdown || !summary) return null;
+    const lines = markdown.trimStart().split('\n');
+    const heading = lines[0].match(/^#\s+(.+)$/)?.[1].trim();
+    const repeats =
+      !!heading && modelName(heading).toLowerCase() === modelName(summary.name).toLowerCase();
+    return renderMarkdown(repeats ? lines.slice(1).join('\n') : markdown);
+  });
   const contextOptions = $derived(
     modelDetail.contextOptions.map((value) => ({
       value: String(value),
@@ -44,6 +52,23 @@
   const job = $derived(summary ? downloads.forModel(summary.repoId, quant) : null);
   const jobState = $derived(job && job.state.kind !== 'completed' ? job.state : null);
   const needsAccess = $derived(!!summary?.gated && !downloads.hasToken);
+  const selectedVariant = $derived(details?.variants.find((v) => v.quant === quant) ?? null);
+  const qualityLabel = (code: string) => {
+    const quality = quantQuality(code);
+    return quality ? t(`quant.quality.${quality}`) : code;
+  };
+  // A variant of higher quality than the recommended one that still runs, but not well: the
+  // recommendation trades it away for fit, so say so and let people pick it.
+  const higherQuality = $derived.by(() => {
+    if (!details || !modelDetail.recommended) return null;
+    const order = details.variants.map((v) => v.quant);
+    const recommendedAt = order.indexOf(modelDetail.recommended.quant);
+    return (
+      modelDetail.estimates.find(
+        (e) => e.estimate.rating === 'fair' && order.indexOf(e.quant) < recommendedAt
+      ) ?? null
+    );
+  });
   let starting = $state(false);
 
   async function startDownload() {
@@ -73,7 +98,7 @@
       <div class="flex items-start gap-3">
         <div class="min-w-0 flex-1">
           <SlideOverTitle class="truncate text-lg font-semibold text-fg">
-            {summary.name}
+            {modelName(summary.name)}
           </SlideOverTitle>
           <p class="text-sm text-fg-secondary">
             {t('marketplace.detail.by', { author: summary.author })}
@@ -94,41 +119,12 @@
                 <Badge tone="good">{t('marketplace.detail.installed')}</Badge>
               </div>
             {:else if jobState && (jobState.kind === 'queued' || jobState.kind === 'downloading' || jobState.kind === 'verifying' || jobState.kind === 'paused')}
-              {@const done =
-                jobState.kind === 'downloading' || jobState.kind === 'paused'
-                  ? percent(jobState.downloaded, jobState.total)
-                  : null}
-              <div class="flex w-full flex-col gap-2">
-                <ProgressBar
-                  value={jobState.kind === 'verifying' ? null : (done ?? 0)}
-                  label={t('marketplace.detail.downloading', { quant: quant ?? '' })}
-                />
-                <div class="flex items-center gap-2 text-sm text-fg-secondary">
-                  <span>
-                    {#if jobState.kind === 'verifying'}
-                      {t('marketplace.detail.verifying')}
-                    {:else if jobState.kind === 'queued'}
-                      {t('marketplace.detail.queued')}
-                    {:else if jobState.kind === 'paused'}
-                      {t('marketplace.detail.paused', { percent: Math.round(done ?? 0) })}
-                    {:else}
-                      {t('marketplace.detail.downloadingProgress', {
-                        percent: Math.round(done ?? 0),
-                        quant: quant ?? ''
-                      })}
-                    {/if}
-                  </span>
-                  {#if job && jobState.kind === 'paused'}
-                    <Button size="sm" onclick={() => downloads.resume(job.id)}>
-                      {t('downloads.resume')}
-                    </Button>
-                  {:else if job && jobState.kind !== 'verifying'}
-                    <Button size="sm" onclick={() => downloads.pause(job.id)}>
-                      {t('downloads.pause')}
-                    </Button>
-                  {/if}
-                </div>
-              </div>
+              <!-- Same row as the downloads popover: sizes, time left, pause and cancel. -->
+              {#if job}
+                <ul class="w-full rounded-md border border-border">
+                  <DownloadRow {job} />
+                </ul>
+              {/if}
             {:else if needsAccess}
               <Button variant="primary" onclick={() => openExternal(huggingFaceUrl)}>
                 <ExternalLink class="size-4" aria-hidden="true" />
@@ -142,12 +138,25 @@
                   {t('downloads.retry')}
                 </Button>
               {:else}
-                <Button variant="primary" disabled={!selected || starting} onclick={startDownload}>
-                  <DownloadIcon class="size-4" aria-hidden="true" />
-                  {selected
-                    ? t('marketplace.detail.downloadQuant', { quant: selected.quant })
-                    : t('marketplace.detail.download')}
-                </Button>
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <Button
+                    variant="primary"
+                    disabled={!selected || starting}
+                    onclick={startDownload}
+                  >
+                    <DownloadIcon class="size-4" aria-hidden="true" />
+                    {selectedVariant
+                      ? t('marketplace.detail.downloadSize', {
+                          size: formatBytes(selectedVariant.totalSize)
+                        })
+                      : t('marketplace.detail.download')}
+                  </Button>
+                  {#if quant}
+                    <span class="text-sm text-fg-secondary">
+                      {qualityLabel(quant)} · <span class="font-mono text-xs">{quant}</span>
+                    </span>
+                  {/if}
+                </div>
               {/if}
               {#if summary.gated}
                 <p class="text-xs text-fg-secondary">{t('marketplace.detail.gatedWithToken')}</p>
@@ -222,6 +231,26 @@
                 busy={modelDetail.estimating}
                 onselect={(quant) => modelDetail.select(quant)}
               />
+              {#if modelDetail.recommended}
+                <p class="text-xs text-fg-secondary">{t('marketplace.detail.recommendedWhy')}</p>
+              {/if}
+              {#if higherQuality}
+                <p class="flex flex-wrap items-center gap-x-2 text-xs text-fg-secondary">
+                  {t('marketplace.detail.higherQuality', {
+                    quality: qualityLabel(higherQuality.quant),
+                    quant: higherQuality.quant
+                  })}
+                  {#if modelDetail.selectedQuant !== higherQuality.quant}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onclick={() => modelDetail.select(higherQuality.quant)}
+                    >
+                      {t('marketplace.detail.selectHigherQuality')}
+                    </Button>
+                  {/if}
+                </p>
+              {/if}
             {/if}
           {:else}
             <div class="flex flex-col gap-2" aria-busy="true">
