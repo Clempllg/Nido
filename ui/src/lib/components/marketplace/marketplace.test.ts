@@ -174,12 +174,15 @@ describe('VariantTable', () => {
       variants,
       estimates: [estimate('Q8_0', 'fair', false), estimate('Q4_K_M', 'good', true)],
       selected: 'Q4_K_M',
+      installed: ['Q4_K_M'],
       onselect: vi.fn()
     });
     const rows = screen.getAllByRole('row');
     expect(rows).toHaveLength(3); // header + 2
     const q4 = within(rows[2]!);
+    expect(q4.getByText('Q4_K_M')).toBeInTheDocument();
     expect(q4.getByText('Recommended')).toBeInTheDocument();
+    expect(q4.getByText('Installed')).toBeInTheDocument();
     expect(q4.getByText('4.4 GB')).toBeInTheDocument(); // size
     expect(q4.getByText('6.5 GB')).toBeInTheDocument(); // memory needed
     expect(q4.getByText('19 t/s')).toBeInTheDocument();

@@ -40,20 +40,20 @@
   >
     <thead>
       <tr class="text-left text-xs text-fg-secondary">
-        <th scope="col" class="px-2 py-1.5 font-medium">{t('marketplace.detail.columns.quant')}</th>
-        <th scope="col" class="px-2 py-1.5 text-right font-medium">
+        <th scope="col" class="px-1 py-1.5 font-medium">{t('marketplace.detail.columns.quant')}</th>
+        <th scope="col" class="px-1 py-1.5 text-right font-medium">
           {t('marketplace.detail.columns.size')}
         </th>
-        <th scope="col" class="px-2 py-1.5 text-right font-medium">
+        <th scope="col" class="px-1 py-1.5 text-right font-medium">
           {t('marketplace.detail.columns.memory')}
         </th>
-        <th scope="col" class="px-2 py-1.5 text-right font-medium">
+        <th scope="col" class="px-1 py-1.5 text-right font-medium">
           {t('marketplace.detail.columns.speed')}
         </th>
-        <th scope="col" class="px-2 py-1.5 font-medium">
+        <th scope="col" class="px-1 py-1.5 font-medium">
           {t('marketplace.detail.columns.rating')}
         </th>
-        <th scope="col" class="px-2 py-1.5 text-right font-medium">
+        <th scope="col" class="px-1 py-1.5 text-right font-medium">
           {t('marketplace.detail.columns.action')}
         </th>
       </tr>
@@ -68,27 +68,28 @@
           onclick={() => onselect(variant.quant)}
           class={cn(
             'cursor-pointer border-t border-border transition-colors duration-(--dur-fast) ease-standard',
-            isSelected ? 'bg-accent-subtle' : 'hover:bg-surface'
+            isSelected ? 'bg-accent-subtle/60' : 'hover:bg-surface'
           )}
         >
-          <th scope="row" class="px-2 py-2 text-left font-medium text-fg">
-            {quality ? t(`quant.quality.${quality}`) : variant.quant}
-            <!-- The exact code stays visible for people who know what it means. -->
+          <th scope="row" class="px-1 py-2 text-left font-medium whitespace-nowrap text-fg">
             {#if quality}
-              <span class="block font-mono text-xs font-normal text-fg-secondary">
+              {t(`quant.quality.${quality}`)}
+            {/if}
+            <div class="flex items-center gap-0.5">
+              <span class={quality ? 'font-mono text-xs font-normal text-fg-secondary' : undefined}>
                 {variant.quant}
               </span>
-            {/if}
-            {#if estimate?.recommended}
-              <Badge tone="accent" class="mt-1">{t('marketplace.detail.recommended')}</Badge>
-            {/if}
-            {#if installed.includes(variant.quant)}
-              <Badge tone="good" class="mt-1">{t('marketplace.detail.installed')}</Badge>
-            {/if}
+              {#if estimate?.recommended}
+                <Badge tone="accent" size="sm">{t('marketplace.detail.recommended')}</Badge>
+              {/if}
+              {#if installed.includes(variant.quant)}
+                <Badge tone="good" size="sm">{t('marketplace.detail.installed')}</Badge>
+              {/if}
+            </div>
           </th>
           <td
             class={cn(
-              'px-2 py-2 text-right whitespace-nowrap tabular-nums',
+              'px-1 py-2 text-right whitespace-nowrap tabular-nums',
               isSelected ? 'text-fg' : 'text-fg-secondary'
             )}
           >
@@ -101,7 +102,7 @@
           </td>
           <td
             class={cn(
-              'px-2 py-2 text-right whitespace-nowrap tabular-nums',
+              'px-1 py-2 text-right whitespace-nowrap tabular-nums',
               isSelected ? 'text-fg' : 'text-fg-secondary'
             )}
           >
@@ -116,7 +117,7 @@
           </td>
           <td
             class={cn(
-              'px-2 py-2 text-right whitespace-nowrap tabular-nums',
+              'px-1 py-2 text-right whitespace-nowrap tabular-nums',
               isSelected ? 'text-fg' : 'text-fg-secondary'
             )}
             title={estimate?.estimate.isApproximate ? t('rating.estimateHint') : undefined}
@@ -133,7 +134,7 @@
               <Skeleton class="h-4 w-12" />
             {/if}
           </td>
-          <td class="px-2 py-2">
+          <td class="px-1 py-2">
             {#if estimate}
               <RatingBadge
                 rating={estimate.estimate.rating}
@@ -143,11 +144,11 @@
               <Skeleton class="h-5 w-16" />
             {/if}
           </td>
-          <td class="px-2 py-2 text-right">
+          <td class="px-1 py-2 text-right">
             <Button
               size="sm"
               variant="ghost"
-              class={isSelected ? 'text-accent-text' : undefined}
+              class="aria-pressed:text-accent-text"
               aria-pressed={isSelected}
               aria-label={isSelected
                 ? t('marketplace.detail.selectedQuant', { quant: variant.quant })
