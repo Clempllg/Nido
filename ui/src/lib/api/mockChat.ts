@@ -9,6 +9,7 @@ import type { Chat } from './types/Chat';
 import type { ChatSearchHit } from './types/ChatSearchHit';
 import type { ChatSummary } from './types/ChatSummary';
 import type { ChatWithMessages } from './types/ChatWithMessages';
+import type { FolderSummary } from './types/FolderSummary';
 import type { GenerationEvent } from './types/GenerationEvent';
 import type { GenerationOptions } from './types/GenerationOptions';
 import type { LoadOptions } from './types/LoadOptions';
@@ -274,7 +275,8 @@ export function mockCreateChat(modelId: string | null, providerId: string | null
     providerId,
     optionsOverride: null,
     createdAt: now,
-    updatedAt: now
+    updatedAt: now,
+    contextFolder: null
   };
   s.chats.push(chat);
   write();
@@ -362,6 +364,24 @@ export function mockResetChatOptions(id: string): ResolvedOptions {
   chat.optionsOverride = null;
   write();
   return resolve(chat);
+}
+
+function folderSummary(path: string): FolderSummary {
+  return { path, name: path.split('/').filter(Boolean).pop() ?? path, files: 3, skipped: 0 };
+}
+
+export function mockSetChatFolder(id: string, path: string | null): FolderSummary | null {
+  const chat = mustChat(id);
+  if (path && chat.providerId)
+    throw appError('DocumentsLocalOnly', 'Folder chats require a Nido model');
+  chat.contextFolder = path;
+  write();
+  return path ? folderSummary(path) : null;
+}
+
+export function mockGetChatFolder(id: string): FolderSummary | null {
+  const folder = mustChat(id).contextFolder;
+  return folder ? folderSummary(folder) : null;
 }
 
 export function mockGetModelDefaults(id: string): ModelDefaults {

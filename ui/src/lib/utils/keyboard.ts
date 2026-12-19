@@ -22,7 +22,9 @@ export type ShortcutId =
   | 'renameChat'
   | 'regenerate'
   | 'modelOptions'
-  | 'unloadModel';
+  | 'unloadModel'
+  | 'addFiles'
+  | 'addFolder';
 
 export const shortcuts: Record<ShortcutId, Shortcut[]> = {
   newChat: [{ key: 'n', meta: true }],
@@ -38,7 +40,9 @@ export const shortcuts: Record<ShortcutId, Shortcut[]> = {
   renameChat: [],
   regenerate: [],
   modelOptions: [],
-  unloadModel: []
+  unloadModel: [],
+  addFiles: [],
+  addFolder: []
 };
 
 /**

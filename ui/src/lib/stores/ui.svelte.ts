@@ -42,6 +42,7 @@ class UiStore {
   exportChatRequests = $state(0);
   /** Incremented by the model-options menu command; the open chat shows its options panel. */
   modelOptionsRequests = $state(0);
+  addFilesRequests = $state(0);
   /** Chat whose deletion awaits confirmation (one dialog for the whole sidebar). */
   chatPendingDelete = $state<{ id: string; title: string } | null>(null);
   /** Chat id whose row should switch to its inline rename field (from the context menu). */

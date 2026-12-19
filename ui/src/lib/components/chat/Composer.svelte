@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { ArrowUp, FileCode, FilePlus, ImagePlus, Square, X } from '@lucide/svelte';
+  import { ArrowUp, Folder, FolderPlus, Paperclip, Plus, Square, X } from '@lucide/svelte';
   import {
     composeSnippetMessage,
     MAX_SOURCE_BYTES,
@@ -8,13 +8,13 @@
     snippetFromPaste,
     type CodeSnippet
   } from '#lib/markdown/snippets';
-  import { readChatDocument, type AppError, type ChatDocument } from '#lib/api';
+  import { readChatDocument, type AppError, type ChatDocument, type FolderSummary } from '#lib/api';
   import { errorMessage } from '#lib/i18n/errors';
   import { t, type MessageKey } from '#lib/i18n/t';
   import { scaleFade } from '#lib/motion';
   import { cn } from '#lib/utils/cn';
   import { formatShortcut, shortcuts } from '#lib/utils/keyboard';
-  import { IconButton } from '../ui';
+  import { IconButton, Menu, type MenuItem } from '../ui';
   import SnippetCard from './SnippetCard.svelte';
 
   interface Props {
@@ -28,6 +28,15 @@
     controls?: Snippet;
     allowImages?: boolean;
     allowDocuments?: boolean;
+    /** Offers a folder whose files become extra context (local chats only). */
+    allowFolder?: boolean;
+    /** The chat's folder, when one is attached. */
+    folder?: FolderSummary | null;
+    /** The attached folder was moved or deleted. */
+    folderUnavailable?: boolean;
+    folderBusy?: boolean;
+    onpickfolder?: () => void;
+    onremovefolder?: () => void;
     onsend: (
       text: string,
       images?: string[],
@@ -44,6 +53,12 @@
     controls,
     allowImages = false,
     allowDocuments = false,
+    allowFolder = false,
+    folder = null,
+    folderUnavailable = false,
+    folderBusy = false,
+    onpickfolder,
+    onremovefolder,
     onsend,
     onstop
   }: Props = $props();
@@ -55,11 +70,9 @@
   const DOCUMENT_TYPES = ['.pdf', '.txt', '.md', '.csv', '.tsv', '.json', '.log'];
   const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
   const MAX_DOCUMENTS = 4;
-  let documentPicker = $state<HTMLInputElement>();
   let documents = $state<{ id: number; document: ChatDocument }[]>([]);
   let readingDocuments = $state(false);
   let documentError = $state('');
-  let sourcePicker = $state<HTMLInputElement>();
   let snippets = $state<(CodeSnippet & { id: number })[]>([]);
   let fileError = $state('');
   let readingFiles = $state(false);
@@ -68,7 +81,7 @@
   const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
   const MIME_TYPES = ['image/png', 'image/jpeg'];
 
-  let picker = $state<HTMLInputElement>();
+  let filePicker = $state<HTMLInputElement>();
   let images = $state<{ id: number; source: string }[]>([]);
   let nextImageId = 0;
   let imageError = $state<MessageKey>();
@@ -78,6 +91,26 @@
     allowDocuments && !disabledReason && !generating && !sending && !readingDocuments
   );
   const canAttach = $derived(allowImages && !disabledReason && !generating && !sending && !reading);
+  /** The + menu: files of any supported kind (images, documents, code), and a folder. */
+  const canAdd = $derived(!disabledReason && !generating && !sending);
+  const addItems = $derived<MenuItem[]>([
+    {
+      label: t('chat.composer.addFiles'),
+      icon: Paperclip,
+      disabled: reading || readingDocuments || readingFiles,
+      onselect: () => filePicker?.click()
+    },
+    ...(allowFolder
+      ? [
+          {
+            label: folder ? t('chat.composer.changeFolder') : t('chat.composer.attachFolder'),
+            icon: FolderPlus,
+            disabled: folderBusy,
+            onselect: () => onpickfolder?.()
+          }
+        ]
+      : [])
+  ]);
   const canSend = $derived(
     !disabledReason &&
       !generating &&
@@ -224,14 +257,6 @@
     }
   }
 
-  function addSourceFiles(event: Event) {
-    const picker = event.currentTarget as HTMLInputElement;
-    const files = Array.from(picker.files ?? []);
-    picker.value = '';
-    if (files.length) void attachSources(files);
-    focus();
-  }
-
   // Files picked or pasted while a read is in flight wait their turn instead of being dropped.
   let sourceQueue: File[] = [];
 
@@ -305,6 +330,11 @@
   }
 
   /** Lets the page focus the composer, e.g. after picking a model. */
+  /** Opens the file picker (Chat → Add Files… in the menu bar). */
+  export function openFilePicker() {
+    if (canAdd) filePicker?.click();
+  }
+
   export function focus() {
     input?.focus();
   }
@@ -365,6 +395,35 @@
   {#if documentError}
     <p role="alert" class="px-4 pt-3 text-sm text-poor-text">{documentError}</p>
   {/if}
+  {#if folder}
+    <div class="flex px-4 pt-3">
+      <div class="flex max-w-full items-center gap-1.5 rounded-md bg-bg ps-2" title={folder.path}>
+        <Folder class="size-4 shrink-0 text-fg-secondary" aria-hidden="true" />
+        <span class="truncate text-sm">
+          {t('chat.composer.folderLabel', { name: folder.name })}
+        </span>
+        {#if !folderUnavailable}
+          <span class="shrink-0 text-sm text-fg-secondary" data-testid="folder-counts">
+            {t('chat.composer.folderFiles', { count: folder.files })}{#if folder.skipped > 0}
+              · {t('chat.composer.folderSkipped', { count: folder.skipped })}{/if}
+          </span>
+        {/if}
+        <IconButton
+          label={t('chat.composer.removeFolder')}
+          disabled={folderBusy || sending}
+          onclick={() => {
+            onremovefolder?.();
+            focus();
+          }}
+        >
+          <X class="size-4" aria-hidden="true" />
+        </IconButton>
+      </div>
+    </div>
+    {#if folderUnavailable}
+      <p role="alert" class="px-4 pt-2 text-sm text-poor-text">{t('errors.FolderUnavailable')}</p>
+    {/if}
+  {/if}
   {#if snippets.length}
     <div class="grid max-h-60 gap-2 overflow-auto px-4 pt-3">
       {#each snippets as snippet (snippet.id)}
@@ -394,59 +453,29 @@
   ></textarea>
   <div class="flex items-center gap-1 px-2 pb-2">
     <div class="flex min-w-0 flex-1 items-center gap-1">
-      {@render controls?.()}
-      {#if allowDocuments}
-        <input
-          bind:this={documentPicker}
-          type="file"
-          accept={DOCUMENT_TYPES.join(',')}
-          multiple
-          hidden
-          onchange={() => {
-            if (!documentPicker) return;
-            void attachDocuments(Array.from(documentPicker.files ?? []));
-            documentPicker.value = '';
-            focus();
-          }}
-        />
-        <IconButton
-          label={t('chat.composer.attachDocument')}
-          disabled={!canAttachDocuments}
-          onclick={() => documentPicker?.click()}
-        >
-          <FilePlus class="size-4" aria-hidden="true" />
-        </IconButton>
-      {/if}
-      <input bind:this={sourcePicker} type="file" multiple hidden onchange={addSourceFiles} />
-      <IconButton
-        label={t('chat.snippets.attach')}
-        disabled={!!disabledReason || generating || sending || readingFiles}
-        onclick={() => sourcePicker?.click()}
-      >
-        <FileCode class="size-4" aria-hidden="true" />
-      </IconButton>
-    </div>
-    {#if allowImages}
       <input
-        bind:this={picker}
+        bind:this={filePicker}
         type="file"
-        accept={MIME_TYPES.join(',')}
         multiple
         hidden
+        data-testid="composer-file-input"
         onchange={() => {
-          if (!picker) return;
-          void attach(Array.from(picker.files ?? []));
-          picker.value = '';
+          if (!filePicker) return;
+          const files = Array.from(filePicker.files ?? []);
+          filePicker.value = '';
+          if (files.length) void attachFiles(files);
+          focus();
         }}
       />
-      <IconButton
-        label={t('chat.composer.attachImage')}
-        disabled={!canAttach}
-        onclick={() => picker?.click()}
-      >
-        <ImagePlus class="size-4" aria-hidden="true" />
-      </IconButton>
-    {/if}
+      <Menu items={addItems} align="start">
+        {#snippet trigger({ props })}
+          <IconButton label={t('chat.composer.add')} disabled={!canAdd} {...props}>
+            <Plus class="size-4" aria-hidden="true" />
+          </IconButton>
+        {/snippet}
+      </Menu>
+      {@render controls?.()}
+    </div>
     {#if generating}
       <IconButton
         label="{t('chat.composer.stop')} ({formatShortcut(shortcuts.stopGeneration[0])})"

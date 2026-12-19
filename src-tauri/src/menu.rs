@@ -22,7 +22,7 @@ pub mod id {
     pub const FIND: &str = "find";
     /// View → Marketplace
     pub const MARKETPLACE: &str = "marketplace";
-    /// View → Toggle Sidebar
+    /// View → Show Sidebar / Hide Sidebar
     pub const TOGGLE_SIDEBAR: &str = "toggle_sidebar";
     /// Chat → Stop Generation
     pub const STOP_GENERATION: &str = "stop_generation";
@@ -34,9 +34,13 @@ pub mod id {
     pub const MODEL_OPTIONS: &str = "model_options";
     /// Chat → Unload Model
     pub const UNLOAD_MODEL: &str = "unload_model";
+    /// Chat → Add Files…
+    pub const ADD_FILES: &str = "add_files";
+    /// Chat → Add Folder as Context…
+    pub const ADD_FOLDER: &str = "add_folder";
 }
 
-const CUSTOM_IDS: [&str; 13] = [
+const CUSTOM_IDS: [&str; 15] = [
     id::SETTINGS,
     id::NEW_CHAT,
     id::EXPORT_CHAT,
@@ -50,11 +54,13 @@ const CUSTOM_IDS: [&str; 13] = [
     id::MODEL_PICKER,
     id::MODEL_OPTIONS,
     id::UNLOAD_MODEL,
+    id::ADD_FILES,
+    id::ADD_FOLDER,
 ];
 
 /// Items whose enabled flag follows the app state (see [`is_enabled`]).
 #[cfg(test)]
-const STATEFUL_IDS: [&str; 8] = [
+const STATEFUL_IDS: [&str; 10] = [
     id::EXPORT_CHAT,
     id::RENAME_CHAT,
     id::DELETE_CHAT,
@@ -63,6 +69,8 @@ const STATEFUL_IDS: [&str; 8] = [
     id::MODEL_PICKER,
     id::MODEL_OPTIONS,
     id::UNLOAD_MODEL,
+    id::ADD_FILES,
+    id::ADD_FOLDER,
 ];
 
 /// What the frontend reports so the menu can enable and disable chat commands.
@@ -76,6 +84,10 @@ pub struct MenuState {
     pub has_response: bool,
     /// A model is loaded (or loading).
     pub model_loaded: bool,
+    /// The open chat accepts a context folder (it runs on Nido's local runtime).
+    pub folder_allowed: bool,
+    /// The sidebar is visible, so the View menu offers to hide it.
+    pub sidebar_visible: bool,
 }
 
 /// Whether the menu item `item_id` is enabled in `state`. Items that are always available
@@ -90,16 +102,35 @@ pub fn is_enabled(item_id: &str, state: &MenuState) -> bool {
         id::STOP_GENERATION => state.chat_open && state.generating,
         id::REGENERATE => state.chat_open && state.has_response && !state.generating,
         id::UNLOAD_MODEL => state.model_loaded,
+        id::ADD_FILES => state.chat_open && !state.generating,
+        id::ADD_FOLDER => state.chat_open && state.folder_allowed && !state.generating,
         _ => true,
     }
 }
 
-/// Handles to the items whose enabled flag changes; kept in the Tauri state.
-pub struct MenuHandles<R: Runtime>(Vec<(&'static str, MenuItem<R>)>);
+/// The View menu label for the sidebar item: macOS names the action, not a toggle.
+pub fn sidebar_label(state: &MenuState) -> &'static str {
+    if state.sidebar_visible {
+        "Hide Sidebar"
+    } else {
+        "Show Sidebar"
+    }
+}
+
+/// Handles to the items whose enabled flag changes, plus the sidebar item whose label
+/// follows the sidebar; kept in the Tauri state.
+pub struct MenuHandles<R: Runtime> {
+    stateful: Vec<(&'static str, MenuItem<R>)>,
+    sidebar: MenuItem<R>,
+}
 
 /// Builds the application menu.
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<(Menu<R>, MenuHandles<R>)> {
-    let initial = MenuState::default();
+    // The sidebar starts visible; the frontend reports the real state once it mounts.
+    let initial = MenuState {
+        sidebar_visible: true,
+        ..MenuState::default()
+    };
     let item = |item_id: &'static str, label: &str, accel: Option<&str>| {
         MenuItem::with_id(app, item_id, label, is_enabled(item_id, &initial), accel)
     };
@@ -110,12 +141,18 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<(Menu<R>, MenuHand
     let delete_chat = item(id::DELETE_CHAT, "Delete Chat…", Some("Cmd+Shift+Backspace"))?;
     let find = item(id::FIND, "Find in Chats…", Some("Cmd+F"))?;
     let marketplace = item(id::MARKETPLACE, "Marketplace", Some("Cmd+Shift+M"))?;
-    let toggle_sidebar = item(id::TOGGLE_SIDEBAR, "Toggle Sidebar", Some("Ctrl+Cmd+S"))?;
+    let toggle_sidebar = item(
+        id::TOGGLE_SIDEBAR,
+        sidebar_label(&initial),
+        Some("Ctrl+Cmd+S"),
+    )?;
     let stop = item(id::STOP_GENERATION, "Stop Generation", Some("Cmd+."))?;
     let regenerate = item(id::REGENERATE, "Regenerate Last Response", None)?;
     let model_picker = item(id::MODEL_PICKER, "Model Picker…", Some("Cmd+/"))?;
     let model_options = item(id::MODEL_OPTIONS, "Model Options…", None)?;
     let unload = item(id::UNLOAD_MODEL, "Unload Model", None)?;
+    let add_files = item(id::ADD_FILES, "Add Files…", None)?;
+    let add_folder = item(id::ADD_FOLDER, "Add Folder as Context…", None)?;
 
     let app_menu = Submenu::with_items(
         app,
@@ -187,6 +224,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<(Menu<R>, MenuHand
             &model_picker,
             &model_options,
             &unload,
+            &PredefinedMenuItem::separator(app)?,
+            &add_files,
+            &add_folder,
         ],
     )?;
     let window_menu = Submenu::with_items(
@@ -218,8 +258,16 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<(Menu<R>, MenuHand
         (id::MODEL_PICKER, model_picker),
         (id::MODEL_OPTIONS, model_options),
         (id::UNLOAD_MODEL, unload),
+        (id::ADD_FILES, add_files),
+        (id::ADD_FOLDER, add_folder),
     ];
-    Ok((menu, MenuHandles(handles.into())))
+    Ok((
+        menu,
+        MenuHandles {
+            stateful: handles.into(),
+            sidebar: toggle_sidebar,
+        },
+    ))
 }
 
 /// Applies the enabled flags for `state` to the stateful menu items.
@@ -227,10 +275,13 @@ pub fn apply_state<R: Runtime>(app: &AppHandle<R>, state: &MenuState) {
     let Some(handles) = app.try_state::<MenuHandles<R>>() else {
         return;
     };
-    for (item_id, item) in &handles.0 {
+    for (item_id, item) in &handles.stateful {
         if let Err(err) = item.set_enabled(is_enabled(item_id, state)) {
             tracing::warn!(item = item_id, %err, "failed to update menu item");
         }
+    }
+    if let Err(err) = handles.sidebar.set_text(sidebar_label(state)) {
+        tracing::warn!(%err, "failed to update the sidebar menu item");
     }
 }
 
@@ -321,5 +372,37 @@ mod tests {
         ] {
             assert!(is_enabled(item_id, &none), "{item_id}");
         }
+    }
+
+    #[test]
+    fn attach_items_follow_the_chat() {
+        let open = MenuState {
+            chat_open: true,
+            ..MenuState::default()
+        };
+        assert!(is_enabled(id::ADD_FILES, &open));
+        assert!(!is_enabled(id::ADD_FOLDER, &open));
+        let local = MenuState {
+            folder_allowed: true,
+            ..open
+        };
+        assert!(is_enabled(id::ADD_FOLDER, &local));
+        let busy = MenuState {
+            generating: true,
+            ..local
+        };
+        assert!(!is_enabled(id::ADD_FILES, &busy));
+        assert!(!is_enabled(id::ADD_FOLDER, &busy));
+        assert!(!is_enabled(id::ADD_FILES, &MenuState::default()));
+    }
+
+    #[test]
+    fn sidebar_item_names_the_action() {
+        let shown = MenuState {
+            sidebar_visible: true,
+            ..MenuState::default()
+        };
+        assert_eq!(sidebar_label(&shown), "Hide Sidebar");
+        assert_eq!(sidebar_label(&MenuState::default()), "Show Sidebar");
     }
 }

@@ -5,6 +5,7 @@ import type { Chat } from './types/Chat';
 import type { ChatSearchHit } from './types/ChatSearchHit';
 import type { ChatSummary } from './types/ChatSummary';
 import type { ChatWithMessages } from './types/ChatWithMessages';
+import type { FolderSummary } from './types/FolderSummary';
 import type { GenerationEvent } from './types/GenerationEvent';
 import type { LoadOptions } from './types/LoadOptions';
 import type { Message } from './types/Message';
@@ -70,6 +71,21 @@ export function patchModelDefaults(
   load?: LoadOptions
 ): Promise<void> {
   return call<void>('patch_model_defaults', { id, patch, load: load ?? null });
+}
+
+/** Attaches a local folder to a chat as extra context (`null` detaches it). */
+export function setChatFolder(id: string, path: string | null): Promise<FolderSummary | null> {
+  return call<FolderSummary | null>('set_chat_folder', { id, path });
+}
+
+/** What Nido reads from the chat's folder; `null` when the chat has no folder. */
+export function getChatFolder(id: string): Promise<FolderSummary | null> {
+  return call<FolderSummary | null>('get_chat_folder', { id });
+}
+
+/** Opens the native folder picker; resolves to `null` when cancelled. */
+export function pickChatFolder(): Promise<string | null> {
+  return call<string | null>('pick_chat_folder');
 }
 
 /** Extracts a selected document in the local backend. */

@@ -58,6 +58,9 @@ export {
   patchModelDefaults,
   sendMessage,
   readChatDocument,
+  setChatFolder,
+  getChatFolder,
+  pickChatFolder,
   regenerate,
   exportChatMarkdown,
   saveChatMarkdown,
@@ -76,6 +79,7 @@ export {
 
 export type { AppError } from './types/AppError';
 export type { ErrorCode } from './types/ErrorCode';
+export type { FolderSummary } from './types/FolderSummary';
 export type { Settings } from './types/Settings';
 export type { HardwareProfile } from './types/HardwareProfile';
 export type { MemorySnapshot } from './types/MemorySnapshot';

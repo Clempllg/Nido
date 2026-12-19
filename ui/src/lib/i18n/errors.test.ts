@@ -32,7 +32,8 @@ const codes = {
   Unknown: true,
   DocumentUnreadable: true,
   DocumentTooLarge: true,
-  DocumentsLocalOnly: true
+  DocumentsLocalOnly: true,
+  FolderUnavailable: true
 } satisfies Record<ErrorCode, true>;
 
 describe('error messages (SPEC 9)', () => {

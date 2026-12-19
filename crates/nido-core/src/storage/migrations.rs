@@ -106,6 +106,8 @@ pub fn migrations() -> Migrations<'static> {
         // Local image attachments share the lifetime of their message.
         M::up("ALTER TABLE messages ADD COLUMN images TEXT;"),
         M::up("ALTER TABLE messages ADD COLUMN documents TEXT;"),
+        // A local folder attached to a chat as extra context (absolute path).
+        M::up("ALTER TABLE chats ADD COLUMN context_folder TEXT;"),
     ])
 }
 

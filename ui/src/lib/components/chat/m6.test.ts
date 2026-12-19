@@ -210,7 +210,8 @@ describe('MessageItem', () => {
         providerId: null,
         optionsOverride: null,
         createdAt: 1,
-        updatedAt: 1
+        updatedAt: 1,
+        contextFolder: null
       },
       messages: [answer()],
       options: { preset: 'balanced', options: {} as never }
@@ -265,7 +266,8 @@ describe('FindBar', () => {
         providerId: null,
         optionsOverride: null,
         createdAt: 1,
-        updatedAt: 1
+        updatedAt: 1,
+        contextFolder: null
       },
       messages: [
         answer({ id: 'u1', role: 'user', content: 'find me' }),
@@ -300,7 +302,8 @@ describe('ChatView scrolling', () => {
         providerId: null,
         optionsOverride: null,
         createdAt: 1,
-        updatedAt: 1
+        updatedAt: 1,
+        contextFolder: null
       },
       messages: [answer({ id: `${id}-message`, chatId: id, role: 'user' })],
       options: { preset: 'balanced', options: {} as never }

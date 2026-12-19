@@ -1274,3 +1274,130 @@ async fn document_context_is_retrieved_again_and_stays_with_nido() {
         assert!(content.find("p. 2") < content.find("p. 1"));
     }
 }
+
+fn folder_with_notes() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("maintenance")).unwrap();
+    std::fs::write(
+        dir.path().join("maintenance/pump.md"),
+        "The pump needs fresh oil every week.",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("recipes.txt"), "Lemon cake with sugar.").unwrap();
+    dir
+}
+
+#[tokio::test]
+async fn folder_files_reach_the_prompt_as_cited_sources() {
+    let f = fixture();
+    let folder = folder_with_notes();
+    let chat = f
+        .service
+        .create_chat(Some("a/b:Q4_K_M".into()), None)
+        .await
+        .unwrap();
+    let summary = f
+        .service
+        .set_chat_folder(&chat.id, Some(folder.path().to_string_lossy().into_owned()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((summary.files, summary.skipped), (2, 0));
+    assert_eq!(
+        f.service.chat_folder_summary(&chat.id).await.unwrap(),
+        Some(summary)
+    );
+    f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
+    let events = Events::default();
+    f.service
+        .send_message(&chat.id, "How often does the pump need oil?", events.sink())
+        .await
+        .unwrap();
+    events.wait_end().await;
+
+    let body = f.fake.script.requests.lock().unwrap()[0].clone();
+    let content = body["messages"][0]["content"].as_str().unwrap();
+    assert!(content.contains("[maintenance/pump.md]\nThe pump needs fresh oil every week."));
+    assert!(!content.contains("Lemon cake"), "unrelated files stay out");
+    assert!(content.ends_with("How often does the pump need oil?"));
+    let stored = f.service.get_chat(&chat.id).await.unwrap();
+    assert_eq!(
+        stored.chat.context_folder.as_deref(),
+        folder.path().to_str()
+    );
+    let sources = stored.messages.last().unwrap().documents.as_ref().unwrap();
+    assert_eq!(sources[0].name, "maintenance/pump.md");
+}
+
+#[tokio::test]
+async fn folder_chats_stay_on_nido_and_can_be_detached() {
+    let f = fixture();
+    let folder = folder_with_notes();
+    let provider = add_ollama(&f, "http://127.0.0.1:9").await;
+    let chat = f
+        .service
+        .create_chat(Some("a/b:Q4_K_M".into()), None)
+        .await
+        .unwrap();
+    f.service
+        .set_chat_folder(&chat.id, Some(folder.path().to_string_lossy().into_owned()))
+        .await
+        .unwrap();
+    assert_eq!(
+        f.service
+            .set_chat_model(&chat.id, "external", Some(provider.clone()))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::DocumentsLocalOnly
+    );
+    assert_eq!(
+        f.service.set_chat_folder(&chat.id, None).await.unwrap(),
+        None
+    );
+    assert_eq!(f.service.chat_folder_summary(&chat.id).await.unwrap(), None);
+    f.service
+        .set_chat_model(&chat.id, "external", Some(provider))
+        .await
+        .unwrap();
+    assert_eq!(
+        f.service
+            .set_chat_folder(&chat.id, Some(folder.path().to_string_lossy().into_owned()))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::DocumentsLocalOnly
+    );
+}
+
+#[tokio::test]
+async fn a_missing_folder_fails_the_turn_without_storing_the_message() {
+    let f = fixture();
+    let folder = folder_with_notes();
+    let chat = f
+        .service
+        .create_chat(Some("a/b:Q4_K_M".into()), None)
+        .await
+        .unwrap();
+    f.service
+        .set_chat_folder(&chat.id, Some(folder.path().to_string_lossy().into_owned()))
+        .await
+        .unwrap();
+    drop(folder);
+    f.service.load_model("a/b:Q4_K_M", None).await.unwrap();
+    let events = Events::default();
+    let error = f
+        .service
+        .send_message(&chat.id, "Any news?", events.sink())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::FolderUnavailable);
+    assert!(f
+        .service
+        .get_chat(&chat.id)
+        .await
+        .unwrap()
+        .messages
+        .is_empty());
+    assert!(f.fake.script.requests.lock().unwrap().is_empty());
+}

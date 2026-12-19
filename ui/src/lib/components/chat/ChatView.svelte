@@ -182,6 +182,13 @@
   });
 
   // Menu commands that act on the open chat, delivered through the ui store counters.
+  let seenAddFiles = ui.addFilesRequests;
+  $effect(() => {
+    const requests = ui.addFilesRequests;
+    if (requests === seenAddFiles) return;
+    seenAddFiles = requests;
+    composer?.openFilePicker();
+  });
   let seenRename = ui.renameChatRequests;
   let seenExport = ui.exportChatRequests;
   let seenOptions = ui.modelOptionsRequests;
@@ -378,6 +385,12 @@
         generating={chats.generating}
         allowImages={!chat?.providerId}
         allowDocuments={!external}
+        allowFolder={!external}
+        folder={chats.folder}
+        folderUnavailable={chats.folderUnavailable}
+        folderBusy={chats.folderBusy}
+        onpickfolder={() => void chats.chooseFolder()}
+        onremovefolder={() => void chats.removeFolder()}
         onsend={send}
         onstop={() => chats.stop()}
       >

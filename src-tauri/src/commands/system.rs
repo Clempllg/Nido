@@ -45,12 +45,16 @@ pub fn set_menu_state<R: tauri::Runtime>(
     generating: bool,
     has_response: bool,
     model_loaded: bool,
+    folder_allowed: bool,
+    sidebar_visible: bool,
 ) {
     let state = crate::menu::MenuState {
         chat_open,
         generating,
         has_response,
         model_loaded,
+        folder_allowed,
+        sidebar_visible,
     };
     crate::menu::apply_state(&app, &state);
 }

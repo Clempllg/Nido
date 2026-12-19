@@ -1,5 +1,8 @@
-import type { ChatDocument } from '#lib/api';
+import type { ChatDocument, FolderSummary } from '#lib/api';
 import {
+  getChatFolder,
+  pickChatFolder,
+  setChatFolder,
   createChat,
   deleteChat,
   getChat,
@@ -62,6 +65,11 @@ class ChatsStore {
 
   current = $state<ChatWithMessages | null>(null);
   loadError = $state<AppError | null>(null);
+  /** What Nido reads from the open chat's folder; `null` when it has none. */
+  folder = $state<FolderSummary | null>(null);
+  /** The open chat's folder was moved or deleted. */
+  folderUnavailable = $state(false);
+  folderBusy = $state(false);
   /** In-flight assistant messages by chat id. */
   streams = $state<Record<string, UiMessage>>({});
   /**
@@ -123,6 +131,7 @@ class ChatsStore {
       (chat) => {
         if (request !== this.#openRequest) return false;
         this.current = withLimitedImages(chat);
+        void this.#loadFolder(chat.chat.id, chat.chat.contextFolder, request);
         return true;
       },
       (error: AppError) => {
@@ -141,7 +150,61 @@ class ChatsStore {
     this.#opening = null;
     this.current = null;
     this.loadError = null;
+    this.folder = null;
+    this.folderUnavailable = false;
     if (leaving && !settings.value.general.continueGenerationInBackground) void this.#stop(leaving);
+  }
+
+  async #loadFolder(id: string, path: string | null, request: number): Promise<void> {
+    this.folder = null;
+    this.folderUnavailable = false;
+    if (!path) return;
+    try {
+      const summary = await getChatFolder(id);
+      if (request === this.#openRequest) this.folder = summary;
+    } catch {
+      if (request !== this.#openRequest) return;
+      this.folder = {
+        path,
+        name: path.split('/').filter(Boolean).pop() ?? path,
+        files: 0,
+        skipped: 0
+      };
+      this.folderUnavailable = true;
+    }
+  }
+
+  /** Lets the user pick a folder whose files become extra context for the open chat. */
+  async chooseFolder(): Promise<void> {
+    const id = this.current?.chat.id;
+    if (!id || this.folderBusy) return;
+    try {
+      const path = await pickChatFolder();
+      if (path) await this.#applyFolder(id, path);
+    } catch (error) {
+      ui.toast(errorMessage(error as AppError), 'error');
+    }
+  }
+
+  /** Detaches the folder from the open chat. */
+  async removeFolder(): Promise<void> {
+    const id = this.current?.chat.id;
+    if (id && !this.folderBusy) await this.#applyFolder(id, null);
+  }
+
+  async #applyFolder(id: string, path: string | null): Promise<void> {
+    this.folderBusy = true;
+    try {
+      const summary = await setChatFolder(id, path);
+      if (this.current?.chat.id !== id) return;
+      this.current.chat.contextFolder = path;
+      this.folder = summary;
+      this.folderUnavailable = false;
+    } catch (error) {
+      ui.toast(errorMessage(error as AppError), 'error');
+    } finally {
+      this.folderBusy = false;
+    }
   }
 
   async create(modelId?: string, providerId?: string | null): Promise<string | null> {

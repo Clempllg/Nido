@@ -7,10 +7,10 @@ use ts_rs::TS;
 use super::Message;
 use crate::error::{AppError, ErrorCode};
 
-const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
+pub(super) const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 4;
 const MAX_PAGES: usize = 250;
-const MAX_TEXT_BYTES: usize = 256 * 1024;
+pub(super) const MAX_TEXT_BYTES: usize = 256 * 1024;
 const CONTEXT_BYTES: usize = 4800;
 const CONTEXT_DOCUMENTS: usize = 16;
 const PASSAGE_BYTES: usize = 950;
@@ -129,7 +129,7 @@ pub(super) fn validate(documents: &[ChatDocument]) -> Result<(), AppError> {
 }
 
 #[cfg(target_os = "macos")]
-async fn read_pdf(bytes: Vec<u8>) -> Result<Vec<DocumentSection>, AppError> {
+pub(super) async fn read_pdf(bytes: Vec<u8>) -> Result<Vec<DocumentSection>, AppError> {
     use std::process::Stdio;
     use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
 
@@ -161,7 +161,7 @@ async fn read_pdf(bytes: Vec<u8>) -> Result<Vec<DocumentSection>, AppError> {
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn read_pdf(_bytes: Vec<u8>) -> Result<Vec<DocumentSection>, AppError> {
+pub(super) async fn read_pdf(_bytes: Vec<u8>) -> Result<Vec<DocumentSection>, AppError> {
     Err(unreadable())
 }
 
@@ -188,16 +188,24 @@ fn passages(mut text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-pub(super) fn excerpts(history: &[Message], pending: Option<&Message>) -> Vec<ChatDocument> {
+/// Passages for the latest user request: from documents attached to the conversation and from
+/// `folder` (a chat's folder). Attached documents may fill the budget with any passage; folder
+/// files, which can be many, only contribute passages that share a word with the request
+/// (their path counts too).
+pub(super) fn excerpts(
+    history: &[Message],
+    pending: Option<&Message>,
+    folder: &[ChatDocument],
+) -> Vec<ChatDocument> {
     use std::collections::HashSet;
-    let mut documents = pending
+    let attached: Vec<&ChatDocument> = pending
         .into_iter()
         .chain(history.iter().rev())
         .filter(|message| message.role == super::MessageRole::User)
         .flat_map(|message| message.documents.iter().flatten())
         .take(CONTEXT_DOCUMENTS)
-        .peekable();
-    if documents.peek().is_none() {
+        .collect();
+    if attached.is_empty() && folder.is_empty() {
         return Vec::new();
     }
     let Some(query) = pending.or_else(|| {
@@ -213,17 +221,30 @@ pub(super) fn excerpts(history: &[Message], pending: Option<&Message>) -> Vec<Ch
         .filter(|word| word.chars().count() > 2)
         .map(str::to_lowercase)
         .collect::<HashSet<_>>();
+    let matches = |text: &str| {
+        text.split(|ch: char| !ch.is_alphanumeric())
+            .map(str::to_lowercase)
+            .filter(|word| words.contains(word))
+            .collect::<HashSet<_>>()
+    };
     let mut candidates = Vec::new();
-    for document in documents {
+    for document in &attached {
         for section in &document.sections {
             for passage in passages(section.text.trim()) {
-                let score = passage
-                    .split(|ch: char| !ch.is_alphanumeric())
-                    .map(str::to_lowercase)
-                    .filter(|word| words.contains(word))
-                    .collect::<HashSet<_>>()
-                    .len();
+                let score = matches(passage).len();
                 candidates.push((score, document.name.as_str(), section.page, passage));
+            }
+        }
+    }
+    for document in folder {
+        let name_words = matches(&document.name);
+        for section in &document.sections {
+            for passage in passages(section.text.trim()) {
+                let mut found = matches(passage);
+                found.extend(name_words.iter().cloned());
+                if !found.is_empty() {
+                    candidates.push((found.len(), document.name.as_str(), section.page, passage));
+                }
             }
         }
     }

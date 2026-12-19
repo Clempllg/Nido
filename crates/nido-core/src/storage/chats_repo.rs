@@ -21,10 +21,12 @@ fn from_row(r: &Row<'_>) -> Result<Chat, rusqlite::Error> {
         created_at: r.get(4)?,
         updated_at: r.get(5)?,
         provider_id: r.get(6)?,
+        context_folder: r.get(7)?,
     })
 }
 
-const COLUMNS: &str = "id, title, model_id, options_override, created_at, updated_at, provider_id";
+const COLUMNS: &str =
+    "id, title, model_id, options_override, created_at, updated_at, provider_id, context_folder";
 
 /// Inserts a chat.
 pub fn insert(db: &Database, chat: &Chat) -> Result<(), StorageError> {
@@ -35,8 +37,9 @@ pub fn insert(db: &Database, chat: &Chat) -> Result<(), StorageError> {
         .transpose()?;
     db.lock()?.execute(
         "INSERT INTO chats
-           (id, title, model_id, options_override, created_at, updated_at, provider_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+           (id, title, model_id, options_override, created_at, updated_at, provider_id,
+            context_folder)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             chat.id,
             chat.title,
@@ -44,7 +47,8 @@ pub fn insert(db: &Database, chat: &Chat) -> Result<(), StorageError> {
             over,
             chat.created_at,
             chat.updated_at,
-            chat.provider_id
+            chat.provider_id,
+            chat.context_folder
         ],
     )?;
     Ok(())
@@ -127,6 +131,19 @@ pub fn set_options_override(
     )? > 0)
 }
 
+/// Attaches (or detaches with `None`) a local context folder. Returns `false` if no such chat.
+pub fn set_context_folder(
+    db: &Database,
+    id: &str,
+    folder: Option<&str>,
+) -> Result<bool, StorageError> {
+    let changed = db.lock()?.execute(
+        "UPDATE chats SET context_folder = ?2 WHERE id = ?1",
+        params![id, folder],
+    )?;
+    Ok(changed > 0)
+}
+
 /// Bumps `updated_at`.
 pub fn touch(db: &Database, id: &str, now_ms: i64) -> Result<(), StorageError> {
     db.lock()?.execute(
@@ -163,6 +180,7 @@ mod tests {
             created_at: 1,
             updated_at: updated,
             provider_id: None,
+            context_folder: None,
         }
     }
 

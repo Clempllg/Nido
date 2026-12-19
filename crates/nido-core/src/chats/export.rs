@@ -125,6 +125,7 @@ mod tests {
             options_override: None,
             created_at: 0,
             updated_at: 0,
+            context_folder: None,
         }
     }
 

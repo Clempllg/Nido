@@ -16,6 +16,8 @@ import {
   mockPatchModelDefaults,
   mockRenameChat,
   mockResetChatOptions,
+  mockSetChatFolder,
+  mockGetChatFolder,
   mockSetChatModel,
   mockSetChatOptions,
   mockSetModelDefaults,
@@ -211,6 +213,12 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       return mockSetChatOptions(String(args?.id), args?.patch as OptionsPatch) as T;
     case 'reset_chat_options':
       return mockResetChatOptions(String(args?.id)) as T;
+    case 'set_chat_folder':
+      return mockSetChatFolder(String(args?.id), (args?.path ?? null) as string | null) as T;
+    case 'get_chat_folder':
+      return mockGetChatFolder(String(args?.id)) as T;
+    case 'pick_chat_folder':
+      return '/Users/demo/Notes' as T;
     case 'get_model_defaults':
       return mockGetModelDefaults(String(args?.id)) as T;
     case 'set_model_defaults':

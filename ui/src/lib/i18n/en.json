@@ -98,6 +98,20 @@
       "attachedDocument": "Document · {name}",
       "removeDocument": "Remove document",
       "documentLimit": "Attach up to four documents per message.",
+      "add": "Add files or a folder",
+      "addFiles": "Add files",
+      "attachFolder": "Add a folder as context",
+      "changeFolder": "Change the context folder",
+      "removeFolder": "Remove folder",
+      "folderLabel": "Context folder · {name}",
+      "folderFiles": {
+        "one": "{count} file read",
+        "other": "{count} files read"
+      },
+      "folderSkipped": {
+        "one": "{count} skipped",
+        "other": "{count} skipped"
+      },
       "invalidImage": "Choose PNG or JPEG images up to 5 MiB.",
       "unreadablePaste": "The clipboard files could not be read.",
       "imagesUnsupported": "This model does not accept images.",
@@ -733,7 +747,8 @@
   "errors": {
     "DocumentUnreadable": "Choose a text-based PDF or a UTF-8 TXT, MD, CSV, TSV, JSON, or LOG file with readable text.",
     "DocumentTooLarge": "Choose a file up to 10 MiB with at most 250 pages and 256 KiB of extracted text.",
-    "DocumentsLocalOnly": "Use a Nido model for chats with local documents.",
+    "DocumentsLocalOnly": "Use a Nido model for chats with local documents or a folder.",
+    "FolderUnavailable": "The chat folder was moved or deleted. Choose it again or remove it.",
     "settingsLoad": "Settings could not be loaded. Defaults are in use.",
     "settingsSave": "Your change could not be saved.",
     "HardwareDetectionFailed": "Nido could not detect this Mac's hardware. Try Re-scan in Settings.",
