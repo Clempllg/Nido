@@ -8,28 +8,27 @@ Security fixes are made for the latest released version of Nido.
 
 Please **do not open a public issue** for a security problem.
 
-Report it privately through GitHub: open the repository's **Security** tab and choose
-**Report a vulnerability** (private security advisory). Include:
+To report an issue privately, open the repository's **Security** tab and choose
+**Report a vulnerability**. Include the following details.
 
-- what you found and the impact you expect,
-- steps or a proof of concept to reproduce it,
-- the Nido version and macOS version.
+- What you found and how it affects users
+- Steps to reproduce the issue using sample data
+- The Nido version and macOS version
 
-You can expect an acknowledgement within a few days. Once a fix is available we publish a
-security advisory and credit you if you wish.
+Remove credentials, chat contents, and other personal data from logs before attaching them.
+Please indicate whether you would like credit in a security advisory.
 
 ## What is in scope
 
 - The Nido app and its Rust core (`crates/`, `src-tauri/`) and UI (`ui/`).
-- How Nido stores secrets: the Hugging Face token and provider API keys must only live in the
-  macOS Keychain, never in the database, logs or files.
-- Downloads (integrity checks), the bundled `llama-server` sidecar, and connections to local
-  providers (Ollama, OpenAI-compatible servers).
+- Storage of Hugging Face tokens and provider API keys in the macOS Keychain.
+- Download integrity checks, the bundled `llama-server` sidecar, and connections to
+  Ollama or OpenAI-compatible providers.
 
 Vulnerabilities in third-party software (llama.cpp, Hugging Face, Ollama, LM Studio, models
 themselves) should be reported to their own projects.
 
 ## Privacy
 
-Nido has no telemetry. Its network access is limited to Hugging Face (catalog and downloads)
-and to the local or LAN providers you configure yourself.
+See [Privacy](PRIVACY.md) for what Nido stores, what it sends to Hugging Face and configured
+providers, and how to remove that data.

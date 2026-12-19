@@ -4,6 +4,7 @@ name: Release
 # (with SHA-256 checksums) to a draft GitHub Release for the maintainer to review and publish.
 
 on:
+  workflow_dispatch:
   push:
     tags: ["v*"]
 
@@ -22,7 +23,7 @@ jobs:
 
       - name: Check CHANGELOG has an entry for this version
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="$(node -p "require('./package.json').version")"
           if ! grep -Eq "^## \[?${version//./\\.}\]?( |$)" CHANGELOG.md; then
             echo "::error::CHANGELOG.md has no '## $version' section"
             exit 1
@@ -35,7 +36,7 @@ jobs:
 
   dmg:
     needs: checks
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 90
     permissions:
       contents: write # create the release and upload assets
@@ -46,11 +47,13 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME#v}"
           pkg="$(node -p "require('./package.json').version")"
+          ui="$(node -p "require('./ui/package.json').version")"
           tauri="$(node -p "require('./src-tauri/tauri.conf.json').version")"
           cargo="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p;}' Cargo.toml)"
-          for v in "$pkg" "$tauri" "$cargo"; do
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then tag="$pkg"; fi
+          for v in "$pkg" "$ui" "$tauri" "$cargo"; do
             if [ "$tag" != "$v" ]; then
-              echo "::error::tag v$tag does not match versions (package.json=$pkg, tauri.conf.json=$tauri, Cargo.toml=$cargo)"
+              echo "::error::tag v$tag does not match versions (package.json=$pkg, ui=$ui, tauri.conf.json=$tauri, Cargo.toml=$cargo)"
               exit 1
             fi
           done
@@ -68,7 +71,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Install cmake
-        run: brew install cmake
+        run: command -v cmake || brew install cmake
 
       - name: Cache the llama.cpp build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -82,6 +85,9 @@ jobs:
       - name: Build the app and .dmg
         run: pnpm tauri build --bundles dmg
 
+      - name: Verify the packaged app
+        run: scripts/verify-dmg.sh target/release/bundle/dmg/Nido_*_aarch64.dmg
+
       - name: Checksums
         run: |
           mkdir dist
@@ -89,7 +95,17 @@ jobs:
           cd dist
           shasum -a 256 ./*.dmg | tee SHA256SUMS.txt
 
+      - name: Upload test build
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Nido-arm64
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Create the draft release
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           draft: true

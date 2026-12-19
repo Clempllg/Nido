@@ -34,6 +34,7 @@ git -C "$WORK" checkout -q --force "tags/$TAG"
 
 cmake -S "$WORK" -B "$WORK/build" \
   -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
   -DBUILD_SHARED_LIBS=OFF \
   -DGGML_METAL=ON \

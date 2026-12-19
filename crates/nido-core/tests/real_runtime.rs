@@ -206,9 +206,14 @@ async fn real_llama_server_end_to_end() {
         )
         .await
         .unwrap();
-    while text_of(&events.snapshot(), false).chars().count() < 40 {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    // A small model can finish a short answer before a fixed character threshold.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while text_of(&events.snapshot(), false).is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("first generated text before stopping");
     service.stop_generation(&chat.id);
     let seen = events.wait_end().await;
     let partial = text_of(&seen, false);
