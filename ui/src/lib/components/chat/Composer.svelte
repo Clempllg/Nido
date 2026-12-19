@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { ArrowUp, FileCode, ImagePlus, Square, X } from '@lucide/svelte';
+  import { ArrowUp, FileCode, FilePlus, ImagePlus, Square, X } from '@lucide/svelte';
   import {
     composeSnippetMessage,
     MAX_SOURCE_BYTES,
@@ -8,6 +8,8 @@
     snippetFromPaste,
     type CodeSnippet
   } from '#lib/markdown/snippets';
+  import { readChatDocument, type AppError, type ChatDocument } from '#lib/api';
+  import { errorMessage } from '#lib/i18n/errors';
   import { t, type MessageKey } from '#lib/i18n/t';
   import { scaleFade } from '#lib/motion';
   import { cn } from '#lib/utils/cn';
@@ -25,7 +27,12 @@
     /** Controls on the left of the bottom row (model picker, options). */
     controls?: Snippet;
     allowImages?: boolean;
-    onsend: (text: string, images?: string[]) => void | Promise<boolean>;
+    allowDocuments?: boolean;
+    onsend: (
+      text: string,
+      images?: string[],
+      documents?: ChatDocument[]
+    ) => void | Promise<boolean>;
     onstop: () => void;
   }
 
@@ -36,6 +43,7 @@
     generating,
     controls,
     allowImages = false,
+    allowDocuments = false,
     onsend,
     onstop
   }: Props = $props();
@@ -44,6 +52,13 @@
 
   let value = $state('');
   let input = $state<HTMLTextAreaElement>();
+  const DOCUMENT_TYPES = ['.pdf', '.txt', '.md', '.csv', '.tsv', '.json', '.log'];
+  const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+  const MAX_DOCUMENTS = 4;
+  let documentPicker = $state<HTMLInputElement>();
+  let documents = $state<{ id: number; document: ChatDocument }[]>([]);
+  let readingDocuments = $state(false);
+  let documentError = $state('');
   let sourcePicker = $state<HTMLInputElement>();
   let snippets = $state<(CodeSnippet & { id: number })[]>([]);
   let fileError = $state('');
@@ -59,6 +74,9 @@
   let imageError = $state<MessageKey>();
   let reading = $state(false);
   let sending = $state(false);
+  const canAttachDocuments = $derived(
+    allowDocuments && !disabledReason && !generating && !sending && !readingDocuments
+  );
   const canAttach = $derived(allowImages && !disabledReason && !generating && !sending && !reading);
   const canSend = $derived(
     !disabledReason &&
@@ -66,10 +84,13 @@
       !sending &&
       !reading &&
       !readingFiles &&
-      (images.length ? allowImages : value.trim().length > 0 || snippets.length > 0)
+      !readingDocuments &&
+      (!images.length || allowImages) &&
+      (!documents.length || allowDocuments) &&
+      (images.length > 0 || documents.length > 0 || value.trim().length > 0 || snippets.length > 0)
   );
 
-  function readImage(file: File): Promise<string> {
+  function readDataUrl(file: File): Promise<string> {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result));
@@ -95,7 +116,7 @@
     reading = true;
     imageError = undefined;
     try {
-      const sources = await Promise.all(files.map(readImage));
+      const sources = await Promise.all(files.map(readDataUrl));
       images = [...images, ...sources.map((source) => ({ id: nextImageId++, source }))];
     } catch {
       imageError = 'chat.composer.invalidImage';
@@ -133,7 +154,13 @@
     }
 
     event.preventDefault();
-    if (generating) return;
+    void attachFiles(files);
+  }
+
+  /** Routes selected, pasted, and dropped files through the same attachment checks. */
+  export async function attachFiles(files: File[]) {
+    if (generating || sending || disabledReason) return;
+    const pastedDocuments: File[] = [];
     const pastedImages: File[] = [];
     const pastedSources: File[] = [];
     for (const file of files) {
@@ -144,18 +171,57 @@
       }
       if (type.startsWith('image/')) {
         pastedImages.push(type === file.type ? file : new File([file], file.name, { type }));
+      } else if (DOCUMENT_TYPES.some((extension) => file.name.toLowerCase().endsWith(extension))) {
+        pastedDocuments.push(file);
       } else {
         pastedSources.push(file);
       }
     }
+    const reads: Promise<void>[] = [];
     if (pastedImages.length && !allowImages) {
       imageError = 'chat.composer.imagesUnsupported';
     } else if (pastedImages.length) {
       const validImages = pastedImages.filter(isSupportedImage);
-      if (validImages.length) void attach(validImages);
+      if (validImages.length) reads.push(attach(validImages));
       if (validImages.length !== pastedImages.length) imageError = 'chat.composer.invalidImage';
     }
-    if (pastedSources.length) void attachSources(pastedSources);
+    if (pastedSources.length) reads.push(attachSources(pastedSources));
+    if (pastedDocuments.length) reads.push(attachDocuments(pastedDocuments));
+    await Promise.all(reads);
+  }
+
+  async function attachDocuments(files: File[]) {
+    if (!allowDocuments) {
+      documentError = t('errors.DocumentsLocalOnly');
+      return;
+    }
+    if (!canAttachDocuments || !files.length) return;
+    if (documents.length + files.length > MAX_DOCUMENTS) {
+      documentError = t('chat.composer.documentLimit');
+      return;
+    }
+    if (files.some((file) => file.size > MAX_DOCUMENT_BYTES)) {
+      documentError = t('errors.DocumentTooLarge');
+      return;
+    }
+    documentError = '';
+    readingDocuments = true;
+    try {
+      // Read one document at a time to keep extraction memory bounded.
+      for (const file of files) {
+        try {
+          const data = (await readDataUrl(file)).split(',')[1] ?? '';
+          const document = await readChatDocument(file.name, data);
+          documents.push({ id: nextId++, document });
+        } catch (error) {
+          documentError = (error as AppError | undefined)?.code
+            ? errorMessage(error as AppError)
+            : t('errors.DocumentUnreadable');
+        }
+      }
+    } finally {
+      readingDocuments = false;
+    }
   }
 
   function addSourceFiles(event: Event) {
@@ -209,10 +275,20 @@
     const sources = images.map((image) => image.source);
     sending = true;
     try {
-      const accepted = await (sources.length ? onsend(text, sources) : onsend(text));
+      const accepted = await (documents.length
+        ? onsend(
+            text,
+            sources.length ? sources : undefined,
+            documents.map((entry) => entry.document)
+          )
+        : sources.length
+          ? onsend(text, sources)
+          : onsend(text));
       if (accepted === false) return;
       if (value === draft) value = '';
       images = [];
+      documents = [];
+      documentError = '';
       snippets = [];
       fileError = '';
       imageError = undefined;
@@ -266,6 +342,29 @@
   {#if imageError}
     <p class="px-4 pt-2 text-sm text-fg-secondary" role="status">{t(imageError)}</p>
   {/if}
+  {#if documents.length}
+    <div class="flex flex-wrap gap-2 px-4 pt-3">
+      {#each documents as entry (entry.id)}
+        <div class="flex max-w-full items-center gap-1 rounded-md bg-bg ps-2">
+          <span class="truncate text-sm">{entry.document.name}</span>
+          <IconButton
+            label={t('chat.composer.removeDocument')}
+            disabled={sending}
+            onclick={() => {
+              documents = documents.filter((item) => item.id !== entry.id);
+              documentError = '';
+              focus();
+            }}
+          >
+            <X class="size-4" aria-hidden="true" />
+          </IconButton>
+        </div>
+      {/each}
+    </div>
+  {/if}
+  {#if documentError}
+    <p role="alert" class="px-4 pt-3 text-sm text-poor-text">{documentError}</p>
+  {/if}
   {#if snippets.length}
     <div class="grid max-h-60 gap-2 overflow-auto px-4 pt-3">
       {#each snippets as snippet (snippet.id)}
@@ -296,6 +395,28 @@
   <div class="flex items-center gap-1 px-2 pb-2">
     <div class="flex min-w-0 flex-1 items-center gap-1">
       {@render controls?.()}
+      {#if allowDocuments}
+        <input
+          bind:this={documentPicker}
+          type="file"
+          accept={DOCUMENT_TYPES.join(',')}
+          multiple
+          hidden
+          onchange={() => {
+            if (!documentPicker) return;
+            void attachDocuments(Array.from(documentPicker.files ?? []));
+            documentPicker.value = '';
+            focus();
+          }}
+        />
+        <IconButton
+          label={t('chat.composer.attachDocument')}
+          disabled={!canAttachDocuments}
+          onclick={() => documentPicker?.click()}
+        >
+          <FilePlus class="size-4" aria-hidden="true" />
+        </IconButton>
+      {/if}
       <input bind:this={sourcePicker} type="file" multiple hidden onchange={addSourceFiles} />
       <IconButton
         label={t('chat.snippets.attach')}

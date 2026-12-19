@@ -57,6 +57,7 @@ export {
   setModelDefaults,
   patchModelDefaults,
   sendMessage,
+  readChatDocument,
   regenerate,
   exportChatMarkdown,
   saveChatMarkdown,
@@ -94,6 +95,7 @@ export type { InstalledModel } from './types/InstalledModel';
 export type { JobId } from './types/JobId';
 export type { Estimate } from './types/Estimate';
 export type { ModelDetails } from './types/ModelDetails';
+export type { ModelFormat } from './types/ModelFormat';
 export type { ModelSummary } from './types/ModelSummary';
 export type { Page } from './types/Page';
 export type { Quant } from './types/Quant';
@@ -117,6 +119,7 @@ export type { GenerationEvent } from './types/GenerationEvent';
 export type { GenerationOptions } from './types/GenerationOptions';
 export type { GpuLayers } from './types/GpuLayers';
 export type { LoadOptions } from './types/LoadOptions';
+export type { ChatDocument } from './types/ChatDocument';
 export type { Message } from './types/Message';
 export type { MessageRole } from './types/MessageRole';
 export type { MessageStatus } from './types/MessageStatus';

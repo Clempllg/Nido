@@ -4,6 +4,7 @@
  */
 import { mockListInstalled } from './mockDownloads';
 import { mockProviderExists, mockProviderName } from './mockProviders';
+import type { ChatDocument } from './types/ChatDocument';
 import type { Chat } from './types/Chat';
 import type { ChatSearchHit } from './types/ChatSearchHit';
 import type { ChatSummary } from './types/ChatSummary';
@@ -308,6 +309,9 @@ export function mockSetChatModel(
   const chat = mustChat(id);
   let label: string;
   if (providerId) {
+    if (read().messages[id]?.some((message) => message.documents?.length)) {
+      throw appError('DocumentsLocalOnly', 'Select a Nido model');
+    }
     if (!mockProviderExists(providerId)) throw appError('NotFound', 'Provider not found');
     label = `${mockProviderName(providerId)} \u00b7 ${modelId}`;
   } else {
@@ -408,17 +412,47 @@ function answerFor(prompt: string): string {
   ].join('\n');
 }
 
+export function mockReadChatDocument(name: string, data: string): ChatDocument {
+  if (!/\.(txt|md|csv|tsv|json|log)$/i.test(name)) {
+    throw appError('DocumentUnreadable', 'The browser preview reads UTF-8 documents');
+  }
+  if (data.length > 4 * Math.ceil((256 * 1024) / 3)) {
+    throw appError('DocumentTooLarge', 'Document exceeds the extraction limit');
+  }
+  let bytes: Uint8Array;
+  let text: string;
+  try {
+    bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw appError('DocumentUnreadable', 'No readable document text');
+  }
+  if (bytes.length > 256 * 1024) {
+    throw appError('DocumentTooLarge', 'Document exceeds the extraction limit');
+  }
+  if (!text.trim() || text.includes('\0')) {
+    throw appError('DocumentUnreadable', 'No readable document text');
+  }
+  return { name, sections: [{ page: null, text }] };
+}
+
 export async function mockSendMessage(
   chatId: string,
   content: string,
   onEvent: (event: GenerationEvent) => void,
-  images: string[] = []
+  images: string[] = [],
+  documents: ChatDocument[] = []
 ): Promise<string> {
   const chat = mustChat(chatId);
   const text = content.trim();
-  if (!text && !images.length) throw appError('InvalidInput', 'Empty message');
+  if (!text && !images.length && !documents.length) throw appError('InvalidInput', 'Empty message');
   if (images.length && chat.providerId)
     throw appError('VisionUnavailable', 'Select a local vision model');
+  if (
+    chat.providerId &&
+    (documents.length || read().messages[chatId]?.some((message) => message.documents?.length))
+  )
+    throw appError('DocumentsLocalOnly', 'Select a Nido model');
   if (!chat.providerId) assertReady(chat);
   if (stops.has(chatId)) throw appError('InvalidInput', 'This chat is already generating');
   const history = (read().messages[chatId] ??= []);
@@ -434,6 +468,7 @@ export async function mockSendMessage(
     role: 'user',
     content: text,
     ...(images.length ? { images } : {}),
+    ...(documents.length ? { documents } : {}),
     reasoning: null,
     modelId: null,
     optionsSnapshot: null,
@@ -476,6 +511,9 @@ export async function mockRegenerate(
   if (stops.has(chatId)) throw appError('InvalidInput', 'This chat is already generating');
   const target = modelId ?? chat.modelId;
   const targetProvider = modelId ? providerId : (chat.providerId ?? null);
+  if (targetProvider && history.some((message) => message.documents?.length)) {
+    throw appError('DocumentsLocalOnly', 'Select a Nido model');
+  }
   if (!targetProvider) assertReady(chat, target);
   const prompt = [...history.slice(0, at)].reverse().find((m) => m.role === 'user')?.content ?? '';
   s.messages[chatId] = history.slice(0, at);

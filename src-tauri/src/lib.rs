@@ -174,6 +174,7 @@ pub fn run() {
             commands::chats::set_model_defaults,
             commands::chats::patch_model_defaults,
             commands::chats::send_message,
+            commands::chats::read_chat_document,
             commands::chats::stop_generation,
             commands::chats::regenerate,
             commands::chats::export_chat_markdown,

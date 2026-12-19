@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultSettings } from '#lib/api';
 import { explore } from '#lib/stores/explore.svelte';
 import { hardware } from '#lib/stores/hardware.svelte';
@@ -100,6 +100,44 @@ describe('Recommended page', () => {
     expect(within(best).getAllByRole('listitem').length).toBeLessThanOrEqual(6);
     expect(within(best).getAllByText(/^~(Good|Fair)$/).length).toBeGreaterThan(0);
     expect(screen.queryByText('Offline')).not.toBeInTheDocument();
+  });
+
+  it('switches between rated GGUF recommendations and MLX suggestions', async () => {
+    const user = userEvent.setup();
+    render(Host, { component: RecommendedPage });
+    const gguf = screen.getByRole('button', { name: 'GGUF' });
+    const mlx = screen.getByRole('button', { name: 'MLX' });
+    expect(gguf).toHaveAttribute('aria-pressed', 'true');
+    await screen.findByRole('heading', { name: 'Best for this Mac' });
+
+    await user.click(mlx);
+    expect(mlx).toHaveAttribute('aria-pressed', 'true');
+    const suggestions = await screen.findByRole('region', { name: 'Popular MLX models' });
+    expect(within(suggestions).getByText(/require a separate MLX runtime/)).toBeInTheDocument();
+    const link = await within(suggestions).findByRole('button', {
+      name: 'View on Hugging Face: prism-ml/Ternary-Bonsai-27B-mlx-2bit'
+    });
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    try {
+      await user.click(link);
+      expect(open).toHaveBeenCalledWith(
+        'https://huggingface.co/prism-ml/Ternary-Bonsai-27B-mlx-2bit',
+        '_blank',
+        'noopener,noreferrer'
+      );
+    } finally {
+      open.mockRestore();
+    }
+    expect(within(suggestions).getByText('27B parameters')).toBeInTheDocument();
+    expect(
+      within(suggestions).queryByText(/^~?(Good|Fair|Poor|Won't fit)$/)
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Best for this Mac' })).not.toBeInTheDocument();
+    expect(modelDetail.open).toBe(false);
+
+    await user.click(gguf);
+    expect(await screen.findByRole('heading', { name: 'Best for this Mac' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Popular MLX models' })).not.toBeInTheDocument();
   });
 
   it('flags cached recommendations as offline', async () => {

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { type ModelFormat } from '#lib/api';
+  import MlxSuggestions from './MlxSuggestions.svelte';
   import { network } from '#lib/stores/network.svelte';
   import { onMount } from 'svelte';
   import { resolve } from '$app/paths';
@@ -17,6 +19,9 @@
     type GridEntry
   } from '#lib/components/marketplace';
 
+  const formats = ['gguf', 'mlx'] as const;
+  let format = $state<ModelFormat>('gguf');
+
   onMount(() => {
     void recommendations.load();
   });
@@ -30,12 +35,28 @@
 </script>
 
 <div class="mx-auto flex max-w-5xl flex-col gap-6 p-4">
-  <div class="flex items-start gap-3">
-    <div class="min-w-0 flex-1"><HardwareCard /></div>
-    {#if network.offline || recommendations.stale}<OfflinePill />{/if}
+  <div role="group" aria-label={t('marketplace.recommended.format.label')} class="flex gap-2">
+    {#each formats as option (option)}
+      <Button
+        variant={format === option ? 'primary' : 'secondary'}
+        aria-pressed={format === option}
+        onclick={() => (format = option)}
+      >
+        {t(`marketplace.recommended.format.${option}`)}
+      </Button>
+    {/each}
   </div>
 
-  {#if recommendations.error}
+  {#if format === 'gguf'}
+    <div class="flex items-start gap-3">
+      <div class="min-w-0 flex-1"><HardwareCard /></div>
+      {#if network.offline || recommendations.stale}<OfflinePill />{/if}
+    </div>
+  {/if}
+
+  {#if format === 'mlx'}
+    <MlxSuggestions />
+  {:else if recommendations.error}
     <div role="alert" class="flex flex-col items-start gap-3 rounded-lg bg-surface p-4">
       <p class="text-sm font-medium text-fg">{t('marketplace.recommended.error.title')}</p>
       <p class="text-sm text-fg-secondary">{errorMessage(recommendations.error)}</p>
