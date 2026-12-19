@@ -902,24 +902,20 @@ async fn cancel_deletes_partial_files_and_the_job() {
     })
     .await;
     fx.manager.cancel(&id).await.unwrap();
-    wait_removed(&fx.manager, &id).await;
+    // The Removed event is sent after the database deletion, which happens asynchronously.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(event) = events.next().await {
+            if matches!(event, DownloadEvent::Removed { id: ref removed } if *removed == id) {
+                return;
+            }
+        }
+        panic!("download event stream closed before the job was removed");
+    })
+    .await
+    .expect("download did not emit Removed");
+    assert!(!fx.manager.list().iter().any(|job| job.id == id));
     assert!(!fx.models_dir.join(INCOMPLETE_DIR).join(&id.0).exists());
     assert!(downloads_repo::list(&fx.db).unwrap().is_empty());
-    let mut saw_removed = false;
-    while let Some(ev) = events.try_next() {
-        saw_removed |= matches!(ev, DownloadEvent::Removed { id: ref r } if *r == id);
-    }
-    assert!(saw_removed);
-}
-
-async fn wait_removed(m: &DownloadManager, id: &JobId) {
-    for _ in 0..1000 {
-        if !m.list().iter().any(|j| &j.id == id) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("job was not removed");
 }
 
 #[tokio::test]

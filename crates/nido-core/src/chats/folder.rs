@@ -285,8 +285,8 @@ mod tests {
 
         let cache = FolderCache::default();
         let (docs, summary) = cache.read(root.to_str().unwrap()).await.unwrap();
-        let names: Vec<_> = docs.iter().map(|d| d.name.as_str()).collect();
-        assert_eq!(names, ["notes.md", "sub/data.csv"]);
+        let names: Vec<_> = docs.iter().map(|d| Path::new(&d.name)).collect();
+        assert_eq!(names, [Path::new("notes.md"), Path::new("sub/data.csv")]);
         assert_eq!(summary.files, 2);
         // The unreadable and the empty text files are reported, not silently dropped.
         assert_eq!(summary.skipped, 2);
