@@ -1346,7 +1346,7 @@ async fn folder_files_reach_the_prompt_as_cited_sources() {
         folder.path().to_str()
     );
     let sources = stored.messages.last().unwrap().documents.as_ref().unwrap();
-    assert_eq!(sources[0].name, "maintenance/pump.md");
+    assert_eq!(std::path::Path::new(&sources[0].name), source.as_path());
 }
 
 #[tokio::test]
