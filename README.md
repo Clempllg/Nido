@@ -26,22 +26,18 @@
   <a href="#contributing">Contributing</a>
 </p>
 
-Nido is a simple way to discover local LLMs and use them: find a model, download it, and chat
-with it on your Mac. Every model gets a rating for your hardware
-(**Good / Fair / Poor / Won't fit**) before you download it to help you choose a file
-that fits your Mac.
+![Discover a model, download it and start a chat in Nido](docs/screenshots/demo.gif)
 
-Nido is an open-source macOS app for Apple Silicon. Its bundled llama.cpp server runs GGUF
-models on your Mac. Nido uses Hugging Face for the marketplace and downloads. An optional
-provider runs inference on the server you configure. [llama.cpp](https://github.com/ggml-org/llama.cpp)
-
-![Chat](docs/screenshots/chat-dark.png)
+Nido estimates memory use and generation speed for each GGUF variant on your Mac.
+Compare **Good**, **Fair**, **Poor** and **Won't fit** ratings before committing to a
+multi-gigabyte download. The bundled [llama.cpp](https://github.com/ggml-org/llama.cpp)
+server runs chats locally on Apple Silicon.
 
 | Marketplace | Explore | Settings |
 |---|---|---|
 | ![Marketplace](docs/screenshots/marketplace-light.png) | ![Explore](docs/screenshots/explore-dark.png) | ![Settings](docs/screenshots/settings-light.png) |
 
-> The screenshots and [demo GIF](docs/screenshots/demo.gif) show the browser preview with sample data.
+> The [chat screenshot](docs/screenshots/chat-dark.png), previews and demo show the browser preview with sample data.
 
 ## Features
 
@@ -146,6 +142,13 @@ xattr -dr com.apple.quarantine /Applications/Nido.app
 
 The exact dialog wording varies between macOS releases. Only do this for a download you got
 from this repository's Releases page.
+
+## How it works
+
+The [Rust core](crates/nido-core/src/) reads GGUF metadata and estimates the memory
+needed for model weights, the context cache and runtime overhead. The
+[Svelte 5 interface](ui/src/lib/) updates each rating when you change the context
+length. [Tauri](src-tauri/src/) connects the two and manages the macOS app.
 
 ## Build from source
 
