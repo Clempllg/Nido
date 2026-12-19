@@ -182,6 +182,13 @@
   });
 
   // Menu commands that act on the open chat, delivered through the ui store counters.
+  let seenAddFiles = ui.addFilesRequests;
+  $effect(() => {
+    const requests = ui.addFilesRequests;
+    if (requests === seenAddFiles) return;
+    seenAddFiles = requests;
+    composer?.openFilePicker();
+  });
   let seenRename = ui.renameChatRequests;
   let seenExport = ui.exportChatRequests;
   let seenOptions = ui.modelOptionsRequests;

@@ -14,7 +14,9 @@ export type MenuAction =
   | 'regenerate'
   | 'model_picker'
   | 'model_options'
-  | 'unload_model';
+  | 'unload_model'
+  | 'add_files'
+  | 'add_folder';
 
 const MENU_EVENT = 'menu-action';
 

@@ -13,6 +13,9 @@ export interface MenuState {
   generating: boolean;
   hasResponse: boolean;
   modelLoaded: boolean;
+  /** The open chat runs on Nido's local runtime, so it accepts a context folder. */
+  folderAllowed: boolean;
+  sidebarVisible: boolean;
 }
 
 /** Enables or disables the native menu's chat commands (no-op outside Tauri). */

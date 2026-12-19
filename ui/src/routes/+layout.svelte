@@ -62,7 +62,9 @@
       chatOpen: page.url.pathname.startsWith('/chat/') && !!chats.current,
       generating: chats.generating,
       hasResponse: chats.stored.some((m) => m.role === 'assistant'),
-      modelLoaded: runtime.isReady || runtime.isLoading
+      modelLoaded: runtime.isReady || runtime.isLoading,
+      folderAllowed: !!chats.current && !chats.current.chat.providerId,
+      sidebarVisible: !ui.sidebarCollapsed
     }).catch(() => {});
   });
 

@@ -330,6 +330,11 @@
   }
 
   /** Lets the page focus the composer, e.g. after picking a model. */
+  /** Opens the file picker (Chat → Add Files… in the menu bar). */
+  export function openFilePicker() {
+    if (canAdd) filePicker?.click();
+  }
+
   export function focus() {
     input?.focus();
   }

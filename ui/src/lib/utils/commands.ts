@@ -22,7 +22,9 @@ export const menuCommands: Record<MenuAction, ShortcutId> = {
   regenerate: 'regenerate',
   model_picker: 'modelPicker',
   model_options: 'modelOptions',
-  unload_model: 'unloadModel'
+  unload_model: 'unloadModel',
+  add_files: 'addFiles',
+  add_folder: 'addFolder'
 };
 
 const inChat = () => page.url.pathname.startsWith('/chat/');
@@ -55,7 +57,13 @@ const actions: Partial<Record<ShortcutId, () => void>> = {
     const last = chats.stored.findLast((m) => m.role === 'assistant');
     if (inChat() && last) void chats.regenerate(last.id);
   },
-  unloadModel: () => void runtime.unload()
+  unloadModel: () => void runtime.unload(),
+  addFiles: () => {
+    if (inChat()) ui.addFilesRequests++;
+  },
+  addFolder: () => {
+    if (inChat() && !chats.current?.chat.providerId) void chats.chooseFolder();
+  }
 };
 
 /** Runs a command; returns false when it does not apply (so the key press is left alone). */

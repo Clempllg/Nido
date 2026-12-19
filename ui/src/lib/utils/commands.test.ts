@@ -29,6 +29,7 @@ beforeEach(() => {
   ui.renameChatRequests = 0;
   ui.exportChatRequests = 0;
   ui.modelOptionsRequests = 0;
+  ui.addFilesRequests = 0;
   ui.modelPickerOpen = false;
 });
 
@@ -62,6 +63,23 @@ describe('native menu commands', () => {
       0, 0, 0
     ]);
     expect(ui.modelOptionsRequests).toBe(0);
+  });
+
+  it('adds files or a folder to the open chat from the menu bar', () => {
+    const choose = vi.spyOn(chats, 'chooseFolder').mockResolvedValue();
+    chats.current = { chat: { providerId: null } } as unknown as typeof chats.current;
+    expect(run('add_files')).toBe(true);
+    expect(run('add_folder')).toBe(true);
+    expect(ui.addFilesRequests).toBe(1);
+    expect(choose).toHaveBeenCalledOnce();
+    // Chats on an external provider never get a local folder.
+    chats.current = { chat: { providerId: 'ollama' } } as unknown as typeof chats.current;
+    run('add_folder');
+    expect(choose).toHaveBeenCalledOnce();
+    nav.pathname = '/';
+    run('add_files');
+    expect(ui.addFilesRequests).toBe(1);
+    chats.current = null;
   });
 
   it('opens the search field and expands a collapsed sidebar', () => {
