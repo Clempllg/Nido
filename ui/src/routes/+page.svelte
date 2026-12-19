@@ -23,7 +23,7 @@
     const id = models.items.some((m) => m.available)
       ? await chats.create()
       : await chats.create(undefined, external!.id);
-    if (id) await goto(resolve(`/chat/${id}` as '/'), { replaceState: true });
+    if (id) await goto(resolve(`/chat/${id}` as '/'), { replace: true });
     else redirecting = false;
   });
 </script>

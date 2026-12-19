@@ -214,7 +214,15 @@
     "providerMissing": "The provider of this chat is not available anymore. Pick another model to continue.",
     "providerDisabled": "This chat's provider is turned off. Turn it on in Settings > Providers.",
     "infoExternal": "{model} · {preset} · {speed} tok/s",
-    "infoExternalNoSpeed": "{model} · {preset}"
+    "infoExternalNoSpeed": "{model} · {preset}",
+    "firstModel": {
+      "title": "Get your first model",
+      "description": "Nido rates every model for this Mac. Start with the best pick below, or connect Ollama or LM Studio to use models you already have.",
+      "pick": "Best for this Mac",
+      "pickLabel": "Best model for this Mac",
+      "download": "Download",
+      "start": "Start chatting"
+    }
   },
   "marketplace": {
     "title": "Marketplace",
