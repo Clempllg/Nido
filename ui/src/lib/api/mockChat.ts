@@ -429,7 +429,7 @@ function answerFor(prompt: string): string {
   return [
     `Here is a short answer about **${topic}**.`,
     '',
-    '- It runs entirely on your Mac.',
+    '- It runs entirely on your computer.',
     '- Nothing leaves your machine.',
     '- You can switch models at any time.',
     '',

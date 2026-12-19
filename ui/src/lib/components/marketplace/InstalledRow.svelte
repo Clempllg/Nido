@@ -3,6 +3,7 @@
   import type { InstalledModel } from '#lib/api';
   import { t, type MessageKey } from '#lib/i18n/t';
   import { appear } from '#lib/motion';
+  import { isMacPlatform } from '#lib/utils/platform';
   import { formatBytes, formatRelativeTime } from '#lib/utils/format';
   import { quantQuality } from '#lib/utils/quant';
   import { Badge, Button, IconButton } from '../ui';
@@ -91,7 +92,13 @@
       <MessageSquare class="size-3.5" aria-hidden="true" />
       {t('marketplace.installed.chat')}
     </Button>
-    <IconButton label={t('marketplace.installed.reveal')} size="sm" onclick={() => onreveal(model)}>
+    <IconButton
+      label={t(
+        isMacPlatform() ? 'marketplace.installed.revealMac' : 'marketplace.installed.revealWindows'
+      )}
+      size="sm"
+      onclick={() => onreveal(model)}
+    >
       <FolderOpen class="size-4" aria-hidden="true" />
     </IconButton>
     <IconButton
