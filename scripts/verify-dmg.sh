@@ -20,6 +20,9 @@ app="$mount_dir/$product.app/Contents"
 main="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")"
 [[ "$version" == "$(node -p "require('./package.json').version")" ]]
+# The bundle must carry a sealed, consistent signature (ad-hoc is enough); otherwise Gatekeeper
+# reports a downloaded app as "damaged" instead of offering "Open Anyway".
+codesign --verify --deep --strict "$mount_dir/$product.app"
 for executable in "$main" llama-server; do
   binary="$app/MacOS/$executable"
   test -x "$binary"

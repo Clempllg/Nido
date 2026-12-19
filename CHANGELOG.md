@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.0.1
+
+- Fix: the app bundle is now signed ad-hoc as a whole, so its signature is consistent. In 1.0.0
+  the bundle had no sealed resources and a disk image downloaded with a browser could be
+  reported as "damaged" with no **Open Anyway** option. The app is still not signed with an
+  Apple Developer ID and not notarized, so the first launch still needs **Open Anyway**.
+- Release: the DMG check now runs `codesign --verify --deep --strict` on the packaged app.
+
 ## 1.0.0
 
 First release for Apple Silicon Macs running macOS 13 or later. The disk image is
