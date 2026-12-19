@@ -84,20 +84,34 @@ async fn cmd_hardware() -> Result<()> {
         p.machine_name, p.model_identifier
     );
     println!("Chip:               {}", p.chip_name);
-    match nido_core::hardware::parse_chip_name(&p.chip_name) {
-        Some(c) => println!(
-            "  parsed:           generation {} / {:?}",
-            c.generation, c.tier
-        ),
-        None => println!("  parsed:           unknown chip"),
-    }
-    println!(
-        "CPU cores:          {} performance + {} efficiency",
-        p.cpu_performance_cores, p.cpu_efficiency_cores
-    );
-    match p.gpu_cores {
-        Some(n) => println!("GPU cores:          {n}"),
-        None => println!("GPU cores:          unknown"),
+    if cfg!(windows) {
+        println!("Inference threads:  {}", p.cpu_performance_cores);
+        println!("Memory topology:    {:?}", p.memory_topology);
+        for gpu in &p.gpu_devices {
+            let memory = if gpu.dedicated { "dedicated" } else { "shared" };
+            println!(
+                "GPU:                {} ({} total, {} reported free, {memory})",
+                gpu.name,
+                gib(gpu.total_bytes),
+                gib(gpu.free_bytes)
+            );
+        }
+    } else {
+        match nido_core::hardware::parse_chip_name(&p.chip_name) {
+            Some(c) => println!(
+                "  parsed:           generation {} / {:?}",
+                c.generation, c.tier
+            ),
+            None => println!("  parsed:           unknown chip"),
+        }
+        println!(
+            "CPU cores:          {} performance + {} efficiency",
+            p.cpu_performance_cores, p.cpu_efficiency_cores
+        );
+        match p.gpu_cores {
+            Some(n) => println!("GPU cores:          {n}"),
+            None => println!("GPU cores:          unknown"),
+        }
     }
     println!("{:<20}{}", format!("{}:", p.os_name), p.os_version);
     match p.memory_bandwidth_gbps {

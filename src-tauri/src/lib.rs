@@ -49,7 +49,8 @@ pub fn run() {
             }
             tracing::info!(version = nido_core::version(), "Nido starting");
             let db = Arc::new(Database::open(&data_dir.join("nido.db"))?);
-            let hardware = Arc::new(HardwareService::system());
+            let sidecar = sidecar_path(app.handle());
+            let hardware = Arc::new(HardwareService::system_with_sidecar(sidecar.clone()));
             // Warm the hardware cache in the background; system_profiler is slow.
             let warm = Arc::clone(&hardware);
             tauri::async_runtime::spawn(async move {
@@ -78,11 +79,8 @@ pub fn run() {
             // Inference runtime: kill a llama-server left over by a crash, then manage a new one.
             let pid_file = data_dir.join("llama-server.pid");
             tauri::async_runtime::block_on(kill_stale_server(&pid_file));
-            let launcher = ProcessLauncher::new(
-                sidecar_path(app.handle()),
-                nido_core::hardware::performance_cores(),
-            )
-            .with_pid_file(pid_file);
+            let launcher = ProcessLauncher::new(sidecar, nido_core::hardware::performance_cores())
+                .with_pid_file(pid_file);
             let runtime = Runtime::new(Arc::new(launcher), RuntimeConfig::default());
             // API keys of external providers live in the Keychain, one entry per provider.
             let providers =

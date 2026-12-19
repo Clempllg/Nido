@@ -1,9 +1,11 @@
 //! Hardware detection (SPEC §4.1).
 //!
-//! Detection spawns `sysctl` and `system_profiler` and queries Metal, so it must run on a
-//! blocking thread: use [`HardwareService`], which does so and caches the result.
+//! Detection invokes platform tools and queries the graphics backend. [`HardwareService`]
+//! runs it on a blocking thread and caches the result.
 
 mod chip_table;
+#[cfg(any(windows, test))]
+mod device_list;
 #[cfg(target_os = "macos")]
 mod metal;
 mod profiler;
@@ -39,15 +41,29 @@ pub enum HardwareError {
     /// No Metal device is available.
     #[error("no Metal device available")]
     NoMetalDevice,
-    /// Detection is only implemented on macOS.
-    #[error("hardware detection is only supported on macOS")]
+    /// Detection is only implemented on supported platforms.
+    #[error("hardware detection is only supported on macOS and Windows")]
     Unsupported,
     /// The background detection task failed.
     #[error("hardware detection task failed: {0}")]
     Task(String),
 }
 
+/// Default inference thread count. Windows uses the physical core count, including both
+/// performance and efficiency cores on hybrid CPUs; logical cores are a fallback.
+#[cfg(target_os = "windows")]
+pub fn performance_cores() -> Option<u32> {
+    let physical = System::physical_core_count().ok().filter(|n| *n > 0);
+    let count = physical.or_else(|| {
+        let mut system = System::new().ok()?;
+        system.refresh_cpu_all();
+        Some(system.cpus().len()).filter(|n| *n > 0)
+    })?;
+    u32::try_from(count).ok()
+}
+
 /// Number of performance cores (`hw.perflevel0.physicalcpu`), used as the default thread count.
+#[cfg(not(target_os = "windows"))]
 pub fn performance_cores() -> Option<u32> {
     sysctl::sysctl_u64("hw.perflevel0.physicalcpu")
         .ok()
@@ -90,6 +106,23 @@ pub enum MemoryTopology {
     },
 }
 
+/// An accelerator visible to the inference backend.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct GpuDevice {
+    /// Device name reported by the backend.
+    pub name: String,
+    /// Backend-reported memory in bytes, which may be shared on an integrated GPU.
+    #[ts(type = "number")]
+    pub total_bytes: u64,
+    /// Backend-reported free memory in bytes. May equal the total without a driver budget.
+    #[ts(type = "number")]
+    pub free_bytes: u64,
+    /// Whether this device has dedicated memory.
+    pub dedicated: bool,
+}
+
 /// Static description of the machine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -103,10 +136,13 @@ pub struct HardwareProfile {
     pub model_identifier: String,
     /// CPU brand string, e.g. "Apple M3 Pro".
     pub chip_name: String,
-    /// Performance core count.
+    /// Performance core count on macOS, or the default inference thread count on Windows.
     pub cpu_performance_cores: u32,
     /// Efficiency core count.
     pub cpu_efficiency_cores: u32,
+    /// Accelerators reported by the inference backend.
+    #[serde(default)]
+    pub gpu_devices: Vec<GpuDevice>,
     /// GPU core count, when known.
     pub gpu_cores: Option<u32>,
     /// Bandwidth in GB/s for the memory used by the current estimator.
@@ -245,6 +281,7 @@ impl HardwareProfile {
             cpu_performance_cores: raw.cpu_performance_cores,
             cpu_efficiency_cores: raw.cpu_efficiency_cores,
             gpu_cores,
+            gpu_devices: Vec::new(),
             os_name: "macOS".into(),
             os_version: raw.macos_version,
         }
@@ -278,10 +315,78 @@ impl HardwareDetector for SystemDetector {
         Ok(HardwareProfile::from_raw(raw))
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    fn detect(&self) -> Result<HardwareProfile, HardwareError> {
+        WindowsDetector(default_sidecar_path()).detect()
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     fn detect(&self) -> Result<HardwareProfile, HardwareError> {
         Err(HardwareError::Unsupported)
     }
+}
+
+/// Windows detector configured with the same sidecar used for inference.
+#[cfg(target_os = "windows")]
+struct WindowsDetector(std::path::PathBuf);
+
+#[cfg(target_os = "windows")]
+impl HardwareDetector for WindowsDetector {
+    fn detect(&self) -> Result<HardwareProfile, HardwareError> {
+        let mut system = System::new().map_err(|e| HardwareError::Parse(e.to_string()))?;
+        system.refresh_memory();
+        system.refresh_cpu_all();
+        let ram = system.total_memory();
+        if ram == 0 {
+            return Err(HardwareError::Parse("system RAM is unavailable".into()));
+        }
+        let gpu_devices = device_list::detect(&self.0)?;
+        let vram = gpu_devices
+            .iter()
+            .filter(|gpu| gpu.dedicated)
+            .map(|gpu| gpu.total_bytes)
+            .max();
+        let chip_name = system
+            .cpus()
+            .first()
+            .map(|cpu| cpu.brand().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Unknown CPU".into());
+        Ok(HardwareProfile {
+            memory_topology: match vram {
+                Some(vram_bytes) => MemoryTopology::Discrete {
+                    ram_bytes: ram,
+                    vram_bytes,
+                },
+                None => MemoryTopology::CpuOnly { ram_bytes: ram },
+            },
+            machine_name: System::host_name().unwrap_or_else(|_| "Windows PC".into()),
+            model_identifier: String::new(),
+            chip_name,
+            cpu_performance_cores: performance_cores().unwrap_or(0),
+            cpu_efficiency_cores: 0,
+            gpu_devices,
+            gpu_cores: None,
+            memory_bandwidth_gbps: None,
+            os_name: "Windows".into(),
+            os_version: System::os_version().unwrap_or_default(),
+        })
+    }
+}
+
+#[cfg(windows)]
+fn default_sidecar_path() -> std::path::PathBuf {
+    std::env::var_os("NIDO_LLAMA_SERVER")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::current_exe().ok().and_then(|p| {
+                p.parent()
+                    .map(|d| d.join(format!("llama-server{}", std::env::consts::EXE_SUFFIX)))
+            })
+        })
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(format!("llama-server{}", std::env::consts::EXE_SUFFIX))
+        })
 }
 
 /// Detects hardware once, caches it, and offers [`rescan`](Self::rescan).
@@ -302,6 +407,19 @@ impl HardwareService {
     /// Creates a service that queries the real machine.
     pub fn system() -> Self {
         Self::new(Arc::new(SystemDetector))
+    }
+
+    /// Creates a system service using the specified inference sidecar for device discovery.
+    pub fn system_with_sidecar(path: std::path::PathBuf) -> Self {
+        #[cfg(target_os = "windows")]
+        {
+            Self::new(Arc::new(WindowsDetector(path)))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = path;
+            Self::new(Arc::new(SystemDetector))
+        }
     }
 
     /// Returns the cached profile, detecting on a blocking thread on first use.
@@ -410,6 +528,7 @@ mod tests {
                 chip_name: "Test CPU".into(),
                 cpu_performance_cores: 8,
                 cpu_efficiency_cores: 0,
+                gpu_devices: Vec::new(),
                 gpu_cores: None,
                 memory_bandwidth_gbps: None,
                 os_name: "Windows".into(),

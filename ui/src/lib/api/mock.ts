@@ -82,6 +82,7 @@ const mockProfile: HardwareProfile = {
   cpuPerformanceCores: 6,
   cpuEfficiencyCores: 6,
   gpuCores: 18,
+  gpuDevices: [],
   memoryTopology: { kind: 'unified', totalBytes: 18 * GIB, usableBytes: 13.5 * GIB },
   memoryBandwidthGbps: 150,
   osName: t('common.unknown'),
