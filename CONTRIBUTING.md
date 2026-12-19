@@ -27,6 +27,17 @@ The binary lands in `src-tauri/binaries/` (gitignored). Without it debug builds 
 but loading a model reports that the sidecar is missing. The real end-to-end runtime test is
 ignored by default; see the docs at the top of `crates/nido-core/tests/real_runtime.rs`.
 
+On Windows x64, install Git, CMake, Visual Studio C++ build tools, and the Vulkan SDK
+(including `glslc`). Set `VULKAN_SDK` to the SDK installation and run in PowerShell:
+
+```powershell
+./scripts/build-llama-server.ps1
+```
+
+This builds the pinned llama.cpp tag with Vulkan and places the executable at
+`src-tauri/binaries/llama-server-x86_64-pc-windows-msvc.exe`. Build the Windows
+installer with `pnpm tauri build --bundles nsis`.
+
 ## Checks
 
 All of these must pass before a pull request is ready:
