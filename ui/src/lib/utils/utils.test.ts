@@ -49,47 +49,58 @@ describe('groupChats', () => {
 
 describe('keyboard shortcuts', () => {
   it('matches modifiers exactly', () => {
-    expect(matches(key({ key: 'n', metaKey: true }), { key: 'n', meta: true })).toBe(true);
+    expect(matches(key({ key: 'n', metaKey: true }), { key: 'n', meta: true }, true)).toBe(true);
     expect(
-      matches(key({ key: 'n', metaKey: true, shiftKey: true }), { key: 'n', meta: true })
+      matches(key({ key: 'n', metaKey: true, shiftKey: true }), { key: 'n', meta: true }, true)
     ).toBe(false);
   });
 
   it('finds the SPEC 6.11 shortcuts', () => {
-    expect(findShortcut(key({ key: 'n', metaKey: true }), false)).toBe('newChat');
-    expect(findShortcut(key({ key: 'M', metaKey: true, shiftKey: true }), false)).toBe(
+    expect(findShortcut(key({ key: 'n', metaKey: true }), false, true)).toBe('newChat');
+    expect(findShortcut(key({ key: 'M', metaKey: true, shiftKey: true }), false, true)).toBe(
       'marketplace'
     );
-    expect(findShortcut(key({ key: ',', metaKey: true }), false)).toBe('settings');
-    expect(findShortcut(key({ key: '/', metaKey: true }), false)).toBe('modelPicker');
-    expect(findShortcut(key({ key: 's', metaKey: true, ctrlKey: true }), false)).toBe(
+    expect(findShortcut(key({ key: ',', metaKey: true }), false, true)).toBe('settings');
+    expect(findShortcut(key({ key: '/', metaKey: true }), false, true)).toBe('modelPicker');
+    expect(findShortcut(key({ key: 's', metaKey: true, ctrlKey: true }), false, true)).toBe(
       'toggleSidebar'
     );
-    expect(findShortcut(key({ key: '.', metaKey: true }), false)).toBe('stopGeneration');
-    expect(findShortcut(key({ key: 'Escape' }), false)).toBe('stopGeneration');
-    expect(findShortcut(key({ key: 'Backspace', metaKey: true, shiftKey: true }), false)).toBe(
-      'deleteChat'
-    );
-    expect(findShortcut(key({ key: 'f', metaKey: true }), false)).toBe('find');
+    expect(findShortcut(key({ key: '.', metaKey: true }), false, true)).toBe('stopGeneration');
+    expect(findShortcut(key({ key: 'Escape' }), false, true)).toBe('stopGeneration');
+    expect(
+      findShortcut(key({ key: 'Backspace', metaKey: true, shiftKey: true }), false, true)
+    ).toBe('deleteChat');
+    expect(findShortcut(key({ key: 'f', metaKey: true }), false, true)).toBe('find');
     // Inside Tauri the native menu owns Cmd+F too.
-    expect(findShortcut(key({ key: 'f', metaKey: true }), true)).toBeNull();
+    expect(findShortcut(key({ key: 'f', metaKey: true }), true, true)).toBeNull();
   });
 
   it('leaves menu-owned shortcuts to the native menu inside Tauri', () => {
-    expect(findShortcut(key({ key: 'n', metaKey: true }), true)).toBeNull();
-    expect(findShortcut(key({ key: '/', metaKey: true }), true)).toBeNull();
-    expect(findShortcut(key({ key: '.', metaKey: true }), true)).toBeNull();
-    expect(findShortcut(key({ key: 'Backspace', metaKey: true, shiftKey: true }), true)).toBeNull();
+    expect(findShortcut(key({ key: 'n', metaKey: true }), true, true)).toBeNull();
+    expect(findShortcut(key({ key: '/', metaKey: true }), true, true)).toBeNull();
+    expect(findShortcut(key({ key: '.', metaKey: true }), true, true)).toBeNull();
+    expect(
+      findShortcut(key({ key: 'Backspace', metaKey: true, shiftKey: true }), true, true)
+    ).toBeNull();
   });
 
   it('keeps Esc for stopping generation inside Tauri', () => {
-    expect(findShortcut(key({ key: 'Escape' }), true)).toBe('stopGeneration');
+    expect(findShortcut(key({ key: 'Escape' }), true, true)).toBe('stopGeneration');
+  });
+
+  it('uses Ctrl on Windows', () => {
+    expect(findShortcut(key({ key: 'n', ctrlKey: true }), false, false)).toBe('newChat');
+    expect(findShortcut(key({ key: 's', ctrlKey: true }), false, false)).toBe('toggleSidebar');
+    expect(findShortcut(key({ key: 'n', metaKey: true }), false, false)).toBeNull();
+    expect(findShortcut(key({ key: 'n', ctrlKey: true }), true, false)).toBeNull();
+    expect(formatShortcut(shortcuts.marketplace[0], false)).toBe('Ctrl+Shift+M');
+    expect(formatShortcut(shortcuts.toggleSidebar[0], false)).toBe('Ctrl+S');
   });
 
   it('formats glyphs', () => {
-    expect(formatShortcut(shortcuts.marketplace[0])).toBe('⇧⌘M');
-    expect(formatShortcut(shortcuts.toggleSidebar[0])).toBe('⌃⌘S');
-    expect(formatShortcut(shortcuts.settings[0])).toBe('⌘,');
+    expect(formatShortcut(shortcuts.marketplace[0], true)).toBe('⇧⌘M');
+    expect(formatShortcut(shortcuts.toggleSidebar[0], true)).toBe('⌃⌘S');
+    expect(formatShortcut(shortcuts.settings[0], true)).toBe('⌘,');
   });
 });
 
