@@ -215,7 +215,7 @@ deleting models, credentials, and all local app data, see [Privacy](PRIVACY.md#d
 
 Nido 1.0 covers discovering, rating, downloading and chatting. Ideas for later releases:
 
-- Apple notarization and a Homebrew cask (a template is in `packaging/homebrew/`)
+- Apple notarization and distribution through the [Nido Homebrew tap](https://github.com/Clempllg/homebrew-nido)
 - More chips and refined speed estimates (see `docs/chip-table.md`)
 
 See [CHANGELOG.md](CHANGELOG.md) for changes and the [release runbook](docs/releasing.md) for packaging and verification.
