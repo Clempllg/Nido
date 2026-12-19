@@ -284,7 +284,7 @@ describe('ModelDetailPanel', () => {
     void modelDetail.show(await summaryOf('google/gemma-3-4b-it-qat-q4_0-gguf'));
     const dialog = await screen.findByRole('dialog');
     expect(
-      await within(dialog).findByRole('button', { name: 'Requires access on Hugging Face' })
+      await within(dialog).findByRole('button', { name: 'Requires Access on Hugging Face' })
     ).toBeInTheDocument();
     expect(within(dialog).getByText('Gated')).toBeInTheDocument();
     expect(within(dialog).getByText(/add a token in Settings/)).toBeInTheDocument();
@@ -341,14 +341,14 @@ describe('FiltersBar', () => {
   it('offers every sort order and updates compatibility', async () => {
     const user = userEvent.setup();
     render(Host, { component: FiltersBar });
-    await user.click(screen.getByRole('combobox', { name: 'Sort by' }));
+    await user.click(screen.getByRole('combobox', { name: 'Sort By' }));
     // The listbox is not exposed to the accessibility tree in jsdom, so find options by text.
-    for (const name of ['Most downloaded', 'Trending', 'Recently updated', 'Best fit']) {
+    for (const name of ['Most Downloaded', 'Trending', 'Recently Updated', 'Best Fit']) {
       expect(await screen.findByText(name, { selector: '[role=option] span' })).toBeInTheDocument();
     }
     await user.click(screen.getByText('Trending', { selector: '[role=option] span' }));
     expect(explore.sort).toBe('trending');
-    await user.click(screen.getByRole('radio', { name: 'Good only' }));
+    await user.click(screen.getByRole('radio', { name: 'Good Only' }));
     expect(explore.compat).toBe('good');
     await user.click(screen.getByRole('radio', { name: 'Good & Fair' }));
     expect(explore.compat).toBe('goodFair');

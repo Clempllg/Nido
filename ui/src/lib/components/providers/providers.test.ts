@@ -151,12 +151,12 @@ describe('ModelPicker provider switch', () => {
     return { onselect, onselectProvider, search, user: userEvent.setup() };
   }
 
-  it('shows the provider logo and name in the footer instead of "Get more models"', async () => {
+  it('shows the provider logo and name in the footer instead of "Get More Models"', async () => {
     await open();
     const button = await screen.findByRole('button', { name: /Provider: Nido/ });
     expect(button).toHaveTextContent('Nido');
     expect(button.querySelector('[data-logo="nido"]')).not.toBeNull();
-    expect(screen.queryByText('Get more models')).not.toBeInTheDocument();
+    expect(screen.queryByText('Get More Models')).not.toBeInTheDocument();
   });
 
   it('switches to Ollama, lists its models and selects one', async () => {
@@ -195,7 +195,7 @@ describe('ModelPicker provider switch', () => {
     await open(p.id, 'x');
     const error = await screen.findByTestId('provider-error');
     expect(error).toHaveTextContent('Far is not reachable.');
-    expect(within(error).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(within(error).getByRole('button', { name: 'Try Again' })).toBeInTheDocument();
   });
 
   it('uses safe DOM ids for models whose ids contain spaces, slashes and colons', async () => {
@@ -224,7 +224,7 @@ describe('ModelPicker provider switch', () => {
     await models.refresh();
     await open(null, '');
     expect(await screen.findByText('No models installed yet.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Get more models' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Get More Models' })).toBeInTheDocument();
   });
 
   it('has no axe violations with the provider menu open', async () => {
@@ -302,11 +302,11 @@ describe('chats on a provider', () => {
 });
 
 describe('Settings > Providers', () => {
-  it('puts "Add provider" at the top right of the section, level with the title', async () => {
+  it('puts "Add Provider" at the top right of the section, level with the title', async () => {
     const user = userEvent.setup();
     render(Host, { component: SettingsModal as unknown as Component<never> });
     ui.openSettings('providers');
-    const add = await screen.findByRole('button', { name: 'Add provider' });
+    const add = await screen.findByRole('button', { name: 'Add Provider' });
     const heading = screen.getByRole('heading', { level: 2, name: 'Providers' });
     // Same header row as the section title.
     expect(add.parentElement).toBe(heading.parentElement);
@@ -335,7 +335,7 @@ describe('Settings > Providers', () => {
     render(Host, { component: ProvidersSection });
     providers.openAdd();
     const form = await screen.findByTestId('provider-form');
-    await user.click(within(form).getByRole('radio', { name: 'OpenAI-compatible server' }));
+    await user.click(within(form).getByRole('radio', { name: 'OpenAI-Compatible Server' }));
     const address = within(form).getByLabelText(/Address/);
     expect(address).toHaveValue('http://127.0.0.1:1234');
     expect(within(form).queryByTestId('privacy-note')).not.toBeInTheDocument();
@@ -345,9 +345,9 @@ describe('Settings > Providers', () => {
       'sent over the network to 192.168.1.20:1234'
     );
     await user.type(within(form).getByLabelText(/API key/), 'sk-local');
-    await user.click(within(form).getByRole('button', { name: 'Test connection' }));
+    await user.click(within(form).getByRole('button', { name: 'Test Connection' }));
     expect(await within(form).findByText(/Connected in/)).toBeInTheDocument();
-    await user.click(within(form).getByRole('button', { name: 'Add provider' }));
+    await user.click(within(form).getByRole('button', { name: 'Add Provider' }));
     await until(() => providers.items.length === 1);
     expect(providers.items[0]).toMatchObject({
       kind: 'openai-compatible',
@@ -366,7 +366,7 @@ describe('Settings > Providers', () => {
     const address = within(form).getByLabelText(/Address/);
     await user.clear(address);
     await user.type(address, 'http://10.0.0.99:11434');
-    await user.click(within(form).getByRole('button', { name: 'Test connection' }));
+    await user.click(within(form).getByRole('button', { name: 'Test Connection' }));
     expect(await within(form).findByText('Could not connect.')).toBeInTheDocument();
   });
 
@@ -394,7 +394,7 @@ describe('Import existing models', () => {
   it('scans, lists source / quant / size / rating, imports the selection', async () => {
     const user = userEvent.setup();
     render(Host, { component: ProvidersSection });
-    await user.click(await screen.findByRole('button', { name: 'Scan for existing models' }));
+    await user.click(await screen.findByRole('button', { name: 'Scan for Existing Models' }));
     const list = await screen.findByRole('list', { name: 'Models found on this Mac' });
     const rows = within(list).getAllByRole('listitem');
     expect(rows).toHaveLength(4);
@@ -402,10 +402,10 @@ describe('Import existing models', () => {
     expect(llama).toHaveTextContent('Ollama');
     expect(llama).toHaveTextContent('Q4_K_M');
     expect(llama).toHaveTextContent('Good');
-    const importButton = screen.getByRole('button', { name: /^Import 0 models$/ });
+    const importButton = screen.getByRole('button', { name: /^Import 0 Models$/ });
     expect(importButton).toBeDisabled();
     await user.click(within(llama).getByRole('checkbox', { name: 'Select llama3.2:3b' }));
-    await user.click(screen.getByRole('button', { name: 'Import 1 model' }));
+    await user.click(screen.getByRole('button', { name: 'Import 1 Model' }));
     await until(() => models.items.some((m) => m.source === 'ollama'));
     const imported = models.items.find((m) => m.source === 'ollama')!;
     expect(imported.files[0]!.path).toBe('/Users/you/.ollama/models/blobs/sha256-aaa');

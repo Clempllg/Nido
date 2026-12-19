@@ -47,7 +47,7 @@ describe('About section', () => {
   it('opens the third-party notices', async () => {
     const user = userEvent.setup();
     render(Host, { component: AboutSection });
-    await user.click(screen.getByRole('button', { name: 'View notices' }));
+    await user.click(screen.getByRole('button', { name: 'View Notices' }));
     expect(await screen.findByTestId('notices-text')).toHaveTextContent('Third-party notices');
   });
 });
@@ -108,12 +108,12 @@ describe('Models section confirmations', () => {
     downloads.hasToken = true;
     const user = userEvent.setup();
     render(Host, { component: ModelsSection });
-    await user.click(screen.getByRole('button', { name: 'Remove token' }));
+    await user.click(screen.getByRole('button', { name: 'Remove Token' }));
     expect(save).not.toHaveBeenCalled();
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(save).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Remove token' }));
+    await user.click(screen.getByRole('button', { name: 'Remove Token' }));
     await user.click(
       within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' })
     );

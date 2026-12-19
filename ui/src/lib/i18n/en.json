@@ -11,7 +11,7 @@
   },
   "sidebar": {
     "label": "Sidebar",
-    "newChat": "New chat",
+    "newChat": "New Chat",
     "marketplace": "Marketplace",
     "settings": "Settings",
     "collapse": "Hide sidebar",
@@ -44,7 +44,7 @@
     "noChatsHint": "Start a conversation with a model installed on your Mac.",
     "loadError": "Chats could not be loaded.",
     "search": {
-      "open": "Search chats",
+      "open": "Search Chats",
       "label": "Search chats",
       "placeholder": "Search chats",
       "close": "Close search",
@@ -77,7 +77,7 @@
     "noModels": {
       "description": "Download a model from the Marketplace, or connect Ollama or LM Studio to use models you already have.",
       "cta": "Browse the Marketplace",
-      "connect": "Connect a provider"
+      "connect": "Connect a Provider"
     },
     "snippets": {
       "attach": "Attach source files",
@@ -99,9 +99,9 @@
       "removeDocument": "Remove document",
       "documentLimit": "Attach up to four documents per message.",
       "add": "Add files or a folder",
-      "addFiles": "Add files",
-      "attachFolder": "Add a folder as context",
-      "changeFolder": "Change the context folder",
+      "addFiles": "Add Files…",
+      "attachFolder": "Add Folder as Context…",
+      "changeFolder": "Change Context Folder…",
       "removeFolder": "Remove folder",
       "folderLabel": "Context folder · {name}",
       "folderFiles": {
@@ -185,7 +185,7 @@
     "exported": "Chat exported",
     "regenerate": "Regenerate",
     "regenerateMenu": "Regenerate with another model",
-    "regenerateNoModels": "No other model installed",
+    "regenerateNoModels": "No Other Model Installed",
     "actions": "Message actions",
     "responseComplete": "Response complete",
     "responseStopped": "Response stopped",
@@ -193,7 +193,7 @@
     "generating": "Generating a response",
     "loadFailed": {
       "title": "This chat could not be opened",
-      "retry": "Try again"
+      "retry": "Try Again"
     },
     "crash": {
       "title": "{model} stopped",
@@ -221,7 +221,7 @@
       "pick": "Best for this Mac",
       "pickLabel": "Best model for this Mac",
       "download": "Download",
-      "start": "Start chatting"
+      "start": "Start Chatting"
     }
   },
   "marketplace": {
@@ -246,7 +246,7 @@
       "installed": {
         "title": "Nothing installed yet",
         "description": "Models you download will show up here.",
-        "cta": "Browse recommended models"
+        "cta": "Browse Recommended Models"
       }
     },
     "offline": "Offline",
@@ -259,7 +259,7 @@
     },
     "recommended": {
       "format": {
-        "label": "Model format",
+        "label": "Model Format",
         "gguf": "GGUF",
         "mlx": "MLX"
       },
@@ -292,7 +292,7 @@
         "title": "No recommendations yet",
         "description": "Nothing fits this Mac from the curated list. Try searching in Explore."
       },
-      "explore": "Explore all models"
+      "explore": "Explore All Models"
     },
     "explore": {
       "searchLabel": "Search models",
@@ -301,31 +301,31 @@
       "filtersLabel": "Filters",
       "size": {
         "label": "Size",
-        "any": "Any size",
+        "any": "Any Size",
         "le3": "Up to 3B",
         "3to8": "3–8B",
         "8to15": "8–15B",
         "15to35": "15–35B",
-        "gt35": "35B and up"
+        "gt35": "35B and Up"
       },
       "task": {
         "label": "Task",
-        "all": "All tasks",
-        "text-generation": "Text generation",
-        "image-text-to-text": "Image + text"
+        "all": "All Tasks",
+        "text-generation": "Text Generation",
+        "image-text-to-text": "Image + Text"
       },
       "compat": {
         "label": "Compatibility",
-        "all": "All models",
+        "all": "All Models",
         "goodFair": "Good & Fair",
-        "good": "Good only"
+        "good": "Good Only"
       },
       "sort": {
-        "label": "Sort by",
-        "downloads": "Most downloaded",
+        "label": "Sort By",
+        "downloads": "Most Downloaded",
         "trending": "Trending",
-        "updated": "Recently updated",
-        "bestFit": "Best fit"
+        "updated": "Recently Updated",
+        "bestFit": "Best Fit"
       },
       "ratingMore": {
         "one": "Rating {count} more model…",
@@ -333,7 +333,7 @@
       },
       "loadingMore": "Loading more models…",
       "endOfResults": "End of results",
-      "loadMore": "Load more",
+      "loadMore": "Load More",
       "error": {
         "title": "Models could not be loaded"
       },
@@ -385,7 +385,7 @@
       "select": "Select {quant}",
       "noVariants": "This repository has no GGUF files Nido can use.",
       "download": "Download",
-      "gatedAction": "Requires access on Hugging Face",
+      "gatedAction": "Requires Access on Hugging Face",
       "gatedHint": "Accept the license on Hugging Face, then add a token in Settings → Models & Storage.",
       "readme": "README",
       "noReadme": "No README available.",
@@ -395,13 +395,13 @@
       "selected": "Selected",
       "selectShort": "Select",
       "installed": "Installed",
-      "openInChat": "Open in chat",
+      "openInChat": "Open in Chat",
       "gatedWithToken": "This model is gated. Make sure you accepted its license on Hugging Face.",
       "selectedQuant": "Selected {quant}",
       "downloadSize": "Download ({size})",
       "recommendedWhy": "Recommended is the highest quality that runs well on this Mac.",
       "higherQuality": "{quality} ({quant}) also fits, but it runs slower or leaves less memory free.",
-      "selectHigherQuality": "Choose it instead"
+      "selectHigherQuality": "Choose It Instead"
     },
     "installed": {
       "diskUsage": "{used} used by models · {free} free",
@@ -442,8 +442,8 @@
       "usedAt": "Used {time}",
       "selectModel": "Select {name}",
       "sort": {
-        "label": "Sort by",
-        "lastUsed": "Last used",
+        "label": "Sort By",
+        "lastUsed": "Last Used",
         "size": "Size",
         "name": "Name"
       },
@@ -453,7 +453,7 @@
           "other": "{count} models selected"
         },
         "delete": "Delete…",
-        "clear": "Clear selection"
+        "clear": "Clear Selection"
       },
       "batchConfirm": {
         "title": {
@@ -495,8 +495,8 @@
       },
       "newChatModel": "New chats use",
       "newChatModelOptions": {
-        "lastUsed": "Last used model",
-        "default": "Default model"
+        "lastUsed": "Last Used Model",
+        "default": "Default Model"
       },
       "continueGenerationInBackground": "Continue generation in background",
       "continueGenerationInBackgroundHint": "Keep generating when you leave a chat.",
@@ -560,7 +560,7 @@
       "bandwidthValue": "~{value} GB/s",
       "macos": "macOS",
       "explanation": "Nido rates models against the memory macOS lets the GPU use (Metal's recommended working set), not the full amount of RAM. Ratings shown in the Marketplace use this stable figure.",
-      "rescan": "Re-scan hardware",
+      "rescan": "Rescan Hardware",
       "rescanning": "Scanning…",
       "rescanned": "Hardware re-scanned",
       "error": "Hardware could not be detected."
@@ -573,9 +573,9 @@
       "githubLink": "Open on GitHub",
       "llama": "llama.cpp version",
       "logs": "Logs",
-      "openLogs": "Open logs folder",
+      "openLogs": "Open Logs Folder",
       "notices": "Third-party notices",
-      "viewNotices": "View notices",
+      "viewNotices": "View Notices",
       "noticesDescription": "Licenses of the software bundled with Nido.",
       "noticesLoading": "Loading notices…",
       "noticesError": "The notices could not be loaded."
@@ -587,7 +587,7 @@
       "disk": "Disk usage",
       "diskValue": "{used} used by models · {free} free",
       "cleanup": "Clean up incomplete downloads",
-      "cleanupAction": "Clean up",
+      "cleanupAction": "Clean Up",
       "diskIncomplete": "{size} in incomplete downloads",
       "diskUnknown": "Not measured yet",
       "cleanupDone": "Freed {size}.",
@@ -595,12 +595,12 @@
       "cleanupConfirm": {
         "title": "Clean up incomplete downloads?",
         "description": "Partial files of cancelled or interrupted downloads ({size}) will be deleted from the models folder. Downloads in progress are not affected.",
-        "confirm": "Clean up"
+        "confirm": "Clean Up"
       },
       "changeConfirm": {
         "title": "Change the models folder?",
         "description": "New downloads will be saved in the folder you choose. Models in the current folder are not moved or deleted.",
-        "confirm": "Choose folder…"
+        "confirm": "Choose Folder…"
       }
     },
     "engine": {
@@ -626,8 +626,8 @@
       "concurrent": "Concurrent downloads",
       "token": "Hugging Face token",
       "tokenHint": "Use a fine-grained read-only token. It is stored in the macOS Keychain, never in a file. Hugging Face account egress allowances may limit downloads.",
-      "addToken": "Add token",
-      "removeToken": "Remove token",
+      "addToken": "Add Token",
+      "removeToken": "Remove Token",
       "tokenSaved": "A token is stored in your Keychain.",
       "tokenPlaceholder": "hf_…",
       "tokenInputLabel": "Hugging Face access token",
@@ -642,7 +642,7 @@
       "concurrentHint": "How many models download at the same time."
     },
     "providers": {
-      "add": "Add provider",
+      "add": "Add Provider",
       "intro": "Use models that already run on this Mac or on your network. A chat with a provider is answered by that server, not by Nido's own engine.",
       "configured": "Your providers",
       "none": "No provider connected yet.",
@@ -651,7 +651,7 @@
       "detectedHint": "Servers answering on the default ports of Ollama (11434) and LM Studio (1234).",
       "detecting": "Looking for local servers…",
       "detectedNone": "No Ollama or LM Studio server found on the default ports.",
-      "detectAgain": "Look again",
+      "detectAgain": "Look Again",
       "detectedAdd": "Add",
       "detectedAdded": "Added",
       "detectedOffline": "Not running",
@@ -668,7 +668,7 @@
       },
       "kind": {
         "ollama": "Ollama",
-        "openai-compatible": "OpenAI-compatible server"
+        "openai-compatible": "OpenAI-Compatible Server"
       },
       "kindHint": {
         "ollama": "Ollama's own server (port 11434 by default).",
@@ -690,9 +690,9 @@
         "clearKey": "Remove the stored key",
         "enabled": "Enabled",
         "save": "Save",
-        "saveAdd": "Add provider",
+        "saveAdd": "Add Provider",
         "cancel": "Cancel",
-        "test": "Test connection",
+        "test": "Test Connection",
         "testing": "Testing…",
         "testOk": "Connected in {ms} ms.",
         "testOkVersion": "Connected in {ms} ms. Server version {version}.",
@@ -718,10 +718,10 @@
       "import": {
         "title": "Existing models on this Mac",
         "description": "Use model files you already have without copying or downloading them. They run with Nido's own engine. Nido only lists them: removing one from Nido never deletes its file.",
-        "scan": "Scan for existing models",
+        "scan": "Scan for Existing Models",
         "scanning": "Scanning…",
-        "scanAgain": "Scan again",
-        "chooseFolder": "Choose a folder…",
+        "scanAgain": "Scan Again",
+        "chooseFolder": "Choose a Folder…",
         "foundCount": {
           "one": "{count} model found",
           "other": "{count} models found"
@@ -736,8 +736,8 @@
         "selectAll": "Select all",
         "alreadyImported": "Imported",
         "importSelected": {
-          "one": "Import {count} model",
-          "other": "Import {count} models"
+          "one": "Import {count} Model",
+          "other": "Import {count} Models"
         },
         "importing": "Importing…",
         "imported": {
@@ -844,7 +844,7 @@
     "cancelConfirm": {
       "title": "Cancel the download of {name}?",
       "description": "The part already downloaded ({size}) will be deleted.",
-      "confirm": "Discard download"
+      "confirm": "Discard Download"
     },
     "dismiss": "Dismiss",
     "retry": "Retry",
@@ -864,14 +864,14 @@
     "installed": "Installed",
     "empty": "No installed model matches your search.",
     "wontFit": "Won't fit now",
-    "more": "Get more models",
+    "more": "Get More Models",
     "marketplace": "Marketplace",
     "unload": "Unload model",
     "loading": "Loading {model}",
     "confirm": {
       "title": "Load {name} anyway?",
       "description": "This model is not expected to fit in your Mac's memory right now. Loading it may slow your Mac down or fail.",
-      "confirm": "Load anyway"
+      "confirm": "Load Anyway"
     },
     "thinking": "Thinking",
     "thinkingHint": "Let the model reason before it answers",
@@ -885,11 +885,11 @@
     "nidoName": "Nido",
     "managed": "Runs in {name}. The server decides how much memory it uses.",
     "addProvider": "Add a provider…",
-    "manageProviders": "Manage providers",
+    "manageProviders": "Manage Providers",
     "providerLoading": "Loading models from {name}…",
     "providerOffline": "{name} is not reachable.",
     "providerOfflineHint": "Check that the server is running, or its address in Settings.",
-    "providerRetry": "Try again",
+    "providerRetry": "Try Again",
     "providerNoModels": "{name} has no model yet.",
     "providerNoModelsHint": "Add a model in {name}, then try again.",
     "providerDenied": "{name} rejected the API key.",
@@ -910,8 +910,8 @@
       "custom": "Custom"
     },
     "scope": "Apply to",
-    "scopeChat": "This chat",
-    "scopeModel": "Default for this model",
+    "scopeChat": "This Chat",
+    "scopeModel": "Default for This Model",
     "instructions": "Instructions",
     "systemPrompt": "System prompt",
     "systemPromptPlaceholder": "Optional instructions the model follows in every reply",
@@ -951,9 +951,9 @@
     "instant": "Applies instantly",
     "thinking": "Thinking",
     "thinkingHint": "Let the model reason before it answers (models that support it)",
-    "saveDefault": "Save as default for this model",
+    "saveDefault": "Save as Default for This Model",
     "savedDefault": "Saved as the default for {model}",
-    "seedClear": "Clear seed",
+    "seedClear": "Clear Seed",
     "externalNotice": "{provider} decides how the model is loaded, so context length and GPU settings are managed there. Sampling options and the system prompt still apply (some servers ignore top-k, min-p or repeat penalty).",
     "instantNote": "Changes apply to the next reply. Memory settings reload the model."
   },

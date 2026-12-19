@@ -10,7 +10,7 @@ describe('Sidebar layout', () => {
     const nav = screen.getByRole('navigation');
     const position = (el: Element) => [...nav.querySelectorAll('*')].indexOf(el as HTMLElement);
 
-    const newChat = screen.getByRole('link', { name: /New chat/ });
+    const newChat = screen.getByRole('link', { name: /New Chat/ });
     const marketplace = screen.getByRole('link', { name: /Marketplace/ });
     const settings = screen.getByRole('button', { name: /Settings/ });
     const chatList = nav.querySelector('.overflow-y-auto')!;

@@ -56,7 +56,7 @@ describe('DownloadRow', () => {
     expect(cancel).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Cancel download' }));
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Discard download' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Discard Download' }));
     expect(cancel).toHaveBeenCalledWith('j1');
     view.unmount();
     row({ ...base, state: { kind: 'paused', downloaded: 1, total: 2 } });

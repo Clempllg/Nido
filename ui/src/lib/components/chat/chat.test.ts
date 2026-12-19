@@ -220,7 +220,7 @@ describe('ModelPicker', () => {
     await user.click(await screen.findByRole('option', { name: /Gamma/, hidden: true }));
     expect(onselect).not.toHaveBeenCalled();
     expect(await screen.findByText('Load Gamma anyway?')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Load anyway' }));
+    await user.click(screen.getByRole('button', { name: 'Load Anyway' }));
     expect(onselect).toHaveBeenCalledWith('c/Gamma:Q4_K_M');
   });
 });
