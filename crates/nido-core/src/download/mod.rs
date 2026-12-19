@@ -531,13 +531,13 @@ impl Inner {
 
     /// Removes a job; `delete_files` also deletes its partial files.
     async fn remove(&self, id: &JobId, delete_files: bool) -> Result<(), DownloadError> {
-        let entry = self.jobs().remove(id);
-        if let Some(entry) = entry {
-            if delete_files {
-                let dir = job_dir(&entry.models_dir, id);
-                let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(dir)).await;
-            }
+        // Delete the files before the job leaves the list: once a job is gone from `list()`,
+        // its partial files are gone too.
+        let dir = self.jobs().get(id).map(|e| job_dir(&e.models_dir, id));
+        if let (true, Some(dir)) = (delete_files, dir) {
+            let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(dir)).await;
         }
+        self.jobs().remove(id);
         let key = id.clone();
         self.blocking(move |db| Ok(downloads_repo::delete(db, &key)?))
             .await?;
