@@ -127,7 +127,6 @@ jobs:
           $process = Start-Process $installer -ArgumentList '--root', $sdk, '--accept-licenses', '--default-answer', '--confirm-command', 'install' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Vulkan SDK installer failed: $($process.ExitCode)" }
           if (-not (Test-Path "$sdk/Bin/glslc.exe")) { throw 'Vulkan SDK did not install glslc' }
-          "CMAKE_PREFIX_PATH=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "VULKAN_SDK=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "$sdk/Bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Build and verify the pinned sidecar
