@@ -102,7 +102,8 @@ mod tests {
 
     #[test]
     fn absolute_and_absent_folders_pass() {
-        let absolute = json!({"models": {"directory": "/tmp/x"}});
+        let dir = std::env::temp_dir().join("nido-test-models");
+        let absolute = json!({"models": {"directory": dir}});
         let absent = json!({"general": {}});
         assert!(models_dir_in_patch(&absolute).unwrap().is_some());
         assert!(models_dir_in_patch(&absent).unwrap().is_none());

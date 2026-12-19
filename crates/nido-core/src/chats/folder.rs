@@ -323,6 +323,7 @@ mod tests {
         assert_eq!(docs[0].sections[0].text, "second version");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn symbolic_links_are_not_followed() {
         let dir = tempfile::tempdir().unwrap();
