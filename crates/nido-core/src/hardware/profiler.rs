@@ -1,7 +1,5 @@
 //! `system_profiler -json` parsing. The command is slow (~0.5-1 s): run it on a blocking thread.
 
-use std::process::Command;
-
 use serde_json::Value;
 
 use super::HardwareError;
@@ -16,8 +14,9 @@ pub struct ProfilerInfo {
 }
 
 /// Runs `system_profiler SPHardwareDataType SPDisplaysDataType -json` and parses the output.
+#[cfg(target_os = "macos")]
 pub fn run_profiler() -> Result<ProfilerInfo, HardwareError> {
-    let output = Command::new("/usr/sbin/system_profiler")
+    let output = std::process::Command::new("/usr/sbin/system_profiler")
         .args(["SPHardwareDataType", "SPDisplaysDataType", "-json"])
         .output()
         .map_err(|e| HardwareError::Command {
