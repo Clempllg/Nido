@@ -4,6 +4,7 @@
 //! blocking thread: use [`HardwareService`], which does so and caches the result.
 
 mod chip_table;
+#[cfg(target_os = "macos")]
 mod metal;
 mod profiler;
 mod sysctl;
