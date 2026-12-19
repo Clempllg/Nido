@@ -586,6 +586,7 @@ mod tests {
         let env = EstimateEnv {
             budget_bytes: 8 << 30,
             bandwidth_gbps: Some(100.0),
+            discrete: None,
         };
         let rated = svc.list(Some(env), 8192).await.unwrap();
         assert!(rated[0].rating.is_some());
@@ -602,6 +603,7 @@ mod tests {
         let roomy = EstimateEnv {
             budget_bytes: 8 << 30,
             bandwidth_gbps: Some(100.0),
+            discrete: None,
         };
         let tight = EstimateEnv {
             budget_bytes: 1,

@@ -38,6 +38,11 @@ tokensPerSecond: number | null,
  */
 rating: Rating, 
 /**
+ * Number of model layers estimated to fit in dedicated GPU memory.
+ * Absent for unified-memory and CPU-only systems.
+ */
+gpuLayers: number | null,
+/**
  * True when the metadata was guessed.
  */
 isApproximate: boolean, 

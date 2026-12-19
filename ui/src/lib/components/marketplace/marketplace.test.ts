@@ -73,6 +73,8 @@ describe('ModelCard', () => {
           memoryRatio: 0.3,
           tokensPerSecond: 27.6,
           rating: 'good',
+
+          gpuLayers: null,
           isApproximate: false,
           contextLength: 8192
         }
@@ -127,6 +129,8 @@ describe('ModelCard', () => {
           memoryRatio: 0.3,
           tokensPerSecond: 20,
           rating: 'good',
+
+          gpuLayers: null,
           isApproximate: true,
           contextLength: 8192
         }
@@ -164,6 +168,8 @@ describe('VariantTable', () => {
       memoryRatio: 0.5,
       tokensPerSecond: quant === 'Q8_0' ? 11 : 19,
       rating,
+
+      gpuLayers: null,
       isApproximate: false,
       contextLength: 8192
     }

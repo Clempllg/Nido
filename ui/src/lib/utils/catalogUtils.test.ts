@@ -18,6 +18,8 @@ function rating(value: 'good' | 'fair' | 'poor' | 'wontFit', tps: number | null 
       memoryRatio: 0.3,
       tokensPerSecond: tps,
       rating: value,
+
+      gpuLayers: null,
       isApproximate: false,
       contextLength: 8192
     }

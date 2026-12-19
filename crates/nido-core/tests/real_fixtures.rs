@@ -71,6 +71,7 @@ fn real_estimate_end_to_end() {
     let env = EstimateEnv {
         budget_bytes: 8 * GIB,
         bandwidth_gbps: Some(100.0),
+        discrete: None,
     };
     let q4 = groups
         .iter()
