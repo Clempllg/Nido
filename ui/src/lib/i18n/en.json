@@ -9,6 +9,13 @@
     "loading": "Loading…",
     "unknown": "Unknown"
   },
+  "shortcut": {
+    "control": "Ctrl",
+    "alt": "Alt",
+    "shift": "Shift",
+    "backspace": "Backspace",
+    "escape": "Esc"
+  },
   "sidebar": {
     "label": "Sidebar",
     "newChat": "New Chat",

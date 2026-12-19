@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { cn } from './cn';
 import { formatBytes, formatMemory } from './format';
 import { chatGroupFor, groupChats } from './groupChats';
@@ -95,6 +95,20 @@ describe('keyboard shortcuts', () => {
     expect(findShortcut(key({ key: 'n', ctrlKey: true }), true, false)).toBeNull();
     expect(formatShortcut(shortcuts.marketplace[0], false)).toBe('Ctrl+Shift+M');
     expect(formatShortcut(shortcuts.toggleSidebar[0], false)).toBe('Ctrl+S');
+    expect(formatShortcut(shortcuts.deleteChat[0], false)).toBe('Ctrl+Shift+Backspace');
+  });
+
+  it.each([
+    { platform: 'MacIntel', modifiers: { metaKey: true }, label: '⌘N' },
+    { platform: 'Win32', modifiers: { ctrlKey: true }, label: 'Ctrl+N' }
+  ])('uses the detected $platform shortcuts by default', ({ platform, modifiers, label }) => {
+    const detected = vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+    try {
+      expect(findShortcut(key({ key: 'n', ...modifiers }), false)).toBe('newChat');
+      expect(formatShortcut(shortcuts.newChat[0])).toBe(label);
+    } finally {
+      detected.mockRestore();
+    }
   });
 
   it('formats glyphs', () => {

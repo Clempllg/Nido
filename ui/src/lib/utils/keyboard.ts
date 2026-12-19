@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/t';
 import { isMacPlatform } from './platform';
 
 /** Keyboard shortcut helpers (SPEC 6.11). */
@@ -90,22 +91,21 @@ export function findShortcut(
   return null;
 }
 
-const KEY_LABELS: Record<string, string> = {
-  backspace: '⌫',
-  escape: 'Esc',
-  ',': ',',
-  '.': '.',
-  '/': '/'
-};
-
-/** Formats a shortcut as macOS glyphs, e.g. `⇧⌘M`. */
+/** Formats a shortcut for the current platform, e.g. `⇧⌘M` or `Ctrl+Shift+M`. */
 export function formatShortcut(shortcut: Shortcut, mac = isMacPlatform()): string {
-  const key = KEY_LABELS[shortcut.key] ?? shortcut.key.toUpperCase();
+  const key =
+    shortcut.key === 'backspace'
+      ? mac
+        ? '⌫'
+        : t('shortcut.backspace')
+      : shortcut.key === 'escape'
+        ? t('shortcut.escape')
+        : shortcut.key.toUpperCase();
   if (!mac) {
     return [
-      shortcut.meta || shortcut.ctrl ? 'Ctrl' : '',
-      shortcut.alt ? 'Alt' : '',
-      shortcut.shift ? 'Shift' : '',
+      shortcut.meta || shortcut.ctrl ? t('shortcut.control') : '',
+      shortcut.alt ? t('shortcut.alt') : '',
+      shortcut.shift ? t('shortcut.shift') : '',
       key
     ]
       .filter(Boolean)
