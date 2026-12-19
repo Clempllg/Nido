@@ -6,6 +6,7 @@
   import { hardware } from '#lib/stores/hardware.svelte';
   import { ui } from '#lib/stores/ui.svelte';
   import { formatBytes, formatMemory } from '#lib/utils/format';
+  import { memoryAmounts } from '#lib/utils/hardware';
   import { Button, ProgressRing, Skeleton } from '../../ui';
   import SettingRow from '../SettingRow.svelte';
 
@@ -16,6 +17,7 @@
   const rows = $derived.by(() => {
     const p = hardware.profile;
     if (!p) return [];
+    const memory = memoryAmounts(p.memoryTopology);
     return [
       [t('settings.hardware.machine'), p.machineName],
       [t('settings.hardware.model'), p.modelIdentifier],
@@ -28,15 +30,15 @@
         })
       ],
       [t('settings.hardware.gpu'), p.gpuCores === null ? t('common.unknown') : String(p.gpuCores)],
-      [t('settings.hardware.memory'), formatMemory(p.totalMemoryBytes)],
-      [t('settings.hardware.usable'), formatBytes(p.gpuWorkingSetBytes)],
+      [t('settings.hardware.memory'), formatMemory(memory.total)],
+      [t('settings.hardware.usable'), formatBytes(memory.usable)],
       [
         t('settings.hardware.bandwidth'),
         p.memoryBandwidthGbps === null
           ? t('common.unknown')
           : t('settings.hardware.bandwidthValue', { value: p.memoryBandwidthGbps })
       ],
-      [t('settings.hardware.macos'), p.macosVersion]
+      [t('settings.hardware.os'), `${p.osName} ${p.osVersion}`.trim()]
     ] as [string, string][];
   });
 

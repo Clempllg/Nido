@@ -558,7 +558,7 @@
       "usable": "Usable for models",
       "bandwidth": "Memory bandwidth",
       "bandwidthValue": "~{value} GB/s",
-      "macos": "macOS",
+      "os": "Operating system",
       "explanation": "Nido rates models against the memory macOS lets the GPU use (Metal's recommended working set), not the full amount of RAM. Ratings shown in the Marketplace use this stable figure.",
       "rescan": "Rescan Hardware",
       "rescanning": "Scanning…",

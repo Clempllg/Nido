@@ -84,7 +84,7 @@ async fn cmd_hardware() -> Result<()> {
         p.machine_name, p.model_identifier
     );
     println!("Chip:               {}", p.chip_name);
-    match p.chip {
+    match nido_core::hardware::parse_chip_name(&p.chip_name) {
         Some(c) => println!(
             "  parsed:           generation {} / {:?}",
             c.generation, c.tier
@@ -99,20 +99,17 @@ async fn cmd_hardware() -> Result<()> {
         Some(n) => println!("GPU cores:          {n}"),
         None => println!("GPU cores:          unknown"),
     }
-    println!("macOS:              {}", p.macos_version);
+    println!("{:<20}{}", format!("{}:", p.os_name), p.os_version);
     match p.memory_bandwidth_gbps {
         Some(b) => println!("Memory bandwidth:   {b} GB/s"),
         None => println!("Memory bandwidth:   unknown (ratings use memory only)"),
     }
-    println!("Total memory:       {}", gib(p.total_memory_bytes));
-    println!(
-        "GPU working set:    {}  (usable budget)",
-        gib(p.gpu_working_set_bytes)
-    );
+    println!("Total memory:       {}", gib(p.total_memory_bytes()));
+    println!("Usable budget:      {}", gib(p.usable_bytes()));
     println!("Available now:      {}", gib(snap.available_bytes));
     println!("Used now:           {}", gib(snap.used_bytes));
     println!(
-        "Effective budget:   {}  (min(usable, available), no model loaded)",
+        "Effective budget:   {}  (no model loaded)",
         gib(p.effective_budget(&snap, 0))
     );
     Ok(())

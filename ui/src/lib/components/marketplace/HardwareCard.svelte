@@ -4,6 +4,7 @@
   import { t } from '#lib/i18n/t';
   import { hardware } from '#lib/stores/hardware.svelte';
   import { formatBytes, formatMemory } from '#lib/utils/format';
+  import { memoryAmounts } from '#lib/utils/hardware';
   import { Card, Skeleton } from '../ui';
 
   onMount(() => {
@@ -13,11 +14,12 @@
   const summary = $derived.by(() => {
     const p = hardware.profile;
     if (!p) return '';
+    const memory = memoryAmounts(p.memoryTopology);
     const params = {
       machine: p.machineName,
       chip: p.chipName,
-      memory: formatMemory(p.totalMemoryBytes),
-      usable: formatBytes(p.gpuWorkingSetBytes)
+      memory: formatMemory(memory.total),
+      usable: formatBytes(memory.usable)
     };
     return p.memoryBandwidthGbps === null
       ? t('marketplace.hardware.summaryNoBandwidth', params)

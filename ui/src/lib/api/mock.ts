@@ -78,14 +78,13 @@ const mockProfile: HardwareProfile = {
   machineName: 'MacBook Pro (browser preview)',
   modelIdentifier: 'Mac15,7',
   chipName: 'Apple M3 Pro',
-  chip: { generation: 3, tier: 'Pro' },
   cpuPerformanceCores: 6,
   cpuEfficiencyCores: 6,
   gpuCores: 18,
-  totalMemoryBytes: 18 * GIB,
-  gpuWorkingSetBytes: 13.5 * GIB,
+  memoryTopology: { kind: 'unified', totalBytes: 18 * GIB, usableBytes: 13.5 * GIB },
   memoryBandwidthGbps: 150,
-  macosVersion: '15.1'
+  osName: 'macOS',
+  osVersion: '15.1'
 };
 
 function readSettings(): Settings {
