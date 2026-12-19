@@ -115,20 +115,20 @@ describe('native menu commands', () => {
     expect(nav.goto).toHaveBeenCalledTimes(2);
   });
 
-  it('never double fires: inside Tauri each menu shortcut is left to the menu', () => {
+  it.each([true, false])('leaves native shortcuts to the menu (macOS: %s)', (mac) => {
     for (const id of Object.keys(shortcuts) as ShortcutId[]) {
       for (const s of shortcuts[id]) {
         const event = key({
           key: s.key,
-          metaKey: !!s.meta,
+          metaKey: mac && !!s.meta,
           shiftKey: !!s.shift,
-          ctrlKey: !!s.ctrl,
+          ctrlKey: !!(s.ctrl || (!mac && s.meta)),
           altKey: !!s.alt
         });
-        const native = findShortcut(event, true, true);
+        const native = findShortcut(event, true, mac);
         // Only Esc (no modifier, cannot be a menu accelerator) stays in JS.
         expect(native).toBe(s.meta || s.ctrl || s.alt ? null : id);
-        expect(findShortcut(event, false, true)).toBe(id);
+        expect(findShortcut(event, false, mac)).toBe(id);
       }
     }
   });
