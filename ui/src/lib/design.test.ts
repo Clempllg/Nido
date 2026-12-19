@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const root = join(__dirname, '..');
@@ -159,7 +159,7 @@ describe('coding conventions (CLAUDE.md)', () => {
 
   const files = walk(root).filter((f) => /\.(svelte|ts)$/.test(f) && !f.endsWith('.test.ts'));
   const svelteFiles = files.filter((f) => f.endsWith('.svelte'));
-  const inside = (f: string, dir: string) => f.includes(join('lib', dir) + '/');
+  const inside = (f: string, dir: string) => f.startsWith(join(root, 'lib', dir) + sep);
 
   it('only lib/motion imports svelte/transition', () => {
     const offenders = files.filter(

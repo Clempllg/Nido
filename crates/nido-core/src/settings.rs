@@ -539,7 +539,7 @@ mod tests {
     fn defaults_match_spec() {
         let d = defaults();
         assert_eq!(d.version, 1);
-        assert_eq!(d.models.directory, "/data/models");
+        assert_eq!(Path::new(&d.models.directory), Path::new("/data/models"));
         assert_eq!(d.engine.context_length, 8192);
         assert_eq!(d.engine.gpu_layers, GpuLayersSetting::All);
         assert_eq!(d.engine.threads, ThreadsSetting::Auto);
@@ -662,6 +662,6 @@ mod tests {
         assert_eq!(s.accessibility, AccessibilitySettings::default());
         // Out of range clamped; missing sections defaulted.
         assert_eq!(s.downloads.concurrent, 1);
-        assert_eq!(s.models.directory, "/data/models");
+        assert_eq!(Path::new(&s.models.directory), Path::new("/data/models"));
     }
 }

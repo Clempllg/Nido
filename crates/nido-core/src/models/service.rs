@@ -42,11 +42,19 @@ pub fn system_disk_space(path: &Path) -> Option<DiskSpace> {
     let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
     disks
         .iter()
-        .filter(|d| resolved.starts_with(d.mount_point()))
-        .max_by_key(|d| d.mount_point().as_os_str().len())
-        .map(|d| DiskSpace {
-            free: d.available_space(),
-            total: d.total_space(),
+        .filter_map(|disk| {
+            let mount = disk.mount_point();
+            // Windows canonical paths use a verbatim prefix, while sysinfo returns DOS paths.
+            #[cfg(windows)]
+            let mount = mount.canonicalize().ok()?;
+            resolved
+                .starts_with(mount.as_os_str())
+                .then_some((mount.as_os_str().len(), disk))
+        })
+        .max_by_key(|(len, _)| *len)
+        .map(|(_, disk)| DiskSpace {
+            free: disk.available_space(),
+            total: disk.total_space(),
         })
 }
 
@@ -653,8 +661,8 @@ mod tests {
         let record = svc.get(&id).await.unwrap();
         assert!(record.source.is_imported());
         assert_eq!(
-            record.files[0].path,
-            file.to_string_lossy(),
+            Path::new(&record.files[0].path),
+            file.as_path(),
             "registered in place"
         );
         assert_eq!(
