@@ -497,6 +497,7 @@ describe('ModelOptions (M6)', () => {
 
   it('can set and clear the seed', async () => {
     const { user } = await setup();
+    await user.click(screen.getByRole('button', { name: 'Sampling' }));
     const seed = screen.getByRole('spinbutton', { name: 'Seed' });
     await user.type(seed, '42');
     await user.tab();

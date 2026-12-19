@@ -254,6 +254,9 @@ describe('ModelOptions', () => {
     const user = await setup();
     await user.click(screen.getByRole('radio', { name: 'Creative' }));
     await waitFor(() => expect(chats.options?.preset).toBe('creative'));
+    // Presets hide the raw values behind the Sampling disclosure.
+    expect(screen.queryByRole('spinbutton', { name: 'Temperature' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Sampling' }));
     const temperature = screen.getByRole('spinbutton', { name: 'Temperature' });
     await user.clear(temperature);
     await user.type(temperature, '0.4');

@@ -265,7 +265,7 @@ describe('chats on a provider', () => {
     expect(screen.queryByText('Context length')).not.toBeInTheDocument();
     // Sampling options and the system prompt remain.
     expect(screen.getByRole('textbox', { name: 'System prompt' })).toBeInTheDocument();
-    expect(screen.getByText('Temperature')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sampling' })).toBeInTheDocument();
   });
 
   it('moving back to Nido clears the provider', async () => {
@@ -321,7 +321,7 @@ describe('Settings > Providers', () => {
     const detected = await screen.findByRole('list', { name: 'Detected on this Mac' });
     const ollama = await within(detected).findByText('Ollama');
     const row = ollama.closest('li')!;
-    await waitFor(() => expect(row).toHaveTextContent('Connected'));
+    await waitFor(() => expect(row).toHaveTextContent('Running'));
     expect(row).toHaveTextContent('3 models');
     expect(row).toHaveTextContent('http://127.0.0.1:11434');
     await user.click(within(row).getByRole('button', { name: 'Add Ollama' }));

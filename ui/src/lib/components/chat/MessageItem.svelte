@@ -185,7 +185,7 @@
     {/if}
     {#if message.promptTokenCount != null || message.generatedTokenCount != null}
       <ul
-        class="mt-1 flex flex-wrap gap-x-3 text-xs text-fg-secondary tabular-nums"
+        class="mt-1 flex flex-wrap gap-x-3 text-xs text-fg-secondary tabular-nums opacity-0 transition-opacity duration-(--dur-fast) ease-standard group-focus-within:opacity-100 group-hover:opacity-100"
         aria-label={t('chat.tokenUsage')}
       >
         {#if message.promptTokenCount != null}

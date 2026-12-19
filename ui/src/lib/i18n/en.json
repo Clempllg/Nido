@@ -617,11 +617,10 @@
       "threadsAuto": "Auto",
       "batchSize": "Batch size",
       "batchSizeDefault": "Default",
-      "estimateContext": "Context length used for estimates",
       "note": "Engine settings apply the next time a model is loaded.",
       "contextOptions": "{value} tokens",
       "gpuCount": "Layers",
-      "estimateContextHint": "Used for ratings and estimates in the Marketplace."
+      "contextLengthHint": "How much of the conversation a model keeps in mind. Marketplace ratings use it too."
     },
     "downloads": {
       "concurrent": "Concurrent downloads",
@@ -755,7 +754,8 @@
         "lmstudio": "LM Studio",
         "hf-cache": "Hugging Face cache",
         "custom": "Chosen folder"
-      }
+      },
+      "detectedRunning": "Running"
     }
   },
   "shortcuts": {
@@ -954,7 +954,8 @@
     "saveDefault": "Save as default for this model",
     "savedDefault": "Saved as the default for {model}",
     "seedClear": "Clear seed",
-    "externalNotice": "{provider} decides how the model is loaded, so context length and GPU settings are managed there. Sampling options and the system prompt still apply (some servers ignore top-k, min-p or repeat penalty)."
+    "externalNotice": "{provider} decides how the model is loaded, so context length and GPU settings are managed there. Sampling options and the system prompt still apply (some servers ignore top-k, min-p or repeat penalty).",
+    "instantNote": "Changes apply to the next reply. Memory settings reload the model."
   },
   "network": {
     "offline": "You are offline",

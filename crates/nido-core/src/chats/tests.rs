@@ -608,6 +608,22 @@ fn titles_are_truncated_to_fifty_characters() {
     assert_eq!(title_from(&"é".repeat(80)).chars().count(), 50);
 }
 
+#[test]
+fn long_titles_end_on_a_whole_word_with_an_ellipsis() {
+    let title = title_from("Explain how quantization affects model quality on a Mac, in detail");
+    assert_eq!(title, "Explain how quantization affects model quality on…");
+    assert!(title.chars().count() <= 50);
+    assert_eq!(
+        title_from("Short question, kept whole"),
+        "Short question, kept whole"
+    );
+    // A trailing comma before the cut is dropped.
+    assert_eq!(
+        title_from("Compare these two options carefully, then explain why one wins"),
+        "Compare these two options carefully, then explain…"
+    );
+}
+
 async fn chat_with_answer(f: &Fixture, text: &str) -> (String, String) {
     let chat = f
         .service

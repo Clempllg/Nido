@@ -376,10 +376,7 @@
       {:else}
         {#each entries as entry, i (entry.kind === 'model' ? entry.model.id : `${entry.kind}-${i}`)}
           {#if entry.kind === 'section'}
-            <li
-              role="presentation"
-              class="px-2 pt-2 pb-1 text-xs font-medium text-fg-secondary uppercase"
-            >
+            <li role="presentation" class="px-2 pt-2 pb-1 text-xs font-medium text-fg-secondary">
               {entry.label}
             </li>
           {:else if entry.kind === 'repo'}
