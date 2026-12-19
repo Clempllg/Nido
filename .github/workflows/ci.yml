@@ -140,6 +140,11 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Detect Windows hardware with the pinned sidecar
+        shell: pwsh
+        run: |
+          $env:NIDO_LLAMA_SERVER = (Resolve-Path 'src-tauri/binaries/llama-server-x86_64-pc-windows-msvc.exe').Path
+          cargo run --locked -p nido-cli -- hardware
       - run: pnpm tauri build --bundles nsis
       - name: Smoke test installed sidecar with a small model on CPU
         run: ./scripts/smoke-windows-sidecar.ps1

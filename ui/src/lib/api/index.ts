@@ -82,6 +82,7 @@ export type { ErrorCode } from './types/ErrorCode';
 export type { FolderSummary } from './types/FolderSummary';
 export type { Settings } from './types/Settings';
 export type { HardwareProfile } from './types/HardwareProfile';
+export type { GpuDevice } from './types/GpuDevice';
 export type { MemorySnapshot } from './types/MemorySnapshot';
 export type { AccentColor } from './types/AccentColor';
 export type { Density } from './types/Density';

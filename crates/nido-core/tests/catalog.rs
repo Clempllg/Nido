@@ -41,6 +41,7 @@ impl HardwareDetector for FakeMac {
             chip_name: "Apple Test".into(),
             cpu_performance_cores: 6,
             cpu_efficiency_cores: 6,
+            gpu_devices: Vec::new(),
             gpu_cores: Some(18),
             memory_topology: nido_core::hardware::MemoryTopology::Unified {
                 total_bytes: 18 * GIB,

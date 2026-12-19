@@ -26,6 +26,9 @@ ts-rs = "12.0.1"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-metal = "0.3.2"
 
+[target.'cfg(target_os = "windows")'.dependencies]
+vulkano = { version = "0.35.2", default-features = false }
+
 [dev-dependencies]
 tempfile = "3.27.0"
 tokio = { version = "1.53.4", features = ["rt-multi-thread"] }
