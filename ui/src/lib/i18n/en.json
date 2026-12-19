@@ -261,7 +261,9 @@
         "parameters": "{count} parameters",
         "open": "View on Hugging Face",
         "openModel": "View on Hugging Face: {model}",
-        "empty": "No MLX models found"
+        "empty": "No MLX models found",
+        "notRated": "Not rated for this Mac",
+        "notRatedHint": "Nido rates GGUF models only. MLX models run in a separate runtime."
       },
       "sections": {
         "bestForThisMac": "Best for this Mac",
@@ -768,11 +770,12 @@
     "fair": "Fair",
     "poor": "Poor",
     "wontFit": "Won't fit",
-    "estimateHint": "Estimated from the model size. Open the model for exact figures."
+    "estimateHint": "Estimated from the model size. Open the model for exact figures.",
+    "legend": "Ratings say how well each model runs on this Mac. ~ marks an estimate from the model size; open a model for exact figures."
   },
   "errors": {
     "DocumentUnreadable": "Choose a text-based PDF or a UTF-8 TXT, MD, CSV, TSV, JSON, or LOG file with readable text.",
-    "DocumentTooLarge": "Choose a file up to 10 MiB with at most 250 pages and 256 KiB of extracted text.",
+    "DocumentTooLarge": "This file is too large to read. Choose a file under 10 MB, or a shorter document (about 250 pages at most).",
     "DocumentsLocalOnly": "Use a Nido model for chats with local documents or a folder.",
     "FolderUnavailable": "The chat folder was moved or deleted. Choose it again or remove it.",
     "settingsLoad": "Settings could not be loaded. Defaults are in use.",
@@ -792,15 +795,15 @@
     "DownloadFailed": "The download failed. Check your connection and retry.",
     "LargeFileRejected": "The server rejected this large file. Try a split variant if available, or retry later.",
     "ModelLoadFailed": "The model could not be loaded. Try again, or pick another model.",
-    "OutOfMemory": "Not enough memory for this model. Try a smaller quantization like Q4_K_M or a shorter context.",
+    "OutOfMemory": "Not enough memory for this model. Choose a smaller variant (Balanced or lower) or a shorter context length.",
     "RuntimeCrashed": "The model stopped unexpectedly. Reload it to continue the conversation.",
     "GenerationFailed": "The response could not be generated. Try again.",
     "Database": "Nido could not read or write its data. Restart the app; if it persists, open the logs from Settings.",
     "Io": "A file operation failed. Check that the folder exists and is writable.",
     "Cancelled": "Cancelled.",
     "InvalidInput": "That value is not valid.",
-    "VisionUnavailable": "Load a compatible local vision model with its matching multimodal projector to send images in this chat.",
-    "Unknown": "Something went wrong.",
+    "VisionUnavailable": "This model cannot read images. Choose a Nido model that supports images to send pictures in this chat.",
+    "Unknown": "Something unexpected went wrong. Try again; if it keeps happening, open the logs from Settings.",
     "retryable": "Try again",
     "code": "Error code: {code}",
     "ProviderUnreachable": "Nido could not reach this provider. Check that the server is running and its address in Settings > Providers.",

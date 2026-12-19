@@ -35,6 +35,7 @@
     <div class="min-w-0 flex-1"><FiltersBar /></div>
     {#if network.offline || explore.stale}<OfflinePill />{/if}
   </div>
+  <p class="text-xs text-fg-secondary">{t('rating.legend')}</p>
 
   {#if explore.error && !explore.loading}
     <div role="alert" class="flex flex-col items-start gap-3 rounded-lg bg-surface p-4">

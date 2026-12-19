@@ -29,7 +29,7 @@ describe('errorMessage()', () => {
   });
   it('maps the OutOfMemory code to the actionable message from the spec', () => {
     expect(errorMessage({ code: 'OutOfMemory' })).toBe(
-      'Not enough memory for this model. Try a smaller quantization like Q4_K_M or a shorter context.'
+      'Not enough memory for this model. Choose a smaller variant (Balanced or lower) or a shorter context length.'
     );
   });
 
@@ -43,6 +43,8 @@ describe('errorMessage()', () => {
   });
 
   it('falls back to the generic message', () => {
-    expect(errorMessage({ code: 'Nope' as never })).toBe('Something went wrong.');
+    expect(errorMessage({ code: 'Nope' as never })).toBe(
+      'Something unexpected went wrong. Try again; if it keeps happening, open the logs from Settings.'
+    );
   });
 });

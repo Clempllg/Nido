@@ -494,9 +494,22 @@
               <span class="min-w-0 flex-1 truncate text-left">
                 {provider?.name ?? t('picker.nidoName')}
               </span>
-              <StatusDot
-                status={provider ? dotStatus(provider.status) : runtime.isReady ? 'ready' : 'idle'}
-              />
+              <span
+                class="inline-flex"
+                title={provider
+                  ? t(statusKey(provider.status))
+                  : runtime.isReady
+                    ? t('picker.nidoReady')
+                    : t('picker.nidoIdle')}
+              >
+                <StatusDot
+                  status={provider
+                    ? dotStatus(provider.status)
+                    : runtime.isReady
+                      ? 'ready'
+                      : 'idle'}
+                />
+              </span>
               <span class="sr-only">
                 {provider
                   ? t(statusKey(provider.status))

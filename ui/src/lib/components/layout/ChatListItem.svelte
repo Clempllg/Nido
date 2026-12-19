@@ -84,12 +84,22 @@
           <span aria-hidden="true" class="block w-[calc(2*var(--control-h-sm)+--spacing(1.5))]"
           ></span>
         {:else}
-          <StatusDot
-            status={activity}
-            tone="accent"
-            label={t('sidebar.chat.generating')}
-            class="size-3"
-          />
+          <!-- The title names the dot for pointer users; screen readers get the sr-only text. -->
+          <span
+            class="inline-flex"
+            title={activity === 'ready'
+              ? t('sidebar.chat.finished')
+              : activity === 'loading'
+                ? t('sidebar.chat.generating')
+                : undefined}
+          >
+            <StatusDot
+              status={activity}
+              tone="accent"
+              label={t('sidebar.chat.generating')}
+              class="size-3"
+            />
+          </span>
         {/if}
         {#if activity === 'ready'}<span class="sr-only">{t('sidebar.chat.finished')}</span>{/if}
       {/snippet}
