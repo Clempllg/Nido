@@ -1333,7 +1333,11 @@ async fn folder_files_reach_the_prompt_as_cited_sources() {
 
     let body = f.fake.script.requests.lock().unwrap()[0].clone();
     let content = body["messages"][0]["content"].as_str().unwrap();
-    assert!(content.contains("[maintenance/pump.md]\nThe pump needs fresh oil every week."));
+    let source = std::path::Path::new("maintenance").join("pump.md");
+    assert!(content.contains(&format!(
+        "[{}]\nThe pump needs fresh oil every week.",
+        source.display()
+    )));
     assert!(!content.contains("Lemon cake"), "unrelated files stay out");
     assert!(content.ends_with("How often does the pump need oil?"));
     let stored = f.service.get_chat(&chat.id).await.unwrap();

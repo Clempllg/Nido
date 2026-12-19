@@ -349,9 +349,11 @@ mod tests {
             cache.read("relative/dir").await.unwrap_err().code,
             ErrorCode::InvalidInput
         );
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
         assert_eq!(
             cache
-                .read("/nonexistent/nido-folder")
+                .read(missing.to_str().unwrap())
                 .await
                 .unwrap_err()
                 .code,

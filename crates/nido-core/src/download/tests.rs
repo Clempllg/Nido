@@ -449,7 +449,7 @@ async fn downloads_verifies_and_installs() {
     assert_eq!(installed.total_bytes, data.len() as u64);
     assert_eq!(installed.display_name, "tiny");
     assert_eq!(installed.metadata.architecture, "llama");
-    assert_eq!(installed.files[0].path, dest.to_string_lossy());
+    assert_eq!(Path::new(&installed.files[0].path), dest);
     assert!(installed.available);
     let reqs = server.body_requests();
     assert_eq!(reqs.len(), 1);
