@@ -26,8 +26,9 @@ vi.mock('#lib/markdown/chat', async (original) => {
  * are generous (CI machines vary); the point is to fail on an accidental O(n) render per token
  * or per row, not to benchmark.
  */
-/** Shared CI runners are several times slower than a Mac: scale wall-clock budgets there. */
-const budget = (ms: number) => ms * (process.env.CI ? 4 : 1);
+// Shared CI runners are slower than developer machines, particularly Windows with jsdom.
+const ciBudgetScale = process.platform === 'win32' ? 6 : 4;
+const budget = (ms: number) => ms * (process.env.CI ? ciBudgetScale : 1);
 // The default 5 s test timeout must stretch with the budgets.
 vi.setConfig({ testTimeout: budget(10_000) });
 const message = (i: number, over: Partial<UiMessage> = {}): UiMessage => ({
