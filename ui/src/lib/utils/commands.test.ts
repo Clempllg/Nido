@@ -125,10 +125,10 @@ describe('native menu commands', () => {
           ctrlKey: !!s.ctrl,
           altKey: !!s.alt
         });
-        const native = findShortcut(event, true);
+        const native = findShortcut(event, true, true);
         // Only Esc (no modifier, cannot be a menu accelerator) stays in JS.
         expect(native).toBe(s.meta || s.ctrl || s.alt ? null : id);
-        expect(findShortcut(event, false)).toBe(id);
+        expect(findShortcut(event, false, true)).toBe(id);
       }
     }
   });

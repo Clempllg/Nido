@@ -134,21 +134,29 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<(Menu<R>, MenuHand
     let item = |item_id: &'static str, label: &str, accel: Option<&str>| {
         MenuItem::with_id(app, item_id, label, is_enabled(item_id, &initial), accel)
     };
-    let settings = item(id::SETTINGS, "Settings…", Some("Cmd+,"))?;
-    let new_chat = item(id::NEW_CHAT, "New Chat", Some("Cmd+N"))?;
+    let settings = item(id::SETTINGS, "Settings…", Some("CmdOrCtrl+,"))?;
+    let new_chat = item(id::NEW_CHAT, "New Chat", Some("CmdOrCtrl+N"))?;
     let export_chat = item(id::EXPORT_CHAT, "Export Chat as Markdown…", None)?;
     let rename_chat = item(id::RENAME_CHAT, "Rename Chat…", None)?;
-    let delete_chat = item(id::DELETE_CHAT, "Delete Chat…", Some("Cmd+Shift+Backspace"))?;
-    let find = item(id::FIND, "Find in Chats…", Some("Cmd+F"))?;
-    let marketplace = item(id::MARKETPLACE, "Marketplace", Some("Cmd+Shift+M"))?;
+    let delete_chat = item(
+        id::DELETE_CHAT,
+        "Delete Chat…",
+        Some("CmdOrCtrl+Shift+Backspace"),
+    )?;
+    let find = item(id::FIND, "Find in Chats…", Some("CmdOrCtrl+F"))?;
+    let marketplace = item(id::MARKETPLACE, "Marketplace", Some("CmdOrCtrl+Shift+M"))?;
     let toggle_sidebar = item(
         id::TOGGLE_SIDEBAR,
         sidebar_label(&initial),
-        Some("Ctrl+Cmd+S"),
+        Some(if cfg!(target_os = "macos") {
+            "Ctrl+Cmd+S"
+        } else {
+            "CmdOrCtrl+S"
+        }),
     )?;
-    let stop = item(id::STOP_GENERATION, "Stop Generation", Some("Cmd+."))?;
+    let stop = item(id::STOP_GENERATION, "Stop Generation", Some("CmdOrCtrl+."))?;
     let regenerate = item(id::REGENERATE, "Regenerate Last Response", None)?;
-    let model_picker = item(id::MODEL_PICKER, "Model Picker…", Some("Cmd+/"))?;
+    let model_picker = item(id::MODEL_PICKER, "Model Picker…", Some("CmdOrCtrl+/"))?;
     let model_options = item(id::MODEL_OPTIONS, "Model Options…", None)?;
     let unload = item(id::UNLOAD_MODEL, "Unload Model", None)?;
     let add_files = item(id::ADD_FILES, "Add Files…", None)?;
