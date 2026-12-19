@@ -7,7 +7,6 @@
   import { ui } from '#lib/stores/ui.svelte';
   import { logoKind } from '#lib/utils/providers';
   import { Button, ConfirmDialog, EmptyState } from '../../ui';
-  import ConnectionStatus from '../../providers/ConnectionStatus.svelte';
   import ImportModels from '../../providers/ImportModels.svelte';
   import ProviderForm from '../../providers/ProviderForm.svelte';
   import ProviderLogo from '../../providers/ProviderLogo.svelte';
@@ -92,14 +91,20 @@
           <p class="text-sm font-semibold text-fg">{d.name}</p>
           <p class="text-xs text-fg-secondary">{d.baseUrl}</p>
         </div>
-        <div class="flex flex-col items-start gap-0.5">
-          <ConnectionStatus status={d.status} />
-          {#if d.status === 'connected' && d.modelCount !== null}
-            <span class="text-xs text-fg-secondary">
-              {t('settings.providers.models', { count: d.modelCount })}
+        <!-- A detected server that is not running is not an error: say it once, in gray. -->
+        {#if d.status === 'connected'}
+          <div class="flex flex-col items-start gap-0.5">
+            <span class="inline-flex items-center gap-1.5 text-xs text-fg">
+              <span class="size-1.5 rounded-full bg-good" aria-hidden="true"></span>
+              {t('settings.providers.detectedRunning')}
             </span>
-          {/if}
-        </div>
+            {#if d.modelCount !== null}
+              <span class="text-xs text-fg-secondary">
+                {t('settings.providers.models', { count: d.modelCount })}
+              </span>
+            {/if}
+          </div>
+        {/if}
         {#if d.alreadyAdded}
           <span class="w-16 text-right text-xs text-fg-secondary">
             {t('settings.providers.detectedAdded')}
@@ -107,7 +112,6 @@
         {:else if d.status === 'connected'}
           <Button
             size="sm"
-            variant="primary"
             disabled={adding === d.baseUrl}
             aria-label={`${t('settings.providers.detectedAdd')} ${d.name}`}
             onclick={() => addDetected(d)}
@@ -115,7 +119,8 @@
             {t('settings.providers.detectedAdd')}
           </Button>
         {:else}
-          <span class="w-16 text-right text-xs text-fg-secondary">
+          <span class="inline-flex items-center gap-1.5 text-xs text-fg-secondary">
+            <span class="size-1.5 rounded-full bg-wont" aria-hidden="true"></span>
             {t('settings.providers.detectedOffline')}
           </span>
         {/if}
@@ -162,6 +167,7 @@
   title={t('settings.providers.removeConfirm.title', { name: removing?.name ?? removingName })}
   description={t('settings.providers.removeConfirm.description')}
   confirmLabel={t('settings.providers.removeConfirm.confirm')}
+  destructive
   onconfirm={confirmRemove}
   oncancel={() => (removing = null)}
 />

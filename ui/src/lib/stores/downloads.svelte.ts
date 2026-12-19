@@ -1,3 +1,4 @@
+import { modelName } from '#lib/utils/format';
 import {
   cancelDownload,
   hasHfToken,
@@ -25,7 +26,7 @@ function unfinished(job: DownloadJob): boolean {
 }
 
 function displayName(job: DownloadJob): string {
-  return (job.repoId.split('/')[1] ?? job.repoId).replace(/-GGUF$/i, '');
+  return modelName(job.repoId.split('/')[1] ?? job.repoId);
 }
 
 class DownloadsStore {

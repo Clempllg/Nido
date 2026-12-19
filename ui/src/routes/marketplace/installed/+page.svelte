@@ -6,7 +6,14 @@
   import type { AppError, InstalledModel } from '#lib/api';
   import { errorMessage } from '#lib/i18n/errors';
   import { t } from '#lib/i18n/t';
-  import { Button, EmptyState, ProgressBar, Skeleton } from '#lib/components/ui';
+  import {
+    Button,
+    ConfirmDialog,
+    EmptyState,
+    ProgressBar,
+    Select,
+    Skeleton
+  } from '#lib/components/ui';
   import { DeleteModelDialog, InstalledRow } from '#lib/components/marketplace';
   import { chats } from '#lib/stores/chats.svelte';
   import { models } from '#lib/stores/models.svelte';
@@ -16,6 +23,50 @@
 
   let pending = $state<InstalledModel | null>(null);
   let deleting = $state(false);
+
+  type SortKey = 'lastUsed' | 'size' | 'name';
+  let sortBy = $state<SortKey>('lastUsed');
+  const sortOptions = (['lastUsed', 'size', 'name'] as const).map((value) => ({
+    value,
+    label: t(`marketplace.installed.sort.${value}`)
+  }));
+  const sorted = $derived(
+    [...models.items].sort((a, b) =>
+      sortBy === 'size'
+        ? b.totalBytes - a.totalBytes
+        : sortBy === 'name'
+          ? a.displayName.localeCompare(b.displayName)
+          : (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0)
+    )
+  );
+
+  // Batch delete: ids checked in the list (a loaded model cannot be checked).
+  let checked = $state<string[]>([]);
+  let confirmingBatch = $state(false);
+  const checkedModels = $derived(models.items.filter((m) => checked.includes(m.id)));
+  const checkedBytes = $derived(
+    checkedModels.filter((m) => m.source === 'nido').reduce((n, m) => n + m.totalBytes, 0)
+  );
+  function toggle(model: InstalledModel, on: boolean) {
+    checked = on ? [...checked, model.id] : checked.filter((id) => id !== model.id);
+  }
+  async function deleteChecked() {
+    deleting = true;
+    let done = 0;
+    try {
+      for (const model of checkedModels) {
+        await models.remove(model.id);
+        done++;
+      }
+      ui.toast(t('marketplace.installed.batchDeleted', { count: done }), 'success');
+    } catch (error) {
+      ui.toast(errorMessage(error as AppError), 'error');
+    } finally {
+      deleting = false;
+      confirmingBatch = false;
+      checked = checked.filter((id) => models.items.some((m) => m.id === id));
+    }
+  }
 
   onMount(() => {
     void models.refresh();
@@ -99,12 +150,34 @@
         <ProgressBar value={usedPercent} label={t('marketplace.installed.diskLabel')} />
       </section>
     {/if}
+    <div class="flex min-h-(--control-h) flex-wrap items-center gap-2">
+      {#if checked.length > 0}
+        <span class="text-sm text-fg" aria-live="polite">
+          {t('marketplace.installed.selection.count', { count: checked.length })}
+        </span>
+        <Button size="sm" variant="danger" onclick={() => (confirmingBatch = true)}>
+          {t('marketplace.installed.selection.delete')}
+        </Button>
+        <Button size="sm" variant="ghost" onclick={() => (checked = [])}>
+          {t('marketplace.installed.selection.clear')}
+        </Button>
+      {/if}
+      <Select
+        class="ml-auto w-40"
+        label={t('marketplace.installed.sort.label')}
+        options={sortOptions}
+        value={sortBy}
+        onValueChange={(v) => (sortBy = v as SortKey)}
+      />
+    </div>
     <ul aria-label={t('marketplace.installed.listLabel')} class="flex flex-col gap-2">
-      {#each models.items as model, i (model.id)}
+      {#each sorted as model, i (model.id)}
         <InstalledRow
           {model}
           index={i}
           loaded={runtime.activeModel === model.id}
+          checked={checked.includes(model.id)}
+          oncheck={toggle}
           onchat={chatWith}
           onreveal={reveal}
           ondelete={(m) => (pending = m)}
@@ -113,6 +186,19 @@
     </ul>
   {/if}
 </div>
+
+<ConfirmDialog
+  open={confirmingBatch}
+  title={t('marketplace.installed.batchConfirm.title', { count: checkedModels.length })}
+  description={t('marketplace.installed.batchConfirm.description', {
+    size: formatBytes(checkedBytes)
+  })}
+  confirmLabel={t('marketplace.installed.batchConfirm.confirm')}
+  destructive
+  busy={deleting}
+  onconfirm={deleteChecked}
+  oncancel={() => (confirmingBatch = false)}
+/>
 
 <DeleteModelDialog
   model={pending}

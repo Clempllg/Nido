@@ -83,7 +83,7 @@ describe('Explore page', () => {
   it('opens the detail panel store when a card is clicked', async () => {
     const user = userEvent.setup();
     render(Host, { component: ExplorePage });
-    await user.click(await screen.findByRole('button', { name: /Qwen3-8B-GGUF/ }));
+    await user.click(await screen.findByRole('button', { name: /^Qwen3-8B\b/ }));
     expect(modelDetail.open).toBe(true);
     expect(modelDetail.summary?.repoId).toBe('Qwen/Qwen3-8B-GGUF');
   });
@@ -105,13 +105,13 @@ describe('Recommended page', () => {
   it('switches between rated GGUF recommendations and MLX suggestions', async () => {
     const user = userEvent.setup();
     render(Host, { component: RecommendedPage });
-    const gguf = screen.getByRole('button', { name: 'GGUF' });
-    const mlx = screen.getByRole('button', { name: 'MLX' });
-    expect(gguf).toHaveAttribute('aria-pressed', 'true');
+    const gguf = screen.getByRole('radio', { name: 'GGUF' });
+    const mlx = screen.getByRole('radio', { name: 'MLX' });
+    expect(gguf).toHaveAttribute('aria-checked', 'true');
     await screen.findByRole('heading', { name: 'Best for this Mac' });
 
     await user.click(mlx);
-    expect(mlx).toHaveAttribute('aria-pressed', 'true');
+    expect(mlx).toHaveAttribute('aria-checked', 'true');
     const suggestions = await screen.findByRole('region', { name: 'Popular MLX models' });
     expect(within(suggestions).getByText(/require a separate MLX runtime/)).toBeInTheDocument();
     const link = await within(suggestions).findByRole('button', {
@@ -132,6 +132,8 @@ describe('Recommended page', () => {
     expect(
       within(suggestions).queryByText(/^~?(Good|Fair|Poor|Won't fit)$/)
     ).not.toBeInTheDocument();
+    // No fit rating for MLX, said plainly where the rating would be.
+    expect(within(suggestions).getAllByText('Not rated for this Mac').length).toBeGreaterThan(0);
     expect(screen.queryByRole('heading', { name: 'Best for this Mac' })).not.toBeInTheDocument();
     expect(modelDetail.open).toBe(false);
 

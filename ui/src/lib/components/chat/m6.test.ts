@@ -416,14 +416,14 @@ describe('Sidebar search', () => {
   it('opens on request, searches, and closes with Escape', async () => {
     const user = userEvent.setup();
     render(Host, { component: SidebarSearch });
-    await user.click(screen.getByRole('button', { name: /Search chats/ }));
+    await user.click(screen.getByRole('button', { name: /Search Chats/ }));
     const field = await screen.findByRole('searchbox', { name: 'Search chats' });
     await waitFor(() => expect(field).toHaveFocus());
     await user.type(field, 'q');
     expect(search.query).toBe('q');
     await user.keyboard('{Escape}');
     expect(search.open).toBe(false);
-    expect(screen.getByRole('button', { name: /Search chats/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Search Chats/ })).toBeInTheDocument();
   });
 
   it('lists results grouped by titles and messages, or an empty state', async () => {
@@ -497,11 +497,12 @@ describe('ModelOptions (M6)', () => {
 
   it('can set and clear the seed', async () => {
     const { user } = await setup();
+    await user.click(screen.getByRole('button', { name: 'Sampling' }));
     const seed = screen.getByRole('spinbutton', { name: 'Seed' });
     await user.type(seed, '42');
     await user.tab();
     await waitFor(() => expect(chats.options?.options.seed).toBe(42));
-    await user.click(await screen.findByRole('button', { name: 'Clear seed' }));
+    await user.click(await screen.findByRole('button', { name: 'Clear Seed' }));
     await waitFor(() => expect(chats.options?.options.seed).toBeNull());
   });
 
@@ -513,7 +514,7 @@ describe('ModelOptions (M6)', () => {
   it('saves the current values as the default for this model', async () => {
     const { user } = await setup();
     await chats.setOptions({ temperature: 0.2 });
-    await user.click(screen.getByRole('button', { name: 'Save as default for this model' }));
+    await user.click(screen.getByRole('button', { name: 'Save as Default for This Model' }));
     await waitFor(() =>
       expect(ui.toasts.at(-1)?.message).toMatch(/Saved as the default for Alpha/)
     );

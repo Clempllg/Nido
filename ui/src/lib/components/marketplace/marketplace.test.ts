@@ -79,11 +79,13 @@ describe('ModelCard', () => {
       }
     });
     expect(screen.getByText('Good')).toBeInTheDocument();
-    expect(screen.getByText('Q4_K_M')).toBeInTheDocument();
+    // Plain words lead; the quant code and t/s stay available.
+    expect(screen.getByText('Balanced')).toHaveAttribute('title', 'Best variant: Q4_K_M');
     expect(screen.getByText('28 t/s')).toBeInTheDocument();
+    expect(screen.getByText(/Fast/)).toBeInTheDocument();
     expect(screen.getByText('1M downloads')).toBeInTheDocument();
     expect(ratings.get(summary.repoId)).toBeUndefined();
-    await userEvent.setup().click(screen.getByRole('button', { name: /Qwen3-8B-GGUF/ }));
+    await userEvent.setup().click(screen.getByRole('button', { name: /Qwen3-8B/ }));
     expect(onopen).toHaveBeenCalledWith(summary);
   });
 
@@ -172,12 +174,15 @@ describe('VariantTable', () => {
       variants,
       estimates: [estimate('Q8_0', 'fair', false), estimate('Q4_K_M', 'good', true)],
       selected: 'Q4_K_M',
+      installed: ['Q4_K_M'],
       onselect: vi.fn()
     });
     const rows = screen.getAllByRole('row');
     expect(rows).toHaveLength(3); // header + 2
     const q4 = within(rows[2]!);
+    expect(q4.getByText('Q4_K_M')).toBeInTheDocument();
     expect(q4.getByText('Recommended')).toBeInTheDocument();
+    expect(q4.getByText('Installed')).toBeInTheDocument();
     expect(q4.getByText('4.4 GB')).toBeInTheDocument(); // size
     expect(q4.getByText('6.5 GB')).toBeInTheDocument(); // memory needed
     expect(q4.getByText('19 t/s')).toBeInTheDocument();
@@ -232,7 +237,7 @@ describe('ModelDetailPanel', () => {
     renderPanel();
     void modelDetail.show(await summaryOf('Qwen/Qwen3-8B-GGUF'));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: 'Qwen3-8B-GGUF' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Qwen3-8B' })).toBeInTheDocument();
     expect(await within(dialog).findByRole('table')).toBeInTheDocument();
     await waitFor(() =>
       expect(within(dialog).getAllByText(/^(Good|Fair|Poor|Won't fit)$/).length).toBeGreaterThan(3)
@@ -255,7 +260,16 @@ describe('ModelDetailPanel', () => {
     // Selecting another variant moves the gauge.
     await user.click(within(dialog).getByRole('button', { name: 'Select Q8_0' }));
     expect(modelDetail.selectedQuant).toBe('Q8_0');
-    expect(within(dialog).getByRole('button', { name: 'Download Q8_0' })).toBeInTheDocument();
+    // The button names the size; the plain quality and the exact code sit beside it.
+    expect(
+      within(dialog).getByRole('button', { name: /^Download \(.+ GB\)$/ })
+    ).toBeInTheDocument();
+    expect(within(dialog).getByTestId('download-action').textContent).toContain(
+      'Near-full quality · Q8_0'
+    );
+    // Rows lead with a plain quality and keep the code for experts.
+    expect(within(dialog).getAllByText('Q8_0').length).toBeGreaterThan(0);
+    expect(within(dialog).getByText(/highest quality that runs well/)).toBeInTheDocument();
   });
 
   it('renders the README as sanitized Markdown', async () => {
@@ -273,7 +287,7 @@ describe('ModelDetailPanel', () => {
     void modelDetail.show(await summaryOf('google/gemma-3-4b-it-qat-q4_0-gguf'));
     const dialog = await screen.findByRole('dialog');
     expect(
-      await within(dialog).findByRole('button', { name: 'Requires access on Hugging Face' })
+      await within(dialog).findByRole('button', { name: 'Requires Access on Hugging Face' })
     ).toBeInTheDocument();
     expect(within(dialog).getByText('Gated')).toBeInTheDocument();
     expect(within(dialog).getByText(/add a token in Settings/)).toBeInTheDocument();
@@ -330,14 +344,14 @@ describe('FiltersBar', () => {
   it('offers every sort order and updates compatibility', async () => {
     const user = userEvent.setup();
     render(Host, { component: FiltersBar });
-    await user.click(screen.getByRole('combobox', { name: 'Sort by' }));
+    await user.click(screen.getByRole('combobox', { name: 'Sort By' }));
     // The listbox is not exposed to the accessibility tree in jsdom, so find options by text.
-    for (const name of ['Most downloaded', 'Trending', 'Recently updated', 'Best fit']) {
+    for (const name of ['Most Downloaded', 'Trending', 'Recently Updated', 'Best Fit']) {
       expect(await screen.findByText(name, { selector: '[role=option] span' })).toBeInTheDocument();
     }
     await user.click(screen.getByText('Trending', { selector: '[role=option] span' }));
     expect(explore.sort).toBe('trending');
-    await user.click(screen.getByRole('radio', { name: 'Good only' }));
+    await user.click(screen.getByRole('radio', { name: 'Good Only' }));
     expect(explore.compat).toBe('good');
     await user.click(screen.getByRole('radio', { name: 'Good & Fair' }));
     expect(explore.compat).toBe('goodFair');

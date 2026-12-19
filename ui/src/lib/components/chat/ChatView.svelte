@@ -429,6 +429,7 @@
   title={t('chat.delete.title')}
   description={t('chat.delete.description', { title })}
   confirmLabel={t('chat.delete.confirm')}
+  destructive
   onconfirm={remove}
   oncancel={() => (confirmingDelete = false)}
 />

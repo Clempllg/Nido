@@ -90,3 +90,8 @@ export function formatRelativeTime(ms: number | null, now: number = Date.now()):
   }
   return null;
 }
+
+/** A repository name as people read it: without the `-GGUF` packaging suffix. */
+export function modelName(name: string): string {
+  return name.replace(/[-_]GGUF$/i, '');
+}

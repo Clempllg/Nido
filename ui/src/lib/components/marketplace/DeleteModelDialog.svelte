@@ -46,7 +46,7 @@
     </p>
     <div class="flex justify-end gap-2">
       <Button onclick={oncancel}>{t('common.cancel')}</Button>
-      <Button variant="primary" disabled={busy || !shown} onclick={() => shown && onconfirm(shown)}>
+      <Button variant="danger" disabled={busy || !shown} onclick={() => shown && onconfirm(shown)}>
         {imported
           ? t('marketplace.installed.removeConfirm.confirm')
           : t('marketplace.installed.confirm.confirm')}

@@ -10,7 +10,7 @@
   import { modelDetail } from '#lib/stores/modelDetail.svelte';
   import { recommendations } from '#lib/stores/recommendations.svelte';
   import { staggered } from '#lib/motion';
-  import { EmptyState, Button } from '#lib/components/ui';
+  import { EmptyState, Button, SegmentedControl } from '#lib/components/ui';
   import {
     GridSkeleton,
     HardwareCard,
@@ -35,17 +35,17 @@
 </script>
 
 <div class="mx-auto flex max-w-5xl flex-col gap-6 p-4">
-  <div role="group" aria-label={t('marketplace.recommended.format.label')} class="flex gap-2">
-    {#each formats as option (option)}
-      <Button
-        variant={format === option ? 'primary' : 'secondary'}
-        aria-pressed={format === option}
-        onclick={() => (format = option)}
-      >
-        {t(`marketplace.recommended.format.${option}`)}
-      </Button>
-    {/each}
-  </div>
+  <!-- A view switch, not an action: the segmented control, like every other filter. -->
+  <SegmentedControl
+    class="self-start"
+    label={t('marketplace.recommended.format.label')}
+    options={formats.map((value) => ({
+      value,
+      label: t(`marketplace.recommended.format.${value}`)
+    }))}
+    value={format}
+    onValueChange={(v) => (format = v as ModelFormat)}
+  />
 
   {#if format === 'gguf'}
     <div class="flex items-start gap-3">

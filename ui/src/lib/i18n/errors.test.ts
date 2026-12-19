@@ -46,7 +46,7 @@ describe('error messages (SPEC 9)', () => {
   });
 
   it('say what to do next for the failures users can fix', () => {
-    expect(errorMessage({ code: 'OutOfMemory' })).toMatch(/smaller quantization/);
+    expect(errorMessage({ code: 'OutOfMemory' })).toMatch(/smaller variant/);
     expect(errorMessage({ code: 'InsufficientDiskSpace' })).toMatch(
       /Free some space|models folder/
     );

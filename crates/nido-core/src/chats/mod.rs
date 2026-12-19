@@ -82,7 +82,19 @@ pub fn title_from(content: &str) -> String {
         return "Code snippet".into();
     }
     let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    collapsed.chars().take(TITLE_MAX_CHARS).collect()
+    if collapsed.chars().count() <= TITLE_MAX_CHARS {
+        return collapsed;
+    }
+    // Cut at the last word that fits (leaving room for the ellipsis) so a title never ends
+    // mid-word; a single word longer than the limit is cut where it must be.
+    let head: String = collapsed.chars().take(TITLE_MAX_CHARS - 1).collect();
+    let ends_on_word = collapsed.chars().nth(TITLE_MAX_CHARS - 1) == Some(' ');
+    let cut = match head.rfind(' ') {
+        _ if ends_on_word => head.as_str(),
+        Some(i) if i > 0 => &head[..i],
+        _ => head.as_str(),
+    };
+    format!("{}…", cut.trim_end_matches([',', ';', ':', '.', '-']))
 }
 
 impl ChatService {

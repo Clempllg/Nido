@@ -21,6 +21,17 @@ import type { ResolvedOptions } from './types/ResolvedOptions';
 import type { RuntimeState } from './types/RuntimeState';
 
 const STORAGE_KEY = 'nido.mock.chats';
+
+/** Mirrors `title_from` in nido-core: 50 characters at most, cut on a whole word with `…`. */
+function titleFrom(text: string): string {
+  const collapsed = text.trim().replace(/\s+/g, ' ');
+  const chars = [...collapsed];
+  if (chars.length <= 50) return collapsed;
+  const head = chars.slice(0, 49).join('');
+  const space = head.lastIndexOf(' ');
+  const cut = chars[49] === ' ' || space <= 0 ? head : head.slice(0, space);
+  return `${cut.replace(/[,;:.-]+$/, '')}…`;
+}
 const TESTING = import.meta.env.MODE === 'test';
 
 interface Store {
@@ -480,7 +491,7 @@ export async function mockSendMessage(
   if (!history.some((m) => m.role === 'user')) {
     chat.title = /^`{3,}[a-z]+ nido-snippet=/.test(text)
       ? 'Code snippet'
-      : text.replace(/\s+/g, ' ').slice(0, 50) || 'Image chat';
+      : titleFrom(text) || 'Image chat';
   }
   history.push({
     id: newId(),

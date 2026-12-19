@@ -38,6 +38,7 @@
     <h2 class="text-sm font-semibold text-fg">{t('marketplace.hardware.title')}</h2>
     {#if hardware.profile}
       <p class="text-sm text-fg-secondary" data-selectable>{summary}</p>
+      <p class="mt-1 text-xs text-fg-secondary">{t('rating.legend')}</p>
     {:else}
       <Skeleton class="mt-1 h-4 w-3/4" />
       <span class="sr-only">{t('marketplace.hardware.loading')}</span>

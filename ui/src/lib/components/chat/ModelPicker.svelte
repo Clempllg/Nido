@@ -376,10 +376,7 @@
       {:else}
         {#each entries as entry, i (entry.kind === 'model' ? entry.model.id : `${entry.kind}-${i}`)}
           {#if entry.kind === 'section'}
-            <li
-              role="presentation"
-              class="px-2 pt-2 pb-1 text-xs font-medium text-fg-secondary uppercase"
-            >
+            <li role="presentation" class="px-2 pt-2 pb-1 text-xs font-medium text-fg-secondary">
               {entry.label}
             </li>
           {:else if entry.kind === 'repo'}
@@ -494,9 +491,22 @@
               <span class="min-w-0 flex-1 truncate text-left">
                 {provider?.name ?? t('picker.nidoName')}
               </span>
-              <StatusDot
-                status={provider ? dotStatus(provider.status) : runtime.isReady ? 'ready' : 'idle'}
-              />
+              <span
+                class="inline-flex"
+                title={provider
+                  ? t(statusKey(provider.status))
+                  : runtime.isReady
+                    ? t('picker.nidoReady')
+                    : t('picker.nidoIdle')}
+              >
+                <StatusDot
+                  status={provider
+                    ? dotStatus(provider.status)
+                    : runtime.isReady
+                      ? 'ready'
+                      : 'idle'}
+                />
+              </span>
               <span class="sr-only">
                 {provider
                   ? t(statusKey(provider.status))

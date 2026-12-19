@@ -7,7 +7,7 @@
     type ModelSummary,
     type Page
   } from '#lib/api';
-  import { Button, EmptyState } from '#lib/components/ui';
+  import { Badge, Button, EmptyState } from '#lib/components/ui';
   import { GridSkeleton, OfflinePill } from '#lib/components/marketplace';
   import { errorMessage } from '#lib/i18n/errors';
   import { t } from '#lib/i18n/t';
@@ -68,6 +68,10 @@
               </p>
             {/if}
           </div>
+          <!-- Nido cannot rate MLX models for this Mac: say so where the rating would be. -->
+          <span title={t('marketplace.recommended.mlx.notRatedHint')}>
+            <Badge>{t('marketplace.recommended.mlx.notRated')}</Badge>
+          </span>
           <button
             type="button"
             aria-label={t('marketplace.recommended.mlx.openModel', { model: model.repoId })}

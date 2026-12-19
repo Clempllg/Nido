@@ -28,23 +28,23 @@ const notes = { path: '/Users/me/Notes', name: 'Notes', files: 12, skipped: 2 };
 async function openAddMenu() {
   await userEvent.click(screen.getByRole('button', { name: 'Add files or a folder' }));
   // The menu renders in a portal once open.
-  await screen.findByText('Add files');
+  await screen.findByText('Add Files…');
 }
 
 describe('composer + menu', () => {
   it('offers files and a folder from one + button', async () => {
     const { onpickfolder } = composer();
     await openAddMenu();
-    expect(screen.getByText('Add files')).toBeTruthy();
-    await userEvent.click(screen.getByText('Add a folder as context'));
+    expect(screen.getByText('Add Files…')).toBeTruthy();
+    await userEvent.click(screen.getByText('Add Folder as Context…'));
     expect(onpickfolder).toHaveBeenCalledOnce();
   });
 
   it('offers only files when folders are not allowed', async () => {
     composer({ allowFolder: false });
     await openAddMenu();
-    expect(screen.getByText('Add files')).toBeTruthy();
-    expect(screen.queryByText('Add a folder as context')).toBeNull();
+    expect(screen.getByText('Add Files…')).toBeTruthy();
+    expect(screen.queryByText('Add Folder as Context…')).toBeNull();
   });
 
   it('routes picked files like dropped ones', async () => {
@@ -63,7 +63,7 @@ describe('composer folder', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Remove folder' }));
     expect(onremovefolder).toHaveBeenCalledOnce();
     await openAddMenu();
-    expect(screen.getByText('Change the context folder')).toBeTruthy();
+    expect(screen.getByText('Change Context Folder…')).toBeTruthy();
   });
 
   it('explains a folder that was moved or deleted', () => {

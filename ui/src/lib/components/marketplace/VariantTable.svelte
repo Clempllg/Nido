@@ -4,6 +4,7 @@
   import { t } from '#lib/i18n/t';
   import { cn } from '#lib/utils/cn';
   import { formatApprox, formatBytes, formatSpeed } from '#lib/utils/format';
+  import { quantQuality, speedFeel } from '#lib/utils/quant';
   import { Badge, Button, Skeleton } from '../ui';
   import RatingBadge from './RatingBadge.svelte';
 
@@ -13,10 +14,12 @@
     selected: Quant | null;
     /** True while the estimates are being recomputed (the old numbers stay, dimmed). */
     busy?: boolean;
+    /** Quants of this repository already on the Mac. */
+    installed?: Quant[];
     onselect: (quant: Quant) => void;
   }
 
-  let { variants, estimates, selected, busy = false, onselect }: Props = $props();
+  let { variants, estimates, selected, busy = false, installed = [], onselect }: Props = $props();
 
   const rows = $derived(
     variants.map((variant) => ({
@@ -37,20 +40,20 @@
   >
     <thead>
       <tr class="text-left text-xs text-fg-secondary">
-        <th scope="col" class="px-2 py-1.5 font-medium">{t('marketplace.detail.columns.quant')}</th>
-        <th scope="col" class="px-2 py-1.5 text-right font-medium">
+        <th scope="col" class="px-1 py-1.5 font-medium">{t('marketplace.detail.columns.quant')}</th>
+        <th scope="col" class="px-1 py-1.5 text-right font-medium">
           {t('marketplace.detail.columns.size')}
         </th>
-        <th scope="col" class="px-2 py-1.5 text-right font-medium">
+        <th scope="col" class="px-1 py-1.5 text-right font-medium">
           {t('marketplace.detail.columns.memory')}
         </th>
-        <th scope="col" class="px-2 py-1.5 text-right font-medium">
+        <th scope="col" class="px-1 py-1.5 text-right font-medium">
           {t('marketplace.detail.columns.speed')}
         </th>
-        <th scope="col" class="px-2 py-1.5 font-medium">
+        <th scope="col" class="px-1 py-1.5 font-medium">
           {t('marketplace.detail.columns.rating')}
         </th>
-        <th scope="col" class="px-2 py-1.5 text-right font-medium">
+        <th scope="col" class="px-1 py-1.5 text-right font-medium">
           {t('marketplace.detail.columns.action')}
         </th>
       </tr>
@@ -58,26 +61,35 @@
     <tbody>
       {#each rows as { variant, estimate } (variant.quant)}
         {@const isSelected = variant.quant === selected}
+        {@const quality = quantQuality(variant.quant)}
         <!-- Row clicks are a mouse convenience; the Select button in the row is the keyboard path. -->
         <tr
           aria-current={isSelected ? 'true' : undefined}
           onclick={() => onselect(variant.quant)}
           class={cn(
             'cursor-pointer border-t border-border transition-colors duration-(--dur-fast) ease-standard',
-            isSelected ? 'bg-accent-subtle' : 'hover:bg-surface'
+            isSelected ? 'bg-accent-subtle/60' : 'hover:bg-surface'
           )}
         >
-          <th scope="row" class="px-2 py-2 text-left font-medium text-fg">
-            <span class="inline-flex flex-wrap items-center gap-1.5">
-              {variant.quant}
+          <th scope="row" class="px-1 py-2 text-left font-medium whitespace-nowrap text-fg">
+            {#if quality}
+              {t(`quant.quality.${quality}`)}
+            {/if}
+            <div class="flex items-center gap-0.5">
+              <span class={quality ? 'font-mono text-xs font-normal text-fg-secondary' : undefined}>
+                {variant.quant}
+              </span>
               {#if estimate?.recommended}
-                <Badge tone="accent">{t('marketplace.detail.recommended')}</Badge>
+                <Badge tone="accent" size="sm">{t('marketplace.detail.recommended')}</Badge>
               {/if}
-            </span>
+              {#if installed.includes(variant.quant)}
+                <Badge tone="good" size="sm">{t('marketplace.detail.installed')}</Badge>
+              {/if}
+            </div>
           </th>
           <td
             class={cn(
-              'px-2 py-2 text-right whitespace-nowrap tabular-nums',
+              'px-1 py-2 text-right whitespace-nowrap tabular-nums',
               isSelected ? 'text-fg' : 'text-fg-secondary'
             )}
           >
@@ -90,7 +102,7 @@
           </td>
           <td
             class={cn(
-              'px-2 py-2 text-right whitespace-nowrap tabular-nums',
+              'px-1 py-2 text-right whitespace-nowrap tabular-nums',
               isSelected ? 'text-fg' : 'text-fg-secondary'
             )}
           >
@@ -105,19 +117,24 @@
           </td>
           <td
             class={cn(
-              'px-2 py-2 text-right whitespace-nowrap tabular-nums',
+              'px-1 py-2 text-right whitespace-nowrap tabular-nums',
               isSelected ? 'text-fg' : 'text-fg-secondary'
             )}
             title={estimate?.estimate.isApproximate ? t('rating.estimateHint') : undefined}
           >
             {#if estimate}
-              {formatSpeed(estimate.estimate.tokensPerSecond, estimate.estimate.isApproximate) ??
-                t('marketplace.detail.speedUnknown')}
+              {@const feel = speedFeel(estimate.estimate.tokensPerSecond)}
+              {feel ? t(`quant.speed.${feel}`) : t('marketplace.detail.speedUnknown')}
+              {#if feel}
+                <span class="block text-xs text-fg-secondary">
+                  {formatSpeed(estimate.estimate.tokensPerSecond, estimate.estimate.isApproximate)}
+                </span>
+              {/if}
             {:else}
               <Skeleton class="h-4 w-12" />
             {/if}
           </td>
-          <td class="px-2 py-2">
+          <td class="px-1 py-2">
             {#if estimate}
               <RatingBadge
                 rating={estimate.estimate.rating}
@@ -127,10 +144,11 @@
               <Skeleton class="h-5 w-16" />
             {/if}
           </td>
-          <td class="px-2 py-2 text-right">
+          <td class="px-1 py-2 text-right">
             <Button
               size="sm"
-              variant={isSelected ? 'primary' : 'ghost'}
+              variant="ghost"
+              class="aria-pressed:text-accent-text"
               aria-pressed={isSelected}
               aria-label={isSelected
                 ? t('marketplace.detail.selectedQuant', { quant: variant.quant })

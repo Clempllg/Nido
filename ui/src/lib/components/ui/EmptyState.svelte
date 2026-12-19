@@ -19,9 +19,8 @@
   class={cn('mx-auto flex max-w-sm flex-col items-center gap-3 px-6 py-12 text-center', className)}
 >
   {#if icon}
-    <div class="flex size-14 items-center justify-center rounded-xl bg-surface text-fg-secondary">
-      {@render icon()}
-    </div>
+    <!-- A plain glyph, as macOS empty states use, rather than an icon tile. -->
+    <div class="text-fg-secondary [&>svg]:size-8">{@render icon()}</div>
   {/if}
   <h2 class="text-lg font-semibold text-fg">{title}</h2>
   {#if description}

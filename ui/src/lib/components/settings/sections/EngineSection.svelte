@@ -27,12 +27,17 @@
 </script>
 
 <p class="mb-2 text-xs text-fg-secondary">{t('settings.engine.note')}</p>
-<SettingRow label={t('settings.engine.contextLength')}>
+<SettingRow
+  label={t('settings.engine.contextLength')}
+  hint={t('settings.engine.contextLengthHint')}
+>
   <Select
     label={t('settings.engine.contextLength')}
     value={String(e.contextLength)}
     options={contextOptions(e.contextLength)}
-    onValueChange={(v) => settings.update({ engine: { contextLength: Number(v) } })}
+    onValueChange={(v) =>
+      // One setting: Marketplace ratings and estimates use the context models load with.
+      settings.update({ engine: { contextLength: Number(v), estimateContextLength: Number(v) } })}
   />
 </SettingRow>
 <SettingRow label={t('settings.engine.gpuLayers')}>
@@ -95,16 +100,5 @@
     value={e.batchSize ?? ''}
     onchange={(ev) => settings.update({ engine: { batchSize: count(ev.currentTarget.value) } })}
     class="h-(--control-h-sm) w-28 rounded-md border border-border bg-bg px-2 text-sm text-fg tabular-nums placeholder:text-fg-secondary"
-  />
-</SettingRow>
-<SettingRow
-  label={t('settings.engine.estimateContext')}
-  hint={t('settings.engine.estimateContextHint')}
->
-  <Select
-    label={t('settings.engine.estimateContext')}
-    value={String(e.estimateContextLength)}
-    options={contextOptions(e.estimateContextLength)}
-    onValueChange={(v) => settings.update({ engine: { estimateContextLength: Number(v) } })}
   />
 </SettingRow>

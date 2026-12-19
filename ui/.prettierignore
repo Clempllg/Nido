@@ -3,3 +3,6 @@ build
 node_modules
 pnpm-lock.yaml
 src/lib/api/types
+
+# Impeccable critique snapshots (generated reports)
+.impeccable/

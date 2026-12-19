@@ -4,11 +4,12 @@
 
   interface Props {
     tone?: 'neutral' | 'accent' | 'good' | 'fair' | 'poor' | 'wont';
+    size?: 'sm' | 'md';
     class?: string;
     children?: Snippet;
   }
 
-  let { tone = 'neutral', class: className, children }: Props = $props();
+  let { tone = 'neutral', size = 'md', class: className, children }: Props = $props();
 
   const tones = {
     neutral: 'bg-surface text-fg-secondary ring-1 ring-border ring-inset',
@@ -22,7 +23,8 @@
 
 <span
   class={cn(
-    'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap',
+    'inline-flex items-center gap-1 rounded-full text-xs font-medium whitespace-nowrap',
+    size === 'sm' ? 'px-1' : 'px-2 py-0.5',
     'transition-colors duration-(--dur-base) ease-standard',
     tones[tone],
     className
