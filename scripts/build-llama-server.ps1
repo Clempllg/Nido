@@ -17,7 +17,7 @@ git -C $work fetch -q --depth 1 origin "refs/tags/${tag}:refs/tags/${tag}"
 if ($LASTEXITCODE) { throw 'git fetch failed' }
 git -C $work checkout -q --force "tags/$tag"
 if ($LASTEXITCODE) { throw 'git checkout failed' }
-cmake -S $work -B "$work/build" -A x64 -DBUILD_SHARED_LIBS=OFF -DGGML_VULKAN=ON -DGGML_NATIVE=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
+cmake -S $work -B "$work/build" -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_SHARED_LIBS=OFF -DGGML_VULKAN=ON -DGGML_NATIVE=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
 if ($LASTEXITCODE) { throw 'cmake configuration failed' }
 cmake --build "$work/build" --config Release --target llama-server --parallel
 if ($LASTEXITCODE) { throw 'llama-server build failed' }

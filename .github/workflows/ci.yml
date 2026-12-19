@@ -117,7 +117,7 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: humbletim/setup-vulkan-sdk@v1.2.1
+      - uses: humbletim/setup-vulkan-sdk@c25f41106918cde0bf347e6f201277392b3a9e9d # v1.2.1
         with:
           vulkan-query-version: latest
           vulkan-components: Vulkan-Headers, Vulkan-Loader, Glslang, SPIRV-Tools
@@ -134,6 +134,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build --bundles nsis
+      - name: Smoke test installed sidecar with a small model on CPU
+        run: ./scripts/smoke-windows-sidecar.ps1
 
   deny:
     runs-on: ubuntu-latest

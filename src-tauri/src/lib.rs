@@ -214,7 +214,11 @@ pub fn run() {
 fn sidecar_path(_app: &tauri::AppHandle) -> std::path::PathBuf {
     let in_tree = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("binaries")
-        .join("llama-server-aarch64-apple-darwin");
+        .join(if cfg!(windows) {
+            "llama-server-x86_64-pc-windows-msvc.exe"
+        } else {
+            "llama-server-aarch64-apple-darwin"
+        });
     resolve_sidecar(
         std::env::var_os("NIDO_LLAMA_SERVER").map(std::path::PathBuf::from),
         std::env::current_exe().ok().as_deref(),
@@ -234,7 +238,7 @@ fn resolve_sidecar(
     }
     let beside_exe = exe
         .and_then(std::path::Path::parent)
-        .map(|dir| dir.join("llama-server"));
+        .map(|dir| dir.join(format!("llama-server{}", std::env::consts::EXE_SUFFIX)));
     let usable = |p: &std::path::Path| p.metadata().map(|m| m.len() > 0).unwrap_or(false);
     if let Some(path) = beside_exe.as_ref().filter(|p| usable(p)) {
         return path.clone();
@@ -242,9 +246,9 @@ fn resolve_sidecar(
     if let Some(path) = in_tree.as_ref().filter(|p| usable(p)) {
         return path.clone();
     }
-    beside_exe
-        .or(in_tree)
-        .unwrap_or_else(|| std::path::PathBuf::from("llama-server"))
+    beside_exe.or(in_tree).unwrap_or_else(|| {
+        std::path::PathBuf::from(format!("llama-server{}", std::env::consts::EXE_SUFFIX))
+    })
 }
 
 /// Resolves when the process receives SIGTERM or SIGINT (Ctrl-C).
@@ -287,16 +291,17 @@ mod tests {
         let tree = dir.path().join("tree-llama");
         std::fs::write(&tree, b"binary").unwrap();
         // Release: no in-tree fallback, so the bundle location is reported even if absent.
+        let bundled = format!("llama-server{}", std::env::consts::EXE_SUFFIX);
         let release = super::resolve_sidecar(None, Some(&exe), None);
-        assert_eq!(release, dir.path().join("llama-server"));
+        assert_eq!(release, dir.path().join(&bundled));
         // Debug: the in-tree binary is used when nothing sits beside the executable.
         let debug = super::resolve_sidecar(None, Some(&exe), Some(tree.clone()));
         assert_eq!(debug, tree);
         // The bundled sidecar wins over the fallback, and the override wins over both.
-        std::fs::write(dir.path().join("llama-server"), b"bundled").unwrap();
+        std::fs::write(dir.path().join(&bundled), b"bundled").unwrap();
         assert_eq!(
             super::resolve_sidecar(None, Some(&exe), Some(tree.clone())),
-            dir.path().join("llama-server")
+            dir.path().join(&bundled)
         );
         let custom = std::path::PathBuf::from("/opt/llama");
         assert_eq!(
