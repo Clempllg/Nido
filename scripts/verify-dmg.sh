@@ -15,14 +15,15 @@ cleanup() {
 hdiutil verify "$1"
 hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$1"
 trap cleanup EXIT
-app="$mount_dir/Nido.app/Contents"
+product="$(node -p "require('./src-tauri/tauri.conf.json').productName")"
+app="$mount_dir/$product.app/Contents"
 main="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")"
 [[ "$version" == "$(node -p "require('./package.json').version")" ]]
 for executable in "$main" llama-server; do
   binary="$app/MacOS/$executable"
   test -x "$binary"
-  lipo -verify_arch arm64 "$binary"
+  lipo "$binary" -verify_arch arm64
   minimum="$(xcrun vtool -arch arm64 -show-build "$binary" | awk '/minos/ {print $2}')"
   echo "$executable requires macOS $minimum"
   [[ "$minimum" =~ ^[0-9]+([.][0-9]+)*$ ]]
