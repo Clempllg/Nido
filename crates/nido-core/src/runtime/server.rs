@@ -1,6 +1,7 @@
 //! llama-server process management (SPEC §4.6).
 
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -8,6 +9,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System, UpdateKind};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
@@ -267,14 +269,27 @@ impl ServerLauncher for ProcessLauncher {
     }
 }
 
-/// SIGTERM, then SIGKILL after `grace`. Uses `/bin/kill` to avoid `unsafe` libc calls.
+/// Requests graceful termination where supported, then forces the child to exit.
 async fn terminate(child: &mut tokio::process::Child, pid: u32, grace: Duration) -> Option<i32> {
-    let _ = Command::new("/bin/kill")
-        .args(["-TERM", &pid.to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await;
+    if let Ok(Some(status)) = child.try_wait() {
+        return status.code();
+    }
+
+    let pid = Pid::from_u32(pid);
+    if let Ok(mut system) = System::new() {
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+        if let Some(process) = system.process(pid) {
+            // Windows only supports a forced kill. Signal the owned child handle in that case.
+            if process.kill_with(Signal::Term).is_none() {
+                let _ = child.kill().await;
+                return None;
+            }
+        }
+    }
     match tokio::time::timeout(grace, child.wait()).await {
         Ok(status) => status.ok().and_then(|s| s.code()),
         Err(_) => {
@@ -284,25 +299,20 @@ async fn terminate(child: &mut tokio::process::Child, pid: u32, grace: Duration)
     }
 }
 
-/// True when a process command line is a `llama-server` started by [`ProcessLauncher`]. A pid
-/// recorded in the pid file may have been reused, possibly by a `llama-server` the user runs
-/// themselves, which must be left alone: only Nido's flags identify ours.
-fn is_nido_server_command(command: &str) -> bool {
-    let mut words = command.split_whitespace();
-    let program = words.next().unwrap_or_default();
-    let is_llama = program
-        .rsplit('/')
-        .next()
-        .is_some_and(|n| n.starts_with("llama-server"));
-    let args: Vec<&str> = words.collect();
-    is_llama
+/// Check the executable and individual arguments without splitting paths containing spaces.
+fn is_nido_server_command(command: &[OsString]) -> bool {
+    let Some(program) = command.first() else {
+        return false;
+    };
+    let program = program.to_string_lossy();
+    let name = program.rsplit(['/', '\\']).next().unwrap_or_default();
+    name.to_ascii_lowercase().starts_with("llama-server")
         && ["--host", "--no-webui", "--jinja"]
             .iter()
-            .all(|flag| args.contains(flag))
+            .all(|flag| command[1..].iter().any(|arg| arg == flag))
 }
 
-/// Kills a `llama-server` left behind by a previous run (recorded in `pid_file`).
-/// Returns true when a process was killed.
+/// Kills a server left behind by a previous run, after checking its command line.
 pub async fn kill_stale_server(pid_file: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(pid_file) else {
         return false;
@@ -311,27 +321,32 @@ pub async fn kill_stale_server(pid_file: &Path) -> bool {
     let Ok(pid) = text.trim().parse::<u32>() else {
         return false;
     };
-    // Make sure the pid still belongs to a llama-server before killing it.
-    let Ok(out) = Command::new("/bin/ps")
-        .args(["-p", &pid.to_string(), "-o", "command="])
-        .output()
-        .await
-    else {
+    let pid = Pid::from_u32(pid);
+    let Ok(mut system) = System::new() else {
         return false;
     };
-    if !is_nido_server_command(&String::from_utf8_lossy(&out.stdout)) {
+    let refresh = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always);
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, refresh);
+    let Some(process) = system.process(pid) else {
+        return false;
+    };
+    if !is_nido_server_command(process.cmd()) {
         return false;
     }
-    let _ = Command::new("/bin/kill")
-        .args(["-TERM", &pid.to_string()])
-        .status()
-        .await;
+    let started = process.start_time();
+    match process.kill_with(Signal::Term) {
+        None => return process.kill(),
+        Some(false) => return false,
+        Some(true) => {}
+    }
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let _ = Command::new("/bin/kill")
-        .args(["-KILL", &pid.to_string()])
-        .stderr(Stdio::null())
-        .status()
-        .await;
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, refresh);
+    if let Some(process) = system.process(pid) {
+        if process.start_time() == started && is_nido_server_command(process.cmd()) {
+            // A process that already exited can remain visible as a zombie until reaped.
+            let _ = process.kill();
+        }
+    }
     true
 }
 
@@ -398,6 +413,28 @@ mod tests {
         ));
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn terminate_forces_a_child_that_ignores_sigterm() {
+        let mut child = Command::new("sh")
+            .args(["-c", "trap '' TERM; echo ready; exec sleep 30"])
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let pid = child.id().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut ready = String::new();
+        stdout.read_line(&mut ready).await.unwrap();
+        assert_eq!(ready.trim(), "ready");
+
+        let grace = Duration::from_millis(50);
+        let start = tokio::time::Instant::now();
+        assert_eq!(terminate(&mut child, pid, grace).await, None);
+        assert!(start.elapsed() >= grace);
+        assert!(child.try_wait().unwrap().is_some());
+    }
+
     #[test]
     fn only_nido_started_servers_count_as_stale() {
         let launcher = ProcessLauncher::new(PathBuf::from("/x/llama-server"), None);
@@ -406,18 +443,26 @@ mod tests {
             mmproj_path: None,
             load_options: LoadOptions::default(),
         };
-        let ours = format!(
-            "/Applications/Nido.app/Contents/MacOS/llama-server {}",
-            launcher.args(&spec, 5555).join(" ")
-        );
+        let mut ours = vec!["/Applications/Nido.app/Contents/MacOS/llama-server".into()];
+        ours.extend(launcher.args(&spec, 5555).into_iter().map(OsString::from));
         assert!(is_nido_server_command(&ours));
-        assert!(!is_nido_server_command(
-            "/opt/homebrew/bin/llama-server -m x.gguf --port 8080"
-        ));
-        assert!(!is_nido_server_command(
-            "/usr/bin/vim --host --no-webui --jinja"
-        ));
-        assert!(!is_nido_server_command(""));
+        assert!(!is_nido_server_command(&[
+            "/opt/homebrew/bin/llama-server".into(),
+            "--port".into()
+        ]));
+        assert!(!is_nido_server_command(&[
+            "/usr/bin/vim".into(),
+            "--host".into(),
+            "--no-webui".into(),
+            "--jinja".into()
+        ]));
+        assert!(!is_nido_server_command(&[]));
+        assert!(is_nido_server_command(&[
+            r"C:\Program Files\Nido\llama-server.exe".into(),
+            "--host".into(),
+            "--jinja".into(),
+            "--no-webui".into()
+        ]));
     }
 
     #[test]
