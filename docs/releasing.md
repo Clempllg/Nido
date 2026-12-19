@@ -27,6 +27,16 @@ Reply in the testing thread with the run or tag, commit, Mac chip and RAM, macOS
 2. After the tag-triggered [Release workflow](../.github/workflows/release.yml) completes, review the draft release notes and confirm the tag points to the tested commit.
 3. Download the draft DMG and `SHA256SUMS.txt`. Run `shasum -a 256 -c SHA256SUMS.txt`, then smoke-test the draft DMG itself. Publish the draft after review.
 
+## Homebrew tap
+
+The cask lives in its own repository, [Clempllg/homebrew-nido](https://github.com/Clempllg/homebrew-nido), which is the only source of truth for it. This repository does not carry a copy.
+
+After publishing a release, update the cask in the tap:
+
+1. In a clone of the tap, run `./scripts/update-cask.sh <version>`. It downloads the release DMG, computes its SHA-256 and rewrites `version` and `sha256` in `Casks/nido.rb`.
+2. Open a pull request on the tap with the change.
+3. Check it with `brew audit --cask --strict nido` and `brew install --cask ./Casks/nido.rb`.
+
 ## Updates and rollback
 
 Updates use the new release DMG. Quit Nido before replacing the app or touching its data. Before launching the new version, copy `nido.db` and any accompanying `nido.db-wal` and `nido.db-shm` files together to a dated backup. The default directory is `~/Library/Application Support/io.github.clempellegry.nido/`. For a test run with `NIDO_DATA_DIR` set, use that directory.
