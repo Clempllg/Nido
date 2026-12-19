@@ -430,4 +430,26 @@ describe('Import existing models', () => {
     expect(screen.getByRole('button', { name: 'Remove from Nido' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
   });
+
+  it.each([
+    ['MacIntel', 'Reveal in Finder'],
+    ['Win32', 'Reveal in File Explorer'],
+    ['Linux x86_64', 'Reveal in file manager']
+  ])('uses the file manager label for %s', (platform, label) => {
+    const detected = vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+    try {
+      render(Host, {
+        component: InstalledRow as unknown as Component<never>,
+        childProps: {
+          model: installed('gguf/example:Q4_K_M', 'Example'),
+          onchat: () => {},
+          onreveal: () => {},
+          ondelete: () => {}
+        }
+      });
+      expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
+    } finally {
+      detected.mockRestore();
+    }
+  });
 });

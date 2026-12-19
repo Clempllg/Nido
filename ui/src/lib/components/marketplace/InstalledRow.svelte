@@ -1,9 +1,9 @@
 <script lang="ts">
   import { FolderOpen, MessageSquare, Trash2 } from '@lucide/svelte';
   import type { InstalledModel } from '#lib/api';
+  import { platformText } from '#lib/i18n/platform';
   import { t, type MessageKey } from '#lib/i18n/t';
   import { appear } from '#lib/motion';
-  import { isMacPlatform } from '#lib/utils/platform';
   import { formatBytes, formatRelativeTime } from '#lib/utils/format';
   import { quantQuality } from '#lib/utils/quant';
   import { Badge, Button, IconButton } from '../ui';
@@ -93,8 +93,10 @@
       {t('marketplace.installed.chat')}
     </Button>
     <IconButton
-      label={t(
-        isMacPlatform() ? 'marketplace.installed.revealMac' : 'marketplace.installed.revealWindows'
+      label={platformText(
+        'marketplace.installed.reveal',
+        'marketplace.installed.revealMac',
+        'marketplace.installed.revealWindows'
       )}
       size="sm"
       onclick={() => onreveal(model)}

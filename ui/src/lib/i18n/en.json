@@ -67,6 +67,9 @@
   },
   "chat": {
     "untitled": "New chat",
+    "mock": {
+      "local": "It runs entirely on your computer."
+    },
     "localGenerationBusy": "Another chat is using the local model. You can send a message when it finishes.",
     "dropFiles": "Drop files to attach",
     "documentSources": {

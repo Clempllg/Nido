@@ -7,8 +7,8 @@
     type AppError
   } from '#lib/api';
   import { errorMessage } from '#lib/i18n/errors';
+  import { platformText } from '#lib/i18n/platform';
   import { t } from '#lib/i18n/t';
-  import { isMacPlatform } from '#lib/utils/platform';
   import { downloads } from '#lib/stores/downloads.svelte';
   import { models } from '#lib/stores/models.svelte';
   import { settings } from '#lib/stores/settings.svelte';
@@ -89,7 +89,11 @@
   <div class="flex gap-2">
     <Button size="sm" onclick={() => (confirming = 'folder')}>{t('settings.models.change')}</Button>
     <Button size="sm" onclick={reveal}>
-      {t(isMacPlatform() ? 'settings.models.revealMac' : 'settings.models.revealWindows')}
+      {platformText(
+        'settings.models.reveal',
+        'settings.models.revealMac',
+        'settings.models.revealWindows'
+      )}
     </Button>
   </div>
 </SettingRow>
@@ -133,8 +137,10 @@
   label={t('settings.downloads.token')}
   hint={downloads.hasToken
     ? t('settings.downloads.tokenSaved')
-    : t(
-        isMacPlatform() ? 'settings.downloads.tokenHintMac' : 'settings.downloads.tokenHintWindows'
+    : platformText(
+        'settings.downloads.tokenHint',
+        'settings.downloads.tokenHintMac',
+        'settings.downloads.tokenHintWindows'
       )}
 >
   {#if downloads.hasToken}
