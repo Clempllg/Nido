@@ -7,6 +7,7 @@
     type AppError
   } from '#lib/api';
   import { errorMessage } from '#lib/i18n/errors';
+  import { platformText } from '#lib/i18n/platform';
   import { t } from '#lib/i18n/t';
   import { downloads } from '#lib/stores/downloads.svelte';
   import { models } from '#lib/stores/models.svelte';
@@ -87,7 +88,13 @@
 <SettingRow label={t('settings.models.folder')} hint={settings.value.models.directory}>
   <div class="flex gap-2">
     <Button size="sm" onclick={() => (confirming = 'folder')}>{t('settings.models.change')}</Button>
-    <Button size="sm" onclick={reveal}>{t('settings.models.reveal')}</Button>
+    <Button size="sm" onclick={reveal}>
+      {platformText(
+        'settings.models.reveal',
+        'settings.models.revealMac',
+        'settings.models.revealWindows'
+      )}
+    </Button>
   </div>
 </SettingRow>
 <SettingRow label={t('settings.models.disk')}>
@@ -128,7 +135,13 @@
 </SettingRow>
 <SettingRow
   label={t('settings.downloads.token')}
-  hint={downloads.hasToken ? t('settings.downloads.tokenSaved') : t('settings.downloads.tokenHint')}
+  hint={downloads.hasToken
+    ? t('settings.downloads.tokenSaved')
+    : platformText(
+        'settings.downloads.tokenHint',
+        'settings.downloads.tokenHintMac',
+        'settings.downloads.tokenHintWindows'
+      )}
 >
   {#if downloads.hasToken}
     <Button size="sm" variant="danger" onclick={() => (confirming = 'token')}>

@@ -2,6 +2,7 @@
  * Browser-only stand-in for the Tauri backend, used when the UI runs outside the app
  * (`pnpm -C ui dev`, tests, screenshots). It is never used inside Tauri.
  */
+import { t } from '#lib/i18n/t';
 import { defaultSettings } from './defaults';
 import {
   mockCreateChat,
@@ -75,16 +76,16 @@ const STORAGE_KEY = 'nido.mock.settings';
 const GIB = 1024 ** 3;
 
 const mockProfile: HardwareProfile = {
-  machineName: 'MacBook Pro (browser preview)',
-  modelIdentifier: 'Mac15,7',
-  chipName: 'Apple M3 Pro',
+  machineName: t('settings.hardware.preview.machine'),
+  modelIdentifier: t('common.unknown'),
+  chipName: t('settings.hardware.preview.chip'),
   cpuPerformanceCores: 6,
   cpuEfficiencyCores: 6,
   gpuCores: 18,
   memoryTopology: { kind: 'unified', totalBytes: 18 * GIB, usableBytes: 13.5 * GIB },
   memoryBandwidthGbps: 150,
-  osName: 'macOS',
-  osVersion: '15.1'
+  osName: t('common.unknown'),
+  osVersion: ''
 };
 
 function readSettings(): Settings {

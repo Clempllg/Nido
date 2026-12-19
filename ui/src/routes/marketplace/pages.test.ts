@@ -93,10 +93,12 @@ describe('Recommended page', () => {
   it('shows the hardware card and the recommendation sections', async () => {
     render(Host, { component: RecommendedPage });
     expect(await screen.findByText(/13\.5 GB usable for models/)).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: 'Best for this Mac' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Best for this computer' })
+    ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Fast & light' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Most capable that fits' })).toBeInTheDocument();
-    const best = screen.getByRole('list', { name: 'Best for this Mac' });
+    const best = screen.getByRole('list', { name: 'Best for this computer' });
     expect(within(best).getAllByRole('listitem').length).toBeLessThanOrEqual(6);
     expect(within(best).getAllByText(/^~(Good|Fair)$/).length).toBeGreaterThan(0);
     expect(screen.queryByText('Offline')).not.toBeInTheDocument();
@@ -108,7 +110,7 @@ describe('Recommended page', () => {
     const gguf = screen.getByRole('radio', { name: 'GGUF' });
     const mlx = screen.getByRole('radio', { name: 'MLX' });
     expect(gguf).toHaveAttribute('aria-checked', 'true');
-    await screen.findByRole('heading', { name: 'Best for this Mac' });
+    await screen.findByRole('heading', { name: 'Best for this computer' });
 
     await user.click(mlx);
     expect(mlx).toHaveAttribute('aria-checked', 'true');
@@ -133,12 +135,18 @@ describe('Recommended page', () => {
       within(suggestions).queryByText(/^~?(Good|Fair|Poor|Won't fit)$/)
     ).not.toBeInTheDocument();
     // No fit rating for MLX, said plainly where the rating would be.
-    expect(within(suggestions).getAllByText('Not rated for this Mac').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('heading', { name: 'Best for this Mac' })).not.toBeInTheDocument();
+    expect(within(suggestions).getAllByText('Not rated for this computer').length).toBeGreaterThan(
+      0
+    );
+    expect(
+      screen.queryByRole('heading', { name: 'Best for this computer' })
+    ).not.toBeInTheDocument();
     expect(modelDetail.open).toBe(false);
 
     await user.click(gguf);
-    expect(await screen.findByRole('heading', { name: 'Best for this Mac' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Best for this computer' })
+    ).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Popular MLX models' })).not.toBeInTheDocument();
   });
 
@@ -151,7 +159,7 @@ describe('Recommended page', () => {
   it('opens a model from a recommendation', async () => {
     const user = userEvent.setup();
     render(Host, { component: RecommendedPage });
-    const best = await screen.findByRole('list', { name: 'Best for this Mac' });
+    const best = await screen.findByRole('list', { name: 'Best for this computer' });
     await user.click(within(best).getAllByRole('button')[0]!);
     expect(modelDetail.open).toBe(true);
   });

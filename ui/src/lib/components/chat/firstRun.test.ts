@@ -12,12 +12,12 @@ beforeEach(() => {
 });
 
 describe('first run', () => {
-  it('offers the best model for this Mac with a direct download and no fake composer', async () => {
+  it('offers the best model for this computer with a direct download and no fake composer', async () => {
     const user = userEvent.setup();
     render(Host, { component: ChatEmpty });
     expect(screen.getByRole('heading', { name: 'Get your first model' })).toBeInTheDocument();
     expect(screen.queryByText('Load a model to start chatting')).not.toBeInTheDocument();
-    const pick = await screen.findByRole('region', { name: 'Best model for this Mac' });
+    const pick = await screen.findByRole('region', { name: 'Best model for this computer' });
     // Plain quality first, the quant code still visible.
     expect(pick.textContent).toMatch(/quality|Balanced/);
     expect(pick.querySelector('.font-mono')?.textContent).toMatch(/^[A-Z0-9_]+$/);

@@ -2,6 +2,7 @@
  * Browser-only stand-in for the chat runtime (see `mock.ts`): chats persisted in localStorage,
  * a fake model-loading state machine and canned streamed answers.
  */
+import { t } from '#lib/i18n/t';
 import { mockListInstalled } from './mockDownloads';
 import { mockProviderExists, mockProviderName } from './mockProviders';
 import type { ChatDocument } from './types/ChatDocument';
@@ -429,7 +430,7 @@ function answerFor(prompt: string): string {
   return [
     `Here is a short answer about **${topic}**.`,
     '',
-    '- It runs entirely on your Mac.',
+    `- ${t('chat.mock.local')}`,
     '- Nothing leaves your machine.',
     '- You can switch models at any time.',
     '',

@@ -123,7 +123,7 @@ describe('ui store', () => {
 describe('hardware store', () => {
   it('loads the profile and rescans', async () => {
     await hardware.load();
-    expect(hardware.profile?.chipName).toBe('Apple M3 Pro');
+    expect(hardware.profile?.machineName).toBe('Browser preview');
     expect(await hardware.rescan()).toBe(true);
     expect(hardware.error).toBeNull();
   });

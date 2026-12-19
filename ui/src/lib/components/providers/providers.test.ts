@@ -318,7 +318,7 @@ describe('Settings > Providers', () => {
   it('lists detected providers with status and model count and adds them in one click', async () => {
     const user = userEvent.setup();
     render(Host, { component: ProvidersSection });
-    const detected = await screen.findByRole('list', { name: 'Detected on this Mac' });
+    const detected = await screen.findByRole('list', { name: 'Detected on this computer' });
     const ollama = await within(detected).findByText('Ollama');
     const row = ollama.closest('li')!;
     await waitFor(() => expect(row).toHaveTextContent('Running'));
@@ -395,7 +395,7 @@ describe('Import existing models', () => {
     const user = userEvent.setup();
     render(Host, { component: ProvidersSection });
     await user.click(await screen.findByRole('button', { name: 'Scan for Existing Models' }));
-    const list = await screen.findByRole('list', { name: 'Models found on this Mac' });
+    const list = await screen.findByRole('list', { name: 'Models found on this computer' });
     const rows = within(list).getAllByRole('listitem');
     expect(rows).toHaveLength(4);
     const llama = rows.find((r) => r.textContent?.includes('llama3.2:3b'))!;
@@ -410,7 +410,7 @@ describe('Import existing models', () => {
     const imported = models.items.find((m) => m.source === 'ollama')!;
     expect(imported.files[0]!.path).toBe('/Users/you/.ollama/models/blobs/sha256-aaa');
     // The file was registered in place; the list now marks it as imported.
-    const again = await screen.findByRole('list', { name: 'Models found on this Mac' });
+    const again = await screen.findByRole('list', { name: 'Models found on this computer' });
     await waitFor(() =>
       expect(
         within(again)
@@ -429,5 +429,27 @@ describe('Import existing models', () => {
     expect(screen.getByText('Ollama')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove from Nido' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['MacIntel', 'Reveal in Finder'],
+    ['Win32', 'Reveal in File Explorer'],
+    ['Linux x86_64', 'Reveal in file manager']
+  ])('uses the file manager label for %s', (platform, label) => {
+    const detected = vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+    try {
+      render(Host, {
+        component: InstalledRow as unknown as Component<never>,
+        childProps: {
+          model: installed('gguf/example:Q4_K_M', 'Example'),
+          onchat: () => {},
+          onreveal: () => {},
+          ondelete: () => {}
+        }
+      });
+      expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
+    } finally {
+      detected.mockRestore();
+    }
   });
 });

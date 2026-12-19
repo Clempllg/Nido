@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { Check, CircleAlert } from '@lucide/svelte';
   import { testProviderDraft, type ConnectionTest, type ProviderKind } from '#lib/api';
+  import { platformText } from '#lib/i18n/platform';
   import { t } from '#lib/i18n/t';
   import { providers } from '#lib/stores/providers.svelte';
   import { ui } from '#lib/stores/ui.svelte';
@@ -218,7 +219,11 @@
     <span id="provider-key-hint" class="text-xs font-normal text-fg-secondary">
       {existing?.hasApiKey && !clearKey
         ? t('settings.providers.form.apiKeyStored')
-        : t('settings.providers.form.apiKeyHint')}
+        : platformText(
+            'settings.providers.form.apiKeyHint',
+            'settings.providers.form.apiKeyHintMac',
+            'settings.providers.form.apiKeyHintWindows'
+          )}
     </span>
   </label>
   {#if existing?.hasApiKey}

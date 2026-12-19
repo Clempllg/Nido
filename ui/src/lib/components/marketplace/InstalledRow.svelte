@@ -1,6 +1,7 @@
 <script lang="ts">
   import { FolderOpen, MessageSquare, Trash2 } from '@lucide/svelte';
   import type { InstalledModel } from '#lib/api';
+  import { platformText } from '#lib/i18n/platform';
   import { t, type MessageKey } from '#lib/i18n/t';
   import { appear } from '#lib/motion';
   import { formatBytes, formatRelativeTime } from '#lib/utils/format';
@@ -91,7 +92,15 @@
       <MessageSquare class="size-3.5" aria-hidden="true" />
       {t('marketplace.installed.chat')}
     </Button>
-    <IconButton label={t('marketplace.installed.reveal')} size="sm" onclick={() => onreveal(model)}>
+    <IconButton
+      label={platformText(
+        'marketplace.installed.reveal',
+        'marketplace.installed.revealMac',
+        'marketplace.installed.revealWindows'
+      )}
+      size="sm"
+      onclick={() => onreveal(model)}
+    >
       <FolderOpen class="size-4" aria-hidden="true" />
     </IconButton>
     <IconButton

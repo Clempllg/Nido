@@ -41,7 +41,7 @@
       "finished": "New reply"
     },
     "loading": "Loading chats",
-    "noChatsHint": "Start a conversation with a model installed on your Mac.",
+    "noChatsHint": "Start a conversation with a model installed on your computer.",
     "loadError": "Chats could not be loaded.",
     "search": {
       "open": "Search Chats",
@@ -67,6 +67,9 @@
   },
   "chat": {
     "untitled": "New chat",
+    "mock": {
+      "local": "It runs entirely on your computer."
+    },
     "localGenerationBusy": "Another chat is using the local model. You can send a message when it finishes.",
     "dropFiles": "Drop files to attach",
     "documentSources": {
@@ -133,7 +136,7 @@
     },
     "delete": {
       "title": "Delete this chat?",
-      "description": "\"{title}\" and all its messages will be removed from this Mac.",
+      "description": "\"{title}\" and all its messages will be removed from this computer.",
       "confirm": "Delete"
     },
     "messages": {
@@ -217,9 +220,9 @@
     "infoExternalNoSpeed": "{model} · {preset}",
     "firstModel": {
       "title": "Get your first model",
-      "description": "Nido rates every model for this Mac. Start with the best pick below, or connect Ollama or LM Studio to use models you already have.",
-      "pick": "Best for this Mac",
-      "pickLabel": "Best model for this Mac",
+      "description": "Nido rates every model for this computer. Start with the best pick below, or connect Ollama or LM Studio to use models you already have.",
+      "pick": "Best for this computer",
+      "pickLabel": "Best model for this computer",
       "download": "Download",
       "start": "Start Chatting"
     }
@@ -237,11 +240,11 @@
     "empty": {
       "recommended": {
         "title": "Recommendations are on their way",
-        "description": "Nido will suggest the best models for your Mac here."
+        "description": "Nido will suggest the best models for your computer here."
       },
       "explore": {
         "title": "Model search is coming",
-        "description": "Browse and search Hugging Face GGUF models with a rating for your Mac."
+        "description": "Browse and search Hugging Face GGUF models with a rating for your computer."
       },
       "installed": {
         "title": "Nothing installed yet",
@@ -252,10 +255,10 @@
     "offline": "Offline",
     "offlineHint": "You are offline. Showing saved results.",
     "hardware": {
-      "title": "Your Mac",
+      "title": "Your computer",
       "summary": "{machine} · {chip} · {memory} · ~{bandwidth} GB/s · {usable} usable for models",
       "summaryNoBandwidth": "{machine} · {chip} · {memory} · {usable} usable for models",
-      "loading": "Detecting your Mac…"
+      "loading": "Detecting your computer…"
     },
     "recommended": {
       "format": {
@@ -270,11 +273,11 @@
         "open": "View on Hugging Face",
         "openModel": "View on Hugging Face: {model}",
         "empty": "No MLX models found",
-        "notRated": "Not rated for this Mac",
+        "notRated": "Not rated for this computer",
         "notRatedHint": "Nido rates GGUF models only. MLX models run in a separate runtime."
       },
       "sections": {
-        "bestForThisMac": "Best for this Mac",
+        "bestForThisMac": "Best for this computer",
         "fastAndLight": "Fast & light",
         "coding": "Coding",
         "mostCapable": "Most capable that fits"
@@ -283,14 +286,14 @@
         "bestForThisMac": "Top picks that run well on your hardware.",
         "fastAndLight": "Small models that answer quickly.",
         "coding": "Models tuned for writing and reviewing code.",
-        "mostCapable": "The biggest models your Mac can still run."
+        "mostCapable": "The biggest models your computer can still run."
       },
       "error": {
         "title": "Recommendations could not be loaded"
       },
       "empty": {
         "title": "No recommendations yet",
-        "description": "Nothing fits this Mac from the curated list. Try searching in Explore."
+        "description": "Nothing fits this computer from the curated list. Try searching in Explore."
       },
       "explore": "Explore All Models"
     },
@@ -399,7 +402,7 @@
       "gatedWithToken": "This model is gated. Make sure you accepted its license on Hugging Face.",
       "selectedQuant": "Selected {quant}",
       "downloadSize": "Download ({size})",
-      "recommendedWhy": "Recommended is the highest quality that runs well on this Mac.",
+      "recommendedWhy": "Recommended is the highest quality that runs well on this computer.",
       "higherQuality": "{quality} ({quant}) also fits, but it runs slower or leaves less memory free.",
       "selectHigherQuality": "Choose It Instead"
     },
@@ -420,13 +423,13 @@
       "missingHint": "Some files of this model are no longer on disk.",
       "chat": "Chat",
       "chatWith": "Chat with {name}",
-      "reveal": "Reveal in Finder",
+      "reveal": "Reveal in file manager",
       "delete": "Delete",
       "deleteLoaded": "Unload this model before deleting it.",
       "loadError": "Installed models could not be loaded.",
       "confirm": {
         "title": "Delete {name}?",
-        "description": "This removes {quant} ({size}) from your Mac. You can download it again later.",
+        "description": "This removes {quant} ({size}) from your computer. You can download it again later.",
         "confirm": "Delete"
       },
       "deleted": "Deleted {name}.",
@@ -460,13 +463,15 @@
           "one": "Delete {count} model?",
           "other": "Delete {count} models?"
         },
-        "description": "Downloaded files ({size}) are deleted from your Mac. Imported models are only removed from Nido; their files stay where they are.",
+        "description": "Downloaded files ({size}) are deleted from your computer. Imported models are only removed from Nido; their files stay where they are.",
         "confirm": "Delete"
       },
       "batchDeleted": {
         "one": "Deleted {count} model.",
         "other": "Deleted {count} models."
-      }
+      },
+      "revealMac": "Reveal in Finder",
+      "revealWindows": "Reveal in File Explorer"
     }
   },
   "settings": {
@@ -501,7 +506,7 @@
       "continueGenerationInBackground": "Continue generation in background",
       "continueGenerationInBackgroundHint": "Keep generating when you leave a chat.",
       "launchAtLogin": "Launch at login",
-      "launchAtLoginHint": "Open Nido automatically when you log in to your Mac.",
+      "launchAtLoginHint": "Open Nido automatically when you log in to your computer.",
       "defaultModelNoneInstalled": "No installed model"
     },
     "appearance": {
@@ -559,7 +564,11 @@
       "bandwidth": "Memory bandwidth",
       "bandwidthValue": "~{value} GB/s",
       "os": "Operating system",
-      "explanation": "Nido rates models against the memory macOS lets the GPU use (Metal's recommended working set), not the full amount of RAM. Ratings shown in the Marketplace use this stable figure.",
+      "explanation": "Nido rates models against the memory available to the GPU. Ratings shown in the Marketplace use this stable figure.",
+      "preview": {
+        "machine": "Browser preview",
+        "chip": "Simulated processor"
+      },
       "rescan": "Rescan Hardware",
       "rescanning": "Scanning…",
       "rescanned": "Hardware re-scanned",
@@ -583,7 +592,7 @@
     "models": {
       "folder": "Models folder",
       "change": "Change…",
-      "reveal": "Reveal in Finder",
+      "reveal": "Reveal in file manager",
       "disk": "Disk usage",
       "diskValue": "{used} used by models · {free} free",
       "cleanup": "Clean up incomplete downloads",
@@ -601,7 +610,9 @@
         "title": "Change the models folder?",
         "description": "New downloads will be saved in the folder you choose. Models in the current folder are not moved or deleted.",
         "confirm": "Choose Folder…"
-      }
+      },
+      "revealMac": "Reveal in Finder",
+      "revealWindows": "Reveal in File Explorer"
     },
     "engine": {
       "contextLength": "Context length",
@@ -625,29 +636,31 @@
     "downloads": {
       "concurrent": "Concurrent downloads",
       "token": "Hugging Face token",
-      "tokenHint": "Use a fine-grained read-only token. It is stored in the macOS Keychain, never in a file. Hugging Face account egress allowances may limit downloads.",
+      "tokenHint": "Use a fine-grained read-only token. It is stored in secure credential storage, never in a file. Hugging Face account egress allowances may limit downloads.",
       "addToken": "Add Token",
       "removeToken": "Remove Token",
-      "tokenSaved": "A token is stored in your Keychain.",
+      "tokenSaved": "A token is stored in secure credential storage.",
       "tokenPlaceholder": "hf_…",
       "tokenInputLabel": "Hugging Face access token",
       "tokenSave": "Save",
-      "tokenAdded": "Token saved to the Keychain.",
+      "tokenAdded": "Token saved to secure credential storage.",
       "tokenRemoved": "Token removed.",
       "removeTokenConfirm": {
         "title": "Remove the Hugging Face token?",
-        "description": "The token will be deleted from your Keychain. Gated models will not download until you add a token again.",
+        "description": "The token will be deleted from secure credential storage. Gated models will not download until you add a token again.",
         "confirm": "Remove"
       },
-      "concurrentHint": "How many models download at the same time."
+      "concurrentHint": "How many models download at the same time.",
+      "tokenHintMac": "Use a fine-grained read-only token. It is stored in the macOS Keychain, never in a file. Hugging Face account egress allowances may limit downloads.",
+      "tokenHintWindows": "Use a fine-grained read-only token. It is stored in Windows Credential Manager, never in a file. Hugging Face account egress allowances may limit downloads."
     },
     "providers": {
       "add": "Add Provider",
-      "intro": "Use models that already run on this Mac or on your network. A chat with a provider is answered by that server, not by Nido's own engine.",
+      "intro": "Use models that already run on this computer or on your network. A chat with a provider is answered by that server, not by Nido's own engine.",
       "configured": "Your providers",
       "none": "No provider connected yet.",
-      "noneHint": "Add one with the button above, or pick a server detected on this Mac.",
-      "detectedTitle": "Detected on this Mac",
+      "noneHint": "Add one with the button above, or pick a server detected on this computer.",
+      "detectedTitle": "Detected on this computer",
       "detectedHint": "Servers answering on the default ports of Ollama (11434) and LM Studio (1234).",
       "detecting": "Looking for local servers…",
       "detectedNone": "No Ollama or LM Studio server found on the default ports.",
@@ -685,7 +698,7 @@
         "baseUrl": "Address",
         "baseUrlHint": "For example http://127.0.0.1:11434. A trailing /v1 is fine.",
         "apiKey": "API key (optional)",
-        "apiKeyHint": "Kept in the macOS Keychain, never in Nido's database or logs.",
+        "apiKeyHint": "Kept in secure credential storage, never in Nido's database or logs.",
         "apiKeyStored": "A key is stored. Leave empty to keep it.",
         "clearKey": "Remove the stored key",
         "enabled": "Enabled",
@@ -699,7 +712,9 @@
         "testFailed": "Could not connect.",
         "testUnauthorized": "The server rejected the API key.",
         "testUnexpected": "The server answered, but not like a {kind} server.",
-        "needAddress": "Enter an address first."
+        "needAddress": "Enter an address first.",
+        "apiKeyHintMac": "Kept in the macOS Keychain, never in Nido's database or logs.",
+        "apiKeyHintWindows": "Kept in Windows Credential Manager, never in Nido's database or logs."
       },
       "edit": "Edit",
       "remove": "Remove",
@@ -711,12 +726,12 @@
       "removed": "Removed {name}.",
       "added": "Added {name}.",
       "privacy": {
-        "title": "This server is not on your Mac",
+        "title": "This server is not on your computer",
         "body": "Your messages will be sent over the network to {host}. Only connect servers you trust."
       },
       "loadFailed": "Providers could not be loaded.",
       "import": {
-        "title": "Existing models on this Mac",
+        "title": "Existing models on this computer",
         "description": "Use model files you already have without copying or downloading them. They run with Nido's own engine. Nido only lists them: removing one from Nido never deletes its file.",
         "scan": "Scan for Existing Models",
         "scanning": "Scanning…",
@@ -731,7 +746,7 @@
           "one": "{count} file could not be read and was skipped.",
           "other": "{count} files could not be read and were skipped."
         },
-        "list": "Models found on this Mac",
+        "list": "Models found on this computer",
         "select": "Select {name}",
         "selectAll": "Select all",
         "alreadyImported": "Imported",
@@ -779,7 +794,7 @@
     "poor": "Poor",
     "wontFit": "Won't fit",
     "estimateHint": "Estimated from the model size. Open the model for exact figures.",
-    "legend": "Ratings say how well each model runs on this Mac. ~ marks an estimate from the model size; open a model for exact figures."
+    "legend": "Ratings say how well each model runs on this computer. ~ marks an estimate from the model size; open a model for exact figures."
   },
   "errors": {
     "DocumentUnreadable": "Choose a text-based PDF or a UTF-8 TXT, MD, CSV, TSV, JSON, or LOG file with readable text.",
@@ -788,7 +803,7 @@
     "FolderUnavailable": "The chat folder was moved or deleted. Choose it again or remove it.",
     "settingsLoad": "Settings could not be loaded. Defaults are in use.",
     "settingsSave": "Your change could not be saved.",
-    "HardwareDetectionFailed": "Nido could not detect this Mac's hardware. Try Re-scan in Settings.",
+    "HardwareDetectionFailed": "Nido could not detect this computer's hardware. Try Re-scan in Settings.",
     "NetworkUnavailable": "You appear to be offline. Check your connection and try again.",
     "HfRateLimited": "Hugging Face is limiting requests. Nido retries automatically once the limit resets.",
     "HfUnavailable": "This repository is unavailable or private.",
@@ -870,7 +885,7 @@
     "loading": "Loading {model}",
     "confirm": {
       "title": "Load {name} anyway?",
-      "description": "This model is not expected to fit in your Mac's memory right now. Loading it may slow your Mac down or fail.",
+      "description": "This model is not expected to fit in your computer's memory right now. Loading it may slow your computer down or fail.",
       "confirm": "Load Anyway"
     },
     "thinking": "Thinking",
