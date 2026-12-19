@@ -11,6 +11,8 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Clempllg/Nido/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Clempllg/Nido/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/Clempllg/Nido/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/Clempllg/Nido"></a>
   <img alt="Platform: macOS, Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-0a60d0">
   <img alt="License: MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-0a60d0">
 </p>
@@ -19,19 +21,19 @@
   <a href="#install">Install</a> ·
   <a href="#features">Features</a> ·
   <a href="#build-from-source">Build from source</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="PRIVACY.md">Privacy</a> ·
   <a href="#contributing">Contributing</a>
 </p>
 
 Nido is a simple way to discover local LLMs and use them: find a model, download it, and chat
 with it on your Mac. Every model gets a rating for your hardware
-(**Good / Fair / Poor / Won't fit**) before you download it, so you never pull 20 GB for
-something that will not run.
+(**Good / Fair / Poor / Won't fit**) before you download it to help you choose a file
+that fits your Mac.
 
-Nido is an open-source macOS app for Apple Silicon. Models come from Hugging Face (GGUF), and
-chats run entirely on your Mac through a bundled [llama.cpp](https://github.com/ggml-org/llama.cpp)
-`llama-server`. By default the only network access is to Hugging Face; if you connect a
-provider (below), Nido also talks to that server, which is on your Mac unless you choose
-otherwise.
+Nido is an open-source macOS app for Apple Silicon. Its bundled llama.cpp server runs GGUF
+models on your Mac. Nido uses Hugging Face for the marketplace and downloads. An optional
+provider runs inference on the server you configure. [llama.cpp](https://github.com/ggml-org/llama.cpp)
 
 ![Chat](docs/screenshots/chat-dark.png)
 
@@ -39,8 +41,7 @@ otherwise.
 |---|---|---|
 | ![Marketplace](docs/screenshots/marketplace-light.png) | ![Explore](docs/screenshots/explore-dark.png) | ![Settings](docs/screenshots/settings-light.png) |
 
-> The screenshots are of the app UI running with sample data (browser preview), not of a
-> recording on real hardware. There are no demo GIFs yet.
+> The screenshots and [demo GIF](docs/screenshots/demo.gif) show the browser preview with sample data.
 
 ## Features
 
@@ -52,9 +53,9 @@ otherwise.
 - **Providers and existing models** (optional): chat with models served by Ollama, LM Studio
   or any OpenAI-compatible server on this Mac or your network, and import GGUF files you
   already have from Ollama, LM Studio, the Hugging Face cache or a folder, without copying
-  them. Removing an imported model from Nido never deletes its file. Cloud APIs are not
-  supported.
-- **Downloads**: resumable and pausable, with checksum verification.
+  them. Removing an imported model from Nido leaves the original files in place.
+- **Downloads**: resumable and pausable, with SHA-256 verification when an expected checksum
+  is available and a size check otherwise.
 - **Local chat**: streaming answers, Markdown and code blocks, reasoning blocks, per-model
   options, chat history and search. Completed answers show token usage when reported by the
   server. Prompt tokens cover the full submitted conversation context, including cached tokens
@@ -67,9 +68,8 @@ otherwise.
   source files** or paste copied files into the composer to add non-empty UTF-8 text files up to
   256 KB each. Open a snippet to inspect or copy the highlighted code before sending and from
   chat history.
-- **Private by design**: no telemetry; your Hugging Face token (optional, for gated models)
-  and any provider API key are stored in the macOS Keychain only. Connections to providers
-  are off until you add one, and Nido warns when a provider is not on your Mac.
+- **Privacy**. Nido has no telemetry and stores your optional Hugging Face token and provider
+  API keys in the macOS Keychain. [Privacy guide](PRIVACY.md)
 - **Accessible**: light and dark themes, accent colors, density, text size, high contrast and
   reduced motion.
 
@@ -100,11 +100,11 @@ conversation on this Mac. Scanned PDFs require OCR before attachment.
 ### A folder as chat context
 
 Click the folder button in the composer to give a local chat a whole folder as context, such as
-notes or documentation. Before each answer Nido reads the folder again on your Mac (supported
-text formats and PDFs, up to 200 files of 10 MB each; hidden files, `node_modules`, `build`,
-`dist` and similar folders are skipped, symbolic links are not followed) and passes the
-passages that match your question to the model, with their path as citation. The composer
-shows how many files were read and skipped. Folder chats only run on Nido's local runtime.
+notes or documentation. Before each answer Nido checks the folder on your Mac and extracts passages that match your question. It
+accepts supported text formats and PDFs, up to 200 files of 10 MiB each. Nido skips hidden
+files, symbolic links, and common build folders such as `node_modules`, `build`, and `dist`.
+The composer shows how many files were read and skipped. Folder chats use Nido's local
+runtime.
 
 ## Requirements
 
@@ -114,6 +114,8 @@ shows how many files were read and skipped. Folder chats only run on Nido's loca
 Intel Macs are not supported.
 
 ## Install
+
+When a release is available, follow these steps.
 
 1. Download `Nido_<version>_aarch64.dmg` and `SHA256SUMS.txt` from the
    [Releases](https://github.com/Clempllg/Nido/releases) page.
@@ -168,15 +170,52 @@ pnpm -C ui check
 pnpm -C ui test
 ```
 
+## FAQ
+
+### Can I use Nido offline?
+
+You can chat offline with a model already downloaded or imported into Nido. Marketplace
+search, catalog refreshes, and downloads need access to Hugging Face. Chatting through an
+external provider needs a connection to that server.
+
+### Should I import a model or connect its provider?
+
+| Option | Where inference runs | What you need |
+|---|---|---|
+| Download or import a GGUF | On your Mac, through Nido's bundled llama.cpp | A compatible GGUF file |
+| Ollama | On the Ollama server you connect | A running Ollama server with a chat model, typically at `http://127.0.0.1:11434` |
+| LM Studio or another OpenAI-compatible provider | On the server you connect | A running server with a compatible model and API, such as LM Studio at `http://127.0.0.1:1234` |
+
+Add or detect providers in **Settings → Providers**. When you select a provider for a chat,
+Nido sends the conversation context to the configured endpoint. Nido warns if the endpoint
+address points outside your Mac. Images, documents, and folder context require the bundled
+runtime.
+
+### Why does a model rated Good run slowly or fail to load?
+
+Ratings and speeds are estimates. Available memory changes as other apps run, and longer
+context lengths use more memory. Try a smaller quantization or a shorter context. Make sure
+there is enough free disk space for the model download as well.
+
+### How do I get a gated model?
+
+Accept the model's terms on its Hugging Face page, then add a fine-grained read-only token
+with access to the repository in **Settings → Models & Storage**. Access and download limits
+are set by Hugging Face and the model publisher.
+
+### How do I remove my data?
+
+Use **Delete Chat…** to delete a conversation and its saved attachments. For details on
+deleting models, credentials, and all local app data, see [Privacy](PRIVACY.md#deleting-data).
+
 ## Roadmap
 
 Nido 1.0 covers discovering, rating, downloading and chatting. Ideas for later releases:
 
 - Apple notarization and a Homebrew cask (a template is in `packaging/homebrew/`)
-- Demo GIFs and more chat features
 - More chips and refined speed estimates (see `docs/chip-table.md`)
 
-See [CHANGELOG.md](CHANGELOG.md) for what changed.
+See [CHANGELOG.md](CHANGELOG.md) for changes and the [release runbook](docs/releasing.md) for packaging and verification.
 
 ## Contributing
 
