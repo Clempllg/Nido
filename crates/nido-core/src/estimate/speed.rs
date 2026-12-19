@@ -14,6 +14,25 @@ pub fn tokens_per_second(bandwidth_gbps: Option<f64>, weights_bytes: u64) -> Opt
     Some((bw * 1e9 / weights_bytes as f64 * EFFICIENCY) as f32)
 }
 
+pub(super) fn split_tokens_per_second(
+    gpu_bytes: u64,
+    gpu_bandwidth_gbps: Option<f64>,
+    cpu_bytes: u64,
+    cpu_bandwidth_gbps: Option<f64>,
+) -> Option<f32> {
+    fn read_seconds(bytes: u64, bandwidth_gbps: Option<f64>) -> Option<f64> {
+        if bytes == 0 {
+            return Some(0.0);
+        }
+        let bandwidth = bandwidth_gbps.filter(|b| b.is_finite() && *b > 0.0)?;
+        Some(bytes as f64 / (bandwidth * 1e9))
+    }
+
+    let seconds =
+        read_seconds(gpu_bytes, gpu_bandwidth_gbps)? + read_seconds(cpu_bytes, cpu_bandwidth_gbps)?;
+    (seconds > 0.0).then(|| (EFFICIENCY / seconds) as f32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
