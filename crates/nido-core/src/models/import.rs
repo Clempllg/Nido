@@ -512,7 +512,11 @@ mod tests {
         let real = hf.join("models--org--Name-GGUF/blobs/hash1");
         write(&real, &gguf_bytes(Some(18)));
         std::fs::create_dir_all(&snap).unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&real, snap.join("Name-Q6_K.gguf")).unwrap();
+        // Windows Hugging Face caches can store regular files when symlinks are unavailable.
+        #[cfg(not(unix))]
+        std::fs::copy(&real, snap.join("Name-Q6_K.gguf")).unwrap();
         let custom = tmp.path().join("mine");
         write(&custom.join("sub/other.gguf"), &gguf_bytes(Some(7)));
         write(&custom.join("sub/readme.txt"), b"hi");
