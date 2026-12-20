@@ -47,6 +47,7 @@ struct Inner {
     db: Arc<Database>,
     runtime: Runtime,
     models: ModelsService,
+    hardware: Option<Arc<crate::hardware::HardwareService>>,
     settings: Arc<SettingsService>,
     providers: ProviderService,
     /// Stop signals of in-flight generations, by chat id.
@@ -106,11 +107,24 @@ impl ChatService {
         settings: Arc<SettingsService>,
         providers: ProviderService,
     ) -> Self {
+        Self::new_with_hardware(db, runtime, models, settings, providers, None)
+    }
+
+    /// Creates the service with optional hardware detection for automatic GPU offload.
+    pub fn new_with_hardware(
+        db: Arc<Database>,
+        runtime: Runtime,
+        models: ModelsService,
+        settings: Arc<SettingsService>,
+        providers: ProviderService,
+        hardware: Option<Arc<crate::hardware::HardwareService>>,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 db,
                 runtime,
                 models,
+                hardware,
                 settings,
                 providers,
                 active: Mutex::new(HashMap::new()),
@@ -495,6 +509,38 @@ impl ChatService {
                 None => LoadOptions::from_engine(&self.inner.settings.get().await?.engine),
             },
         };
+        let profile = if options.gpu_layers == crate::options::GpuLayers::Auto {
+            match &self.inner.hardware {
+                Some(hardware) => hardware.profile().await.ok(),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let mut resolved_gpu_layers = None;
+        if let Some(profile) = profile {
+            if matches!(
+                profile.memory_topology,
+                crate::hardware::MemoryTopology::Unified { .. }
+            ) {
+                resolved_gpu_layers = Some(crate::options::GpuLayers::All);
+            } else {
+                let env = crate::estimate::EstimateEnv::from_profile(&profile, None, 0);
+                let input = crate::estimate::EstimateInput {
+                    metadata: &record.metadata,
+                    weights_bytes,
+                    context_length: options.context_length,
+                    kv_cache_type: crate::estimate::KvCacheType::F16,
+                    is_approximate: false,
+                };
+                if let Some(layers) = crate::estimate::estimate(&input, &env)
+                    .ok()
+                    .and_then(|e| e.gpu_layers)
+                {
+                    resolved_gpu_layers = Some(crate::options::GpuLayers::Count(layers));
+                }
+            }
+        }
         let key = model_id.to_string();
         self.db(move |db| installed_models_repo::touch_last_used(db, &key, now_ms()))
             .await?;
@@ -506,6 +552,7 @@ impl ChatService {
                 mmproj_path: projector.map(|_| mmproj_path),
                 weights_bytes,
                 options,
+                resolved_gpu_layers,
             })
             .await
             .map_err(AppError::from)

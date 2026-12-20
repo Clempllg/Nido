@@ -365,7 +365,7 @@ mod tests {
         let args = launcher.args(&spec, 5555);
         assert_eq!(
             args.join(" "),
-            "-m /m/a.gguf --host 127.0.0.1 --port 5555 -c 8192 -ngl all -fa auto \
+            "-m /m/a.gguf --host 127.0.0.1 --port 5555 -c 8192 -ngl auto -fa auto \
              -t 6 --jinja --no-webui"
         );
     }

@@ -3,7 +3,7 @@
   import { t } from '#lib/i18n/t';
   import { settings } from '#lib/stores/settings.svelte';
   import { formatContext } from '#lib/utils/format';
-  import { SegmentedControl, Select, Switch } from '../../ui';
+  import { SegmentedControl, Select } from '../../ui';
   import SettingRow from '../SettingRow.svelte';
 
   const e = $derived(settings.value.engine);
@@ -42,13 +42,20 @@
 </SettingRow>
 <SettingRow label={t('settings.engine.gpuLayers')}>
   <div class="flex items-center gap-3">
-    <Switch
-      label={t('settings.engine.gpuLayersAll')}
-      checked={e.gpuLayers === 'all'}
-      onCheckedChange={(on) => settings.update({ engine: { gpuLayers: on ? 'all' : 99 } })}
+    <SegmentedControl
+      label={t('settings.engine.gpuLayers')}
+      value={typeof e.gpuLayers === 'number' ? 'custom' : e.gpuLayers}
+      options={[
+        { value: 'auto', label: t('settings.engine.gpuLayersAuto') },
+        { value: 'all', label: t('settings.engine.gpuLayersAll') },
+        { value: 'custom', label: t('settings.engine.gpuLayersCustom') }
+      ]}
+      onValueChange={(v) =>
+        settings.update({
+          engine: { gpuLayers: v === 'custom' ? 99 : v === 'all' ? 'all' : 'auto' }
+        })}
     />
-    <span class="text-sm text-fg-secondary">{t('settings.engine.gpuLayersAll')}</span>
-    {#if e.gpuLayers !== 'all'}
+    {#if typeof e.gpuLayers === 'number'}
       <input
         type="number"
         min="0"

@@ -85,12 +85,13 @@ pub fn run() {
             // API keys of external providers live in the Keychain, one entry per provider.
             let providers =
                 ProviderService::new(Arc::clone(&db), Arc::new(KeychainProviderSecrets));
-            let chats = ChatService::new(
+            let chats = ChatService::new_with_hardware(
                 Arc::clone(&db),
                 runtime,
                 models.clone(),
                 Arc::clone(&settings),
                 providers.clone(),
+                Some(Arc::clone(&hardware)),
             );
             tauri::async_runtime::block_on(chats.prune_empty())?;
             app.manage(AppState {

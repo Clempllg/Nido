@@ -49,7 +49,7 @@
 
   const DEFAULT_LOAD: LoadOptions = {
     contextLength: 8192,
-    gpuLayers: 'all',
+    gpuLayers: 'auto',
     flashAttention: 'auto',
     threads: null,
     batchSize: null
@@ -399,13 +399,21 @@
         <div class="flex flex-col gap-2">
           <div class="flex items-center gap-3 text-sm text-fg">
             <span class="w-28 shrink-0">{t('options.gpuLayers')}</span>
-            <Switch
-              label={t('options.gpuAll')}
-              checked={draft.gpuLayers === 'all'}
-              onCheckedChange={(on) => (draft = { ...draft, gpuLayers: on ? 'all' : 99 })}
+            <SegmentedControl
+              label={t('options.gpuLayers')}
+              value={typeof draft.gpuLayers === 'number' ? 'custom' : draft.gpuLayers}
+              options={[
+                { value: 'auto', label: t('options.gpuAuto') },
+                { value: 'all', label: t('options.gpuAll') },
+                { value: 'custom', label: t('options.gpuCustom') }
+              ]}
+              onValueChange={(v) =>
+                (draft = {
+                  ...draft,
+                  gpuLayers: v === 'custom' ? 99 : v === 'all' ? 'all' : 'auto'
+                })}
             />
-            <span class="text-xs text-fg-secondary">{t('options.gpuAll')}</span>
-            {#if draft.gpuLayers !== 'all'}
+            {#if typeof draft.gpuLayers === 'number'}
               <input
                 type="number"
                 min="0"

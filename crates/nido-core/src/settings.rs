@@ -248,10 +248,12 @@ impl Default for EngineSettings {
 
 /// `"all"` or a number of GPU layers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, TS)]
-#[ts(export, type = "\"all\" | number")]
+#[ts(export, type = "\"auto\" | \"all\" | number")]
 pub enum GpuLayersSetting {
-    /// Offload everything.
+    /// Estimate the offload automatically.
     #[default]
+    Auto,
+    /// Offload everything.
     All,
     /// Offload this many layers.
     Count(u32),
@@ -300,7 +302,25 @@ macro_rules! named_or_count {
         }
     };
 }
-named_or_count!(GpuLayersSetting, All, "all");
+impl Serialize for GpuLayersSetting {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Auto => s.serialize_str("auto"),
+            Self::All => s.serialize_str("all"),
+            Self::Count(n) => s.serialize_u32(*n),
+        }
+    }
+}
+impl<'de> Deserialize<'de> for GpuLayersSetting {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match NamedOrCount::deserialize(d)? {
+            NamedOrCount::Name(n) if n == "auto" => Ok(Self::Auto),
+            NamedOrCount::Name(n) if n == "all" => Ok(Self::All),
+            NamedOrCount::Count(n) => Ok(Self::Count(n)),
+            _ => Err(serde::de::Error::custom("expected auto, all or a number")),
+        }
+    }
+}
 named_or_count!(ThreadsSetting, Auto, "auto");
 
 /// Download settings.
@@ -541,7 +561,7 @@ mod tests {
         assert_eq!(d.version, 1);
         assert_eq!(Path::new(&d.models.directory), Path::new("/data/models"));
         assert_eq!(d.engine.context_length, 8192);
-        assert_eq!(d.engine.gpu_layers, GpuLayersSetting::All);
+        assert_eq!(d.engine.gpu_layers, GpuLayersSetting::Auto);
         assert_eq!(d.engine.threads, ThreadsSetting::Auto);
         assert_eq!(d.downloads.concurrent, 1);
     }
@@ -553,7 +573,7 @@ mod tests {
         assert_eq!(v["accessibility"]["textSize"], "m");
         assert_eq!(v["accessibility"]["reduceMotion"], "system");
         assert_eq!(v["general"]["newChatModel"], "lastUsed");
-        assert_eq!(v["engine"]["gpuLayers"], "all");
+        assert_eq!(v["engine"]["gpuLayers"], "auto");
         assert_eq!(v["engine"]["threads"], "auto");
         assert_eq!(v["engine"]["batchSize"], Value::Null);
     }

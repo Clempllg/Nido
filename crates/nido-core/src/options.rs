@@ -267,10 +267,12 @@ pub struct ModelDefaults {
 
 /// GPU offload: all layers or a count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, TS)]
-#[ts(export, type = "\"all\" | number")]
+#[ts(export, type = "\"auto\" | \"all\" | number")]
 pub enum GpuLayers {
-    /// Offload everything.
+    /// Estimate offload automatically.
     #[default]
+    Auto,
+    /// Offload everything.
     All,
     /// Offload this many layers.
     Count(u32),
@@ -304,6 +306,7 @@ impl FlashAttention {
 impl Serialize for GpuLayers {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self {
+            Self::Auto => s.serialize_str("auto"),
             Self::All => s.serialize_str("all"),
             Self::Count(n) => s.serialize_u32(*n),
         }
@@ -319,9 +322,10 @@ impl<'de> Deserialize<'de> for GpuLayers {
             Count(u32),
         }
         match Raw::deserialize(d)? {
+            Raw::Name(n) if n == "auto" => Ok(Self::Auto),
             Raw::Name(n) if n == "all" => Ok(Self::All),
             Raw::Name(n) => Err(serde::de::Error::custom(format!(
-                "expected \"all\" or a number, got \"{n}\""
+                "expected \"auto\", \"all\" or a number, got \"{n}\""
             ))),
             Raw::Count(n) => Ok(Self::Count(n)),
         }
@@ -349,7 +353,7 @@ impl Default for LoadOptions {
     fn default() -> Self {
         Self {
             context_length: 8192,
-            gpu_layers: GpuLayers::All,
+            gpu_layers: GpuLayers::Auto,
             flash_attention: FlashAttention::Auto,
             threads: None,
             batch_size: None,
@@ -363,6 +367,7 @@ impl LoadOptions {
         Self {
             context_length: engine.context_length,
             gpu_layers: match engine.gpu_layers {
+                GpuLayersSetting::Auto => GpuLayers::Auto,
                 GpuLayersSetting::All => GpuLayers::All,
                 GpuLayersSetting::Count(n) => GpuLayers::Count(n),
             },
@@ -389,6 +394,7 @@ impl LoadOptions {
                 .to_string(),
             "-ngl".to_string(),
             match self.gpu_layers {
+                GpuLayers::Auto => "auto".to_string(),
                 GpuLayers::All => "all".to_string(),
                 GpuLayers::Count(n) => n.to_string(),
             },
@@ -489,7 +495,15 @@ mod tests {
     #[test]
     fn load_options_map_to_server_flags() {
         let args = LoadOptions::default().to_args(Some(6));
-        assert_eq!(args.join(" "), "-c 8192 -ngl all -fa auto -t 6");
+        assert_eq!(args.join(" "), "-c 8192 -ngl auto -fa auto -t 6");
+        assert_eq!(
+            LoadOptions {
+                gpu_layers: GpuLayers::All,
+                ..Default::default()
+            }
+            .to_args(None)[3],
+            "all"
+        );
         let custom = LoadOptions {
             context_length: 4096,
             gpu_layers: GpuLayers::Count(12),

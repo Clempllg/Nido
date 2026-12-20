@@ -223,7 +223,7 @@ export async function mockLoadModel(modelId: string, options: LoadOptions | null
   const loadOptions: LoadOptions = options ??
     read().defaults[modelId]?.load ?? {
       contextLength: 8192,
-      gpuLayers: 'all',
+      gpuLayers: 'auto',
       flashAttention: 'auto',
       threads: null,
       batchSize: null
