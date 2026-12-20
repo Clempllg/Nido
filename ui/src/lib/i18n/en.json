@@ -829,6 +829,7 @@
     "RuntimeCrashed": "The model stopped unexpectedly. Reload it to continue the conversation.",
     "GenerationFailed": "The response could not be generated. Try again.",
     "Database": "Nido could not read or write its data. Restart the app; if it persists, open the logs from Settings.",
+    "ModelFileInUse": "The model file is in use. Close the application using it and try again.",
     "Io": "A file operation failed. Check that the folder exists and is writable.",
     "Cancelled": "Cancelled.",
     "InvalidInput": "That value is not valid.",

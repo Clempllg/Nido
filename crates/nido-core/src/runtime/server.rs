@@ -136,6 +136,33 @@ pub trait ServerLauncher: Send + Sync {
     fn launch(&self, spec: LaunchSpec) -> BoxFuture<'_, Result<ServerHandle, RuntimeError>>;
 }
 
+// llama.cpp b13263 opens files with _wfopen on Windows. Extended-length paths let it
+// open deep paths without requiring a system-wide long-path setting or a sidecar manifest.
+fn server_path(path: &std::path::Path) -> String {
+    #[cfg(windows)]
+    if let Ok(absolute) = path.canonicalize() {
+        // Account for relative paths whose absolute form crosses the limit.
+        if path.as_os_str().len() >= 260 || absolute.as_os_str().len() >= 264 {
+            return absolute.to_string_lossy().into_owned();
+        }
+    }
+    path.to_string_lossy().into_owned()
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn long_server_path_is_verbatim_and_preserves_split_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("deep".repeat(40)).join("deep".repeat(40));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("model-00001-of-00002.gguf");
+    std::fs::write(&path, b"").unwrap();
+    let result = server_path(&path);
+    assert!(result.starts_with(r"\\?\"));
+    assert!(result.ends_with("model-00001-of-00002.gguf"));
+    assert_eq!(server_path(tmp.path()), tmp.path().to_string_lossy());
+}
+
 /// Launches the bundled `llama-server` binary.
 #[derive(Debug, Clone)]
 pub struct ProcessLauncher {
@@ -167,14 +194,14 @@ impl ProcessLauncher {
     pub fn args(&self, spec: &LaunchSpec, port: u16) -> Vec<String> {
         let mut args = vec![
             "-m".to_string(),
-            spec.model_path.to_string_lossy().into_owned(),
+            server_path(&spec.model_path),
             "--host".into(),
             "127.0.0.1".into(),
             "--port".into(),
             port.to_string(),
         ];
         if let Some(path) = &spec.mmproj_path {
-            args.extend(["--mmproj".into(), path.to_string_lossy().into_owned()]);
+            args.extend(["--mmproj".into(), server_path(path)]);
         }
         args.extend(spec.load_options.to_args(self.performance_cores));
         args.push("--jinja".into());

@@ -27,6 +27,11 @@ describe('errorMessage()', () => {
       /split variant/
     );
   });
+  it('explains a locked model file', () => {
+    expect(errorMessage({ code: 'Io', details: 'model_file_in_use' })).toMatch(
+      /model file is in use/i
+    );
+  });
   it('maps the OutOfMemory code to the actionable message from the spec', () => {
     expect(errorMessage({ code: 'OutOfMemory' })).toBe(
       'Not enough memory for this model. Choose a smaller variant (Balanced or lower) or a shorter context length.'
