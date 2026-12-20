@@ -70,6 +70,9 @@ pub enum ModelsError {
     /// File system failure.
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    /// Windows refused deletion because another process has the file open.
+    #[error("model file is in use; close the application using it and retry: {0}")]
+    FileInUse(String),
     /// A background task failed.
     #[error("task failed: {0}")]
     Task(String),
@@ -80,11 +83,19 @@ pub enum ModelsError {
 
 impl From<ModelsError> for AppError {
     fn from(err: ModelsError) -> Self {
-        let details = err.to_string();
+        let details = if matches!(&err, ModelsError::FileInUse(_)) {
+            "model_file_in_use".to_string()
+        } else {
+            err.to_string()
+        };
         match err {
             ModelsError::NotFound(_) => AppError::new(ErrorCode::NotFound, "Model not found"),
             ModelsError::Storage(e) => AppError::from(e),
             ModelsError::Io(_) => AppError::new(ErrorCode::Io, "File operation failed"),
+            ModelsError::FileInUse(_) => AppError::new(
+                ErrorCode::Io,
+                "Model file is in use; close the application using it and retry",
+            ),
             ModelsError::Task(_) => AppError::new(ErrorCode::Unknown, "Background task failed"),
             ModelsError::Import(_) => {
                 AppError::new(ErrorCode::InvalidInput, "Scan again before importing")
@@ -342,6 +353,10 @@ impl ModelsService {
                 match std::fs::remove_file(path) {
                     Ok(()) => {}
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    #[cfg(windows)]
+                    Err(e) if matches!(e.raw_os_error(), Some(32 | 33)) => {
+                        return Err(ModelsError::FileInUse(path.display().to_string()));
+                    }
                     Err(e) => return Err(e.into()),
                 }
                 prune_empty_parents(path, &models_dir);
@@ -517,21 +532,51 @@ mod tests {
         r
     }
 
+    #[test]
+    fn file_in_use_converts_to_actionable_error_marker() {
+        let error: AppError = ModelsError::FileInUse("model.gguf".into()).into();
+        assert_eq!(error.code, ErrorCode::Io);
+        assert_eq!(error.details.as_deref(), Some("model_file_in_use"));
+    }
+
     #[tokio::test]
     async fn delete_removes_files_and_empty_parents_only() {
         let tmp = tempfile::tempdir().unwrap();
         let (svc, db) = service();
-        let r = write_model(tmp.path(), "a/b:Q4_K_M", 10);
+        let deep = tmp.path().join("deep".repeat(40)).join("deep".repeat(40));
+        let r = write_model(&deep, "a/b:Q4_K_M", 10);
         installed_models_repo::upsert(&db, &r).unwrap();
         std::fs::create_dir_all(tmp.path().join("keep")).unwrap();
-        svc.delete("a/b:Q4_K_M", tmp.path()).await.unwrap();
-        assert!(!tmp.path().join("a").exists(), "empty parents are pruned");
+        svc.delete("a/b:Q4_K_M", &deep).await.unwrap();
+        assert!(!deep.join("a").exists(), "empty parents are pruned");
         assert!(tmp.path().join("keep").exists());
         assert!(tmp.path().exists());
         assert!(matches!(
             svc.get("a/b:Q4_K_M").await,
             Err(ModelsError::NotFound(_))
         ));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn delete_reports_file_in_use_and_keeps_record() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (svc, db) = service();
+        let r = write_model(tmp.path(), "a/b:Q4_K_M", 10);
+        installed_models_repo::upsert(&db, &r).unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&r.files[0].path)
+            .unwrap();
+        assert!(matches!(
+            svc.delete("a/b:Q4_K_M", tmp.path()).await,
+            Err(ModelsError::FileInUse(_))
+        ));
+        assert!(svc.get("a/b:Q4_K_M").await.is_ok());
+        drop(lock);
+        svc.delete("a/b:Q4_K_M", tmp.path()).await.unwrap();
     }
 
     #[tokio::test]
@@ -637,7 +682,11 @@ mod tests {
     #[tokio::test]
     async fn import_registers_in_place_and_delete_only_unregisters() {
         let tmp = tempfile::tempdir().unwrap();
-        let store = tmp.path().join("store");
+        let store = tmp
+            .path()
+            .join("deep".repeat(40))
+            .join("deep".repeat(40))
+            .join("store");
         let file = store.join("pub/repo/m-Q4_K_M.gguf");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, tiny_gguf()).unwrap();

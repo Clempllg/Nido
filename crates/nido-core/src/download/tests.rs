@@ -360,7 +360,11 @@ fn manager_for(
 
 fn fixture(server: &Server, concurrency: usize) -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
-    let models_dir = tmp.path().join("models");
+    let models_dir = tmp
+        .path()
+        .join("deep".repeat(40))
+        .join("deep".repeat(40))
+        .join("models");
     let db = Arc::new(Database::open(&tmp.path().join("nido.db")).unwrap());
     let manager = manager_for(
         server,

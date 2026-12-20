@@ -8,6 +8,9 @@ export function errorMessage(
   if (error.code === 'DownloadFailed' && error.details === 'large_file_rejected') {
     return t('errors.LargeFileRejected');
   }
+  if (error.code === 'Io' && error.details === 'model_file_in_use') {
+    return t('errors.ModelFileInUse');
+  }
   const key = `errors.${error.code}` as MessageKey;
   const message = t(key);
   return message === key ? t('errors.Unknown') : message;
