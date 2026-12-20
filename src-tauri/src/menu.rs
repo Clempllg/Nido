@@ -162,6 +162,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<(Menu<R>, MenuHand
     let add_files = item(id::ADD_FILES, "Add Files…", None)?;
     let add_folder = item(id::ADD_FOLDER, "Add Folder as Context…", None)?;
 
+    #[cfg(not(target_os = "windows"))]
     let app_menu = Submenu::with_items(
         app,
         "Nido",
@@ -180,6 +181,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<(Menu<R>, MenuHand
             &PredefinedMenuItem::quit(app, None)?,
         ],
     )?;
+    #[cfg(not(target_os = "windows"))]
     let file_menu = Submenu::with_items(
         app,
         "File",
@@ -192,6 +194,23 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<(Menu<R>, MenuHand
             &delete_chat,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::close_window(app, None)?,
+        ],
+    )?;
+    #[cfg(target_os = "windows")]
+    let file_menu = Submenu::with_items(
+        app,
+        "File",
+        true,
+        &[
+            &new_chat,
+            &PredefinedMenuItem::separator(app)?,
+            &export_chat,
+            &rename_chat,
+            &delete_chat,
+            &PredefinedMenuItem::separator(app)?,
+            &settings,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, None)?,
         ],
     )?;
     let edit_menu = Submenu::with_items(
@@ -246,6 +265,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<(Menu<R>, MenuHand
             &PredefinedMenuItem::maximize(app, None)?,
         ],
     )?;
+    #[cfg(not(target_os = "windows"))]
     let menu = Menu::with_items(
         app,
         &[
@@ -256,6 +276,11 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<(Menu<R>, MenuHand
             &chat_menu,
             &window_menu,
         ],
+    )?;
+    #[cfg(target_os = "windows")]
+    let menu = Menu::with_items(
+        app,
+        &[&file_menu, &edit_menu, &view_menu, &chat_menu, &window_menu],
     )?;
     let handles = [
         (id::EXPORT_CHAT, export_chat),
