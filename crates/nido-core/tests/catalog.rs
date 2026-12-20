@@ -692,18 +692,68 @@ async fn background_pass_aborts_on_rate_limit_instead_of_hammering() {
     assert!(n <= 6, "{n} requests");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recommendations_start_a_single_background_pass() {
     let server = MockServer::start().await;
+    // Keep the first repository request in flight until the second open returns. This
+    // tests overlapping passes without depending on scheduler timing.
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let started_tx = std::sync::Mutex::new(Some(started_tx));
+    let release_rx = std::sync::Mutex::new(release_rx);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/models/{REPO}")))
+        .respond_with(move |_: &Request| {
+            if let Some(tx) = started_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+                let _ = release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10));
+            }
+            ResponseTemplate::new(404)
+        })
+        .mount(&server)
+        .await;
     let db = Arc::new(Database::open_in_memory().unwrap());
     let svc = service_with_policy(&server.uri(), &db, instant_refresh(2));
     svc.recommendations(8192).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), started_rx)
+        .await
+        .expect("first refresh did not start")
+        .unwrap();
     svc.recommendations(8192).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let n = server.received_requests().await.unwrap().len();
-    // 2 repositories x 2 calls + search, once; never one pass per open.
-    assert!(n <= 5 + 5, "{n} requests");
-    assert!(n >= 5, "{n} requests");
+    release_tx.send(()).unwrap();
+
+    let requests = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let requests = server.received_requests().await.unwrap();
+            // Two 404 model-info requests, then the top-downloads search.
+            if requests.len() >= 3 {
+                break requests;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("background pass did not finish its requests");
+    let repo_paths: std::collections::HashSet<_> = requests
+        .iter()
+        .map(|r| r.url.path())
+        .filter(|path| path.starts_with("/api/models/"))
+        .collect();
+    assert_eq!(repo_paths.len(), 2, "{requests:?}");
+    assert!(repo_paths.contains(format!("/api/models/{REPO}").as_str()));
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.url.path() == "/api/models")
+            .count(),
+        1,
+        "{requests:?}"
+    );
+    assert_eq!(requests_to(&requests, "/tree/"), 0, "{requests:?}");
+    assert_eq!(requests.len(), 3, "{requests:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
