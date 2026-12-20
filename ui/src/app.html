@@ -9,6 +9,7 @@
       (function () {
         var root = document.documentElement;
         root.dataset.native = String('__TAURI_INTERNALS__' in window);
+        root.dataset.windows = String(/Win/i.test(navigator.platform));
         try {
           var saved = JSON.parse(localStorage.getItem('nido.appearance') || '{}');
           for (var key in saved) root.dataset[key] = saved[key];
