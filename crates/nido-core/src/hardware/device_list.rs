@@ -173,6 +173,13 @@ mod tests {
     }
 
     #[test]
+    fn parses_pinned_windows_capture_without_a_compatible_gpu() {
+        // Windows Server 2025, Microsoft Hyper-V Video, CI diagnostic run 50555619725.
+        let stdout = include_str!("../../tests/fixtures/devices-b13263-windows-hyperv.txt");
+        assert!(parse(stdout).unwrap().is_empty());
+    }
+
+    #[test]
     fn missing_or_truncated_output_does_not_report_no_gpu() {
         assert!(parse("").is_err());
         assert!(parse("Available devices:\r\n").is_err());
