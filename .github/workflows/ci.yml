@@ -81,7 +81,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -C ui lint
       - run: pnpm -C ui check
-      - run: pnpm -C ui test
+      # Keep the performance assertions meaningful on shared Linux runners.
+      - run: pnpm -C ui test --maxWorkers=1
       - run: pnpm -C ui build
 
   windows:
