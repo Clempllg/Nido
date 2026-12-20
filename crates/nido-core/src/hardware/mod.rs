@@ -9,6 +9,7 @@ mod device_list;
 #[cfg(target_os = "macos")]
 mod metal;
 mod profiler;
+#[cfg(not(windows))]
 mod sysctl;
 
 use std::sync::{Arc, Mutex};
