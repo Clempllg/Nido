@@ -1421,3 +1421,71 @@ async fn a_missing_folder_fails_the_turn_without_storing_the_message() {
         .is_empty());
     assert!(f.fake.script.requests.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn automatic_gpu_offload_reaches_launcher_and_explicit_values_win() {
+    use crate::hardware::{
+        HardwareDetector, HardwareError, HardwareProfile, HardwareService, MemoryTopology,
+    };
+    use crate::options::GpuLayers;
+    struct Discrete;
+    impl HardwareDetector for Discrete {
+        fn detect(&self) -> Result<HardwareProfile, HardwareError> {
+            Ok(HardwareProfile {
+                memory_topology: MemoryTopology::Discrete {
+                    ram_bytes: 32 << 30,
+                    vram_bytes: 5 << 30,
+                },
+                machine_name: String::new(),
+                model_identifier: String::new(),
+                chip_name: String::new(),
+                cpu_performance_cores: 4,
+                cpu_efficiency_cores: 0,
+                gpu_devices: vec![],
+                gpu_cores: None,
+                memory_bandwidth_gbps: None,
+                os_name: String::new(),
+                os_version: String::new(),
+            })
+        }
+    }
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let mut model = record("a/b:Q4_K_M", 1);
+    model.total_bytes = 8 << 30;
+    model.metadata.block_count = 32;
+    installed_models_repo::upsert(&db, &model).unwrap();
+    let fake = FakeLauncher::default();
+    let runtime = Runtime::new(Arc::new(fake.clone()), RuntimeConfig::default());
+    let service = ChatService::new_with_hardware(
+        Arc::clone(&db),
+        runtime,
+        ModelsService::new(Arc::clone(&db)),
+        Arc::new(SettingsService::new(
+            Arc::clone(&db),
+            std::path::Path::new("/data"),
+        )),
+        test_providers(&db),
+        Some(Arc::new(HardwareService::new(Arc::new(Discrete)))),
+    );
+    for value in [GpuLayers::Auto, GpuLayers::Count(7), GpuLayers::All] {
+        service
+            .load_model(
+                "a/b:Q4_K_M",
+                Some(LoadOptions {
+                    gpu_layers: value,
+                    ..Default::default()
+                }),
+            )
+            .await
+            .unwrap();
+        if value == GpuLayers::Auto {
+            assert!(
+                matches!(service.runtime().state(), RuntimeState::Ready { load_options, .. } if load_options.gpu_layers == GpuLayers::Auto)
+            );
+        }
+    }
+    let launches = fake.script.launches.lock().unwrap();
+    assert!(matches!(launches[0].load_options.gpu_layers, GpuLayers::Count(n) if n > 0 && n < 32));
+    assert_eq!(launches[1].load_options.gpu_layers, GpuLayers::Count(7));
+    assert_eq!(launches[2].load_options.gpu_layers, GpuLayers::All);
+}

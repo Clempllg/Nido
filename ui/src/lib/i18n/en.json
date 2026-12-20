@@ -625,6 +625,8 @@
       "contextLength": "Context length",
       "gpuLayers": "GPU layers",
       "gpuLayersAll": "All",
+      "gpuLayersAuto": "Auto",
+      "gpuLayersCustom": "Custom",
       "flashAttention": "Flash attention",
       "flashOptions": {
         "auto": "Auto",
@@ -958,6 +960,8 @@
     "advanced": "Advanced",
     "gpuLayers": "GPU layers",
     "gpuAll": "All",
+    "gpuAuto": "Auto",
+    "gpuCustom": "Custom",
     "flashAttention": "Flash attention",
     "flash": {
       "auto": "Auto",

@@ -535,8 +535,12 @@ describe('Engine settings', () => {
     await user.type(screen.getByRole('spinbutton', { name: 'Batch size' }), '512');
     await user.tab();
     await waitFor(() => expect(settings.value.engine.batchSize).toBe(512));
-    await user.click(screen.getByRole('switch', { name: 'All' }));
+    await user.click(screen.getByRole('radio', { name: 'All' }));
+    await waitFor(() => expect(settings.value.engine.gpuLayers).toBe('all'));
+    await user.click(screen.getByRole('radio', { name: 'Custom' }));
     await waitFor(() => expect(settings.value.engine.gpuLayers).toBe(99));
+    await user.click(screen.getAllByRole('radio', { name: 'Auto' })[0]);
+    await waitFor(() => expect(settings.value.engine.gpuLayers).toBe('auto'));
     await user.click(screen.getByRole('radio', { name: 'On' }));
     await waitFor(() => expect(settings.value.engine.flashAttention).toBe('on'));
   });

@@ -20,7 +20,7 @@ export const defaultSettings: Settings = {
   models: { directory: '' },
   engine: {
     contextLength: 8192,
-    gpuLayers: 'all',
+    gpuLayers: 'auto',
     flashAttention: 'auto',
     threads: 'auto',
     batchSize: null,

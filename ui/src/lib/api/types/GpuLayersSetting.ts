@@ -3,4 +3,4 @@
 /**
  * `"all"` or a number of GPU layers.
  */
-export type GpuLayersSetting = "all" | number;
+export type GpuLayersSetting = "auto" | "all" | number;

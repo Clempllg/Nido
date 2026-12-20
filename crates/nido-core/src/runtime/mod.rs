@@ -74,6 +74,8 @@ pub struct LoadRequest {
     pub weights_bytes: u64,
     /// Load options.
     pub options: LoadOptions,
+    /// Effective offload for this launch, while retaining the requested options.
+    pub resolved_gpu_layers: Option<crate::options::GpuLayers>,
 }
 
 struct Running {
@@ -326,7 +328,13 @@ impl Runtime {
                     .launch(LaunchSpec {
                         model_path: request.model_path.clone(),
                         mmproj_path: request.mmproj_path.clone(),
-                        load_options: request.options.clone(),
+                        load_options: {
+                            let mut options = request.options.clone();
+                            if let Some(layers) = request.resolved_gpu_layers {
+                                options.gpu_layers = layers;
+                            }
+                            options
+                        },
                     })
                     .await?,
             );

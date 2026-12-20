@@ -26,6 +26,7 @@ fn req(id: &str) -> LoadRequest {
         mmproj_path: None,
         weights_bytes: 100,
         options: LoadOptions::default(),
+        resolved_gpu_layers: None,
     }
 }
 

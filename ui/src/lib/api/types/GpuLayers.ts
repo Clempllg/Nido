@@ -3,4 +3,4 @@
 /**
  * GPU offload: all layers or a count.
  */
-export type GpuLayers = "all" | number;
+export type GpuLayers = "auto" | "all" | number;
