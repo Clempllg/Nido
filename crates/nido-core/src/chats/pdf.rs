@@ -405,4 +405,221 @@ mod tests {
         release.await.unwrap();
         assert_eq!(error.code, ErrorCode::DocumentTooLarge);
     }
+
+    /// A zlib stream that inflates to `1 + 258 * matches` zero bytes in about 13 bits per 258
+    /// bytes (fixed Huffman block: one literal, then length-258 distance-1 matches). Built by
+    /// hand so no compression crate is needed.
+    fn zlib_zero_bomb(matches: usize) -> Vec<u8> {
+        let mut bits: Vec<bool> = Vec::new();
+        let mut code = |value: u32, length: u32| {
+            for shift in (0..length).rev() {
+                bits.push(value >> shift & 1 == 1);
+            }
+        };
+        code(1, 1); // final block
+        bits_lsb(&mut code, 1, 2); // fixed Huffman
+        code(0x30, 8); // literal 0
+        for _ in 0..matches {
+            code(0xc5, 8); // length 258
+            code(0, 5); // distance 1
+        }
+        code(0, 7); // end of block
+        let mut out = vec![0x78, 0x9c];
+        for chunk in bits.chunks(8) {
+            let mut byte = 0u8;
+            for (index, bit) in chunk.iter().enumerate() {
+                byte |= u8::from(*bit) << index;
+            }
+            out.push(byte);
+        }
+        let length = (1 + 258 * matches) as u32;
+        out.extend((((length % 65521) << 16) | 1).to_be_bytes());
+        out
+    }
+
+    /// Writes a multi-bit header field least significant bit first, as DEFLATE does.
+    fn bits_lsb(code: &mut impl FnMut(u32, u32), value: u32, length: u32) {
+        for shift in 0..length {
+            code(value >> shift & 1, 1);
+        }
+    }
+
+    #[test]
+    fn a_decompression_bomb_is_unreadable() {
+        use lopdf::{dictionary, Stream};
+        // 20 MiB of zeros in about 100 KiB, over the 4 MiB stream limit.
+        let bomb = zlib_zero_bomb(20 * 1024 * 1024 / 258);
+        assert!(bomb.len() < 200 * 1024);
+        let bytes = build_pdf_with_font(&["BT ET"], |doc| {
+            let id = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1",
+            "BaseFont" => "Helvetica" });
+            // The bomb is an unused stream that loading must still decode safely.
+            doc.add_object(Stream::new(dictionary! { "Filter" => "FlateDecode" }, bomb));
+            id
+        });
+        assert!(matches!(extract(&bytes), Reply::Unreadable(_)));
+    }
+
+    #[test]
+    fn a_bomb_as_page_content_is_unreadable() {
+        let bomb = zlib_zero_bomb(20 * 1024 * 1024 / 258);
+        let mut doc = Document::load_mem(&build_pdf(&["BT ET"])).unwrap();
+        let content = doc
+            .page_iter()
+            .next()
+            .and_then(|page| doc.get_page_contents(page).first().copied())
+            .unwrap();
+        let stream = doc
+            .get_object_mut(content)
+            .unwrap()
+            .as_stream_mut()
+            .unwrap();
+        stream.dict.set("Filter", "FlateDecode");
+        stream.content = bomb;
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        assert!(matches!(
+            extract(&bytes),
+            Reply::Unreadable(Unreadable::PageText)
+        ));
+    }
+
+    fn encrypted_pdf(user_password: &str) -> Vec<u8> {
+        use lopdf::{EncryptionState, EncryptionVersion, Permissions};
+        let mut doc = Document::load_mem(&build_pdf(&[&page_text("Locked text")])).unwrap();
+        let id = lopdf::Object::string_literal(*b"0123456789abcdef");
+        doc.trailer.set("ID", vec![id.clone(), id]);
+        let state = EncryptionState::try_from(EncryptionVersion::V2 {
+            document: &doc,
+            owner_password: "owner",
+            user_password,
+            key_length: 128,
+            permissions: Permissions::all(),
+        })
+        .unwrap();
+        doc.encrypt(&state).unwrap();
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn a_password_protected_pdf_is_unreadable() {
+        let bytes = encrypted_pdf("secret");
+        assert!(matches!(
+            extract(&bytes),
+            Reply::Unreadable(Unreadable::Encrypted)
+        ));
+    }
+
+    #[test]
+    fn a_pdf_encrypted_with_an_empty_user_password_is_read() {
+        let sections = extract(&encrypted_pdf("")).into_result().unwrap();
+        assert_eq!(sections[0].text.trim(), "Locked text");
+    }
+
+    #[cfg(unix)]
+    async fn read_stub(
+        body: &str,
+        deadline: Duration,
+    ) -> (Result<Vec<DocumentSection>, AppError>, Duration) {
+        let dir = tempfile::tempdir().unwrap();
+        let worker = stub_worker(dir.path(), body);
+        let slots = Semaphore::new(1);
+        let started = std::time::Instant::now();
+        let result = read_with(&worker, &slots, deadline, b"%PDF").await;
+        (result, started.elapsed())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stalled_worker_is_killed_at_the_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let worker = stub_worker(
+            dir.path(),
+            &format!("echo $$ > '{}'\nexec sleep 30", pid_file.display()),
+        );
+        let slots = Semaphore::new(1);
+        let started = std::time::Instant::now();
+        let error = read_with(&worker, &slots, Duration::from_millis(500), b"%PDF")
+            .await
+            .unwrap_err();
+        let elapsed = started.elapsed();
+        assert_eq!(error.code, ErrorCode::DocumentUnreadable);
+        assert!(elapsed >= Duration::from_millis(500), "{elapsed:?}");
+        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+
+        let pid = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .to_string();
+        let mut gone = false;
+        for _ in 0..50 {
+            let alive = std::process::Command::new("kill")
+                .args(["-0", &pid])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success();
+            if !alive {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(gone, "worker process {pid} is still running");
+        // The slot is free again.
+        assert_eq!(slots.available_permits(), 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_worker_reply_over_the_cap_is_unreadable() {
+        let body = "cat >/dev/null\nhead -c 3000000 /dev/zero | tr '\\0' 'a'";
+        let (result, _) = read_stub(body, Duration::from_secs(5)).await;
+        assert_eq!(result.unwrap_err().code, ErrorCode::DocumentUnreadable);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_crashing_worker_is_unreadable() {
+        let (result, _) = read_stub("cat >/dev/null\nexit 3", Duration::from_secs(5)).await;
+        assert_eq!(result.unwrap_err().code, ErrorCode::DocumentUnreadable);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_worker_that_exits_without_reading_is_unreadable() {
+        let (result, _) = read_stub("exit 1", Duration::from_secs(5)).await;
+        assert_eq!(result.unwrap_err().code, ErrorCode::DocumentUnreadable);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_malformed_worker_reply_is_unreadable() {
+        let (result, _) =
+            read_stub("cat >/dev/null\necho 'not json'", Duration::from_secs(5)).await;
+        assert_eq!(result.unwrap_err().code, ErrorCode::DocumentUnreadable);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_missing_worker_executable_is_unreadable() {
+        let slots = Semaphore::new(1);
+        let error = read_with(Path::new("/nonexistent/worker"), &slots, DEADLINE, b"%PDF")
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::DocumentUnreadable);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_worker_reply_is_returned_as_text() {
+        let body = r#"cat >/dev/null
+echo '{"Text":[{"page":1,"text":"stub"}]}'"#;
+        let (result, _) = read_stub(body, Duration::from_secs(5)).await;
+        let sections = result.unwrap();
+        assert_eq!(sections[0].text, "stub");
+    }
 }
