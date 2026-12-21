@@ -6,6 +6,7 @@
 mod chip_table;
 #[cfg(any(windows, test))]
 mod device_list;
+mod gpu_bandwidth;
 #[cfg(target_os = "macos")]
 mod metal;
 mod profiler;
@@ -19,6 +20,7 @@ use sysinfo::System;
 use ts_rs::TS;
 
 pub use chip_table::{memory_bandwidth_gbps, parse_chip_name, AppleChip, ChipTier};
+pub use gpu_bandwidth::{bandwidth_from_transfer_rate, gpu_memory_bandwidth_gbps};
 pub use profiler::{parse_profiler_json, ProfilerInfo};
 
 /// Errors raised by hardware detection.
@@ -327,6 +329,14 @@ impl HardwareDetector for SystemDetector {
     }
 }
 
+#[cfg(any(windows, test))]
+fn largest_dedicated_gpu(devices: &[GpuDevice]) -> Option<&GpuDevice> {
+    devices
+        .iter()
+        .filter(|gpu| gpu.dedicated)
+        .max_by_key(|gpu| gpu.total_bytes)
+}
+
 /// Windows detector configured with the same sidecar used for inference.
 #[cfg(target_os = "windows")]
 struct WindowsDetector(std::path::PathBuf);
@@ -342,11 +352,9 @@ impl HardwareDetector for WindowsDetector {
             return Err(HardwareError::Parse("system RAM is unavailable".into()));
         }
         let gpu_devices = device_list::detect(&self.0)?;
-        let vram = gpu_devices
-            .iter()
-            .filter(|gpu| gpu.dedicated)
-            .map(|gpu| gpu.total_bytes)
-            .max();
+        let selected_gpu = largest_dedicated_gpu(&gpu_devices);
+        let vram = selected_gpu.map(|gpu| gpu.total_bytes);
+        let bandwidth = selected_gpu.and_then(|gpu| gpu_memory_bandwidth_gbps(&gpu.name));
         let chip_name = system
             .cpus()
             .first()
@@ -368,7 +376,7 @@ impl HardwareDetector for WindowsDetector {
             cpu_efficiency_cores: 0,
             gpu_devices,
             gpu_cores: None,
-            memory_bandwidth_gbps: None,
+            memory_bandwidth_gbps: bandwidth,
             os_name: "Windows".into(),
             os_version: System::os_version().unwrap_or_default(),
         })
@@ -586,6 +594,34 @@ mod tests {
         assert_eq!(det.0.load(Ordering::SeqCst), 1);
         svc.rescan().await.unwrap();
         assert_eq!(det.0.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn bandwidth_uses_the_same_gpu_as_the_memory_budget() {
+        let devices = vec![
+            GpuDevice {
+                name: "NVIDIA GeForce RTX 3090".into(),
+                total_bytes: 24,
+                free_bytes: 20,
+                dedicated: true,
+            },
+            GpuDevice {
+                name: "AMD Radeon RX 7900 XT".into(),
+                total_bytes: 20,
+                free_bytes: 19,
+                dedicated: true,
+            },
+            GpuDevice {
+                name: "integrated".into(),
+                total_bytes: 64,
+                free_bytes: 40,
+                dedicated: false,
+            },
+        ];
+        let selected = largest_dedicated_gpu(&devices).unwrap();
+        assert_eq!(selected.total_bytes, 24);
+        assert_eq!(gpu_memory_bandwidth_gbps(&selected.name), Some(936.0));
+        assert!(largest_dedicated_gpu(&devices[2..]).is_none());
     }
 
     #[test]
