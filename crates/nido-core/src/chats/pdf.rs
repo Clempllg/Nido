@@ -35,6 +35,12 @@ static WORKER_SLOTS: Semaphore = Semaphore::const_new(2);
 
 /// Call before initializing the desktop app. Returns an exit status in the private worker
 /// subprocess. A normal invocation records its executable as the PDF worker for this process.
+///
+/// Any process started with `--nido-pdf-worker` as its first argument enters worker mode: it
+/// reads a document from stdin, writes the extracted text to stdout and exits, without opening a
+/// window or touching user data. That is harmless: the mode exposes nothing the app does not
+/// already do for a document the user picked, and a user who can launch the binary with
+/// arguments can already run the app itself.
 pub fn initialize_pdf_worker() -> Option<ExitCode> {
     if std::env::args_os().nth(1).as_deref() == Some(WORKER_ARG.as_ref()) {
         return Some(match serve(io::stdin().lock(), io::stdout().lock()) {
