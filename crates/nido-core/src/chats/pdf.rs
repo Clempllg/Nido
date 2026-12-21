@@ -103,8 +103,11 @@ fn extract(bytes: &[u8]) -> Reply {
         if text.trim().is_empty() {
             continue;
         }
-        if text.contains('\0') {
-            return Reply::Unreadable;
+        // `validate` rejects a section containing NUL, so one bad page must not sink the
+        // document. NUL and U+FFFD (a failed decode) carry no text: drop them.
+        let text = text.replace(['\0', '\u{fffd}'], "");
+        if text.trim().is_empty() {
+            continue;
         }
         text_bytes += text.len();
         if text_bytes > MAX_TEXT_BYTES {
@@ -201,6 +204,114 @@ async fn run(mut command: Command, bytes: &[u8]) -> io::Result<Reply> {
 mod tests {
     use super::*;
     use crate::error::ErrorCode;
+
+    /// Builds a one-font PDF with one page per content stream.
+    fn build_pdf(contents: &[&str]) -> Vec<u8> {
+        use lopdf::dictionary;
+        build_pdf_with_font(contents, |doc| {
+            doc.add_object(dictionary! {
+                "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+            })
+        })
+    }
+
+    /// Like [`build_pdf`], with the font (named `F1`) created by `font`.
+    fn build_pdf_with_font(
+        contents: &[&str],
+        font: impl FnOnce(&mut Document) -> lopdf::ObjectId,
+    ) -> Vec<u8> {
+        use lopdf::{dictionary, Object, Stream};
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = font(&mut doc);
+        let resources = dictionary! { "Font" => dictionary! { "F1" => font_id } };
+        let mut kids = Vec::new();
+        for content in contents {
+            let content_id =
+                doc.add_object(Stream::new(dictionary! {}, content.as_bytes().to_vec()));
+            let page_id = doc.add_object(dictionary! {
+                "Type" => "Page", "Parent" => pages_id, "Contents" => content_id,
+                "MediaBox" => vec![0.into(), 0.into(), 300.into(), 300.into()],
+                "Resources" => resources.clone(),
+            });
+            kids.push(Object::Reference(page_id));
+        }
+        doc.objects.insert(
+            pages_id,
+            dictionary! {
+                "Type" => "Pages", "Count" => kids.len() as i64, "Kids" => kids,
+            }
+            .into(),
+        );
+        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog_id);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        bytes
+    }
+
+    fn page_text(text: &str) -> String {
+        format!("BT /F1 12 Tf 20 200 Td ({text}) Tj ET")
+    }
+
+    /// A Type0 / Identity-H font whose ToUnicode CMap maps code 1 to NUL, 2 to U+FFFD, 3 to "A",
+    /// 4 to "fi" (a ligature glyph) and 5 to "é".
+    fn to_unicode_font(doc: &mut Document) -> lopdf::ObjectId {
+        use lopdf::{dictionary, Stream};
+        let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
+            /CMapName /Test def /CMapType 2 def\n\
+            1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+            5 beginbfchar\n<0001> <0000>\n<0002> <FFFD>\n<0003> <0041>\n\
+            <0004> <00660069>\n<0005> <00E9>\nendbfchar\n\
+            endcmap CMapName currentdict /CMap defineresource pop end end";
+        let to_unicode = doc.add_object(Stream::new(dictionary! {}, cmap.as_bytes().to_vec()));
+        let descriptor = doc.add_object(dictionary! {
+            "Type" => "FontDescriptor", "FontName" => "ABCDEF+Test", "Flags" => 4,
+        });
+        let descendant = doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => "ABCDEF+Test",
+            "CIDSystemInfo" => dictionary! {
+                "Registry" => lopdf::Object::string_literal("Adobe"),
+                "Ordering" => lopdf::Object::string_literal("Identity"),
+                "Supplement" => 0,
+            },
+            "FontDescriptor" => descriptor,
+        });
+        doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "ABCDEF+Test",
+            "Encoding" => "Identity-H", "DescendantFonts" => vec![descendant.into()],
+            "ToUnicode" => to_unicode,
+        })
+    }
+
+    #[test]
+    fn to_unicode_text_is_extracted_and_nul_is_stripped() {
+        let content = "BT /F1 12 Tf 20 200 Td <00030001000200040005> Tj ET";
+        let bytes = build_pdf_with_font(&[content], to_unicode_font);
+        let sections = extract(&bytes).into_result().unwrap();
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].text.trim(), "Afi\u{e9}");
+    }
+
+    #[test]
+    fn a_page_of_only_nul_bytes_does_not_reject_the_document() {
+        let kept = "BT /F1 12 Tf 20 200 Td <0003> Tj ET";
+        let bad = "BT /F1 12 Tf 20 200 Td <00010002> Tj ET";
+        let bytes = build_pdf_with_font(&[bad, kept], to_unicode_font);
+        let sections = extract(&bytes).into_result().unwrap();
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].page, Some(2));
+        assert_eq!(sections[0].text.trim(), "A");
+    }
+
+    #[test]
+    fn every_page_with_text_is_kept_in_order() {
+        let bytes = build_pdf(&[&page_text("First"), &page_text("Second")]);
+        let sections = extract(&bytes).into_result().unwrap();
+        let pages: Vec<_> = sections.iter().map(|section| section.page).collect();
+        assert_eq!(pages, [Some(1), Some(2)]);
+        assert_eq!(sections[1].text.trim(), "Second");
+    }
 
     #[test]
     fn text_keeps_its_page_number() {
