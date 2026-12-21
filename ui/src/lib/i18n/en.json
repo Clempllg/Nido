@@ -267,6 +267,7 @@
       "summaryNoBandwidth": "{machine} · {chip} · {memory} · {usable} usable for models",
       "loading": "Detecting your computer…",
       "discreteSummary": "{machine} · {chip} · {gpu} · {vram} VRAM · {ram} RAM",
+      "sharedGpuSummary": "{machine} · {chip} · {gpu} · {ram} RAM",
       "cpuSummary": "{machine} · {chip} · {ram} RAM",
       "bandwidthSuffix": " · {bandwidth} GB/s"
     },

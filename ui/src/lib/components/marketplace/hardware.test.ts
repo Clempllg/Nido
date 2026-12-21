@@ -60,13 +60,33 @@ describe.each([
 describe.each([
   ['marketplace', HardwareCard],
   ['settings', HardwareSection]
-] as const)('%s discrete bandwidth', (_surface, component) => {
-  it('shows a reported bandwidth', () => {
+] as const)('%s GPU details', (_surface, component) => {
+  it('shows the GPU associated with the reported VRAM and bandwidth', () => {
     hardware.profile = {
       ...profile({ kind: 'discrete', ramBytes: 32 * gib, vramBytes: 8 * gib }),
+      gpuDevices: [
+        { name: 'Shared GPU', totalBytes: 32 * gib, freeBytes: 28 * gib, dedicated: false },
+        { name: 'Smaller GPU', totalBytes: 4 * gib, freeBytes: 3 * gib, dedicated: true },
+        { name: 'Test GPU', totalBytes: 8 * gib, freeBytes: 7 * gib, dedicated: true }
+      ],
       memoryBandwidthGbps: 448
     };
     const { container } = render(component);
+    expect(container).toHaveTextContent('Test GPU');
     expect(container).toHaveTextContent('448 GB/s');
+    expect(container).not.toHaveTextContent('Shared GPU');
+    expect(container).not.toHaveTextContent('Smaller GPU');
+  });
+
+  it('names shared graphics without labelling system RAM as VRAM', () => {
+    hardware.profile = {
+      ...profile({ kind: 'cpuOnly', ramBytes: 32 * gib }),
+      gpuDevices: [
+        { name: 'Integrated GPU', totalBytes: 32 * gib, freeBytes: 28 * gib, dedicated: false }
+      ]
+    };
+    const { container } = render(component);
+    expect(container).toHaveTextContent('Integrated GPU');
+    expect(container).not.toHaveTextContent('VRAM');
   });
 });
