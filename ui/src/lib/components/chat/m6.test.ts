@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -535,11 +535,12 @@ describe('Engine settings', () => {
     await user.type(screen.getByRole('spinbutton', { name: 'Batch size' }), '512');
     await user.tab();
     await waitFor(() => expect(settings.value.engine.batchSize).toBe(512));
-    await user.click(screen.getByRole('radio', { name: 'All' }));
+    const gpuLayers = within(screen.getByRole('radiogroup', { name: 'GPU layers' }));
+    await user.click(gpuLayers.getByRole('radio', { name: 'All' }));
     await waitFor(() => expect(settings.value.engine.gpuLayers).toBe('all'));
-    await user.click(screen.getByRole('radio', { name: 'Custom' }));
+    await user.click(gpuLayers.getByRole('radio', { name: 'Custom' }));
     await waitFor(() => expect(settings.value.engine.gpuLayers).toBe(99));
-    await user.click(screen.getAllByRole('radio', { name: 'Auto' })[0]);
+    await user.click(gpuLayers.getByRole('radio', { name: 'Auto' }));
     await waitFor(() => expect(settings.value.engine.gpuLayers).toBe('auto'));
     await user.click(screen.getByRole('radio', { name: 'On' }));
     await waitFor(() => expect(settings.value.engine.flashAttention).toBe('on'));
