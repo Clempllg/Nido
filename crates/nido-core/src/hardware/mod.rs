@@ -13,7 +13,7 @@ mod profiler;
 #[cfg(not(windows))]
 mod sysctl;
 #[cfg(any(windows, test))]
-mod winsat;
+mod windows_memory;
 
 use std::sync::{Arc, Mutex};
 
@@ -152,7 +152,7 @@ pub struct HardwareProfile {
     pub gpu_cores: Option<u32>,
     /// Bandwidth in GB/s for the memory used by the current estimator.
     pub memory_bandwidth_gbps: Option<f64>,
-    /// Measured system RAM bandwidth in GB/s when VRAM is a separate memory pool.
+    /// System RAM bandwidth in GB/s when VRAM is a separate memory pool.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub system_memory_bandwidth_gbps: Option<f64>,
@@ -361,7 +361,7 @@ impl HardwareDetector for WindowsDetector {
         let gpu_devices = device_list::detect(&self.0)?;
         let selected_gpu = largest_dedicated_gpu(&gpu_devices);
         let vram = selected_gpu.map(|gpu| gpu.total_bytes);
-        let ram_bandwidth = winsat::system_memory_bandwidth(ram);
+        let ram_bandwidth = windows_memory::detect_bandwidth_gbps();
         let bandwidth = match selected_gpu {
             Some(gpu) => gpu_memory_bandwidth_gbps(&gpu.name),
             None => ram_bandwidth,
@@ -585,6 +585,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn discrete_profile_exposes_ram_bandwidth_without_assuming_vram_bandwidth() {
+        let mut profile = MockDetector(MemoryTopology::Discrete {
+            ram_bytes: 32 * GIB,
+            vram_bytes: 8 * GIB,
+        })
+        .detect()
+        .unwrap();
+        profile.system_memory_bandwidth_gbps = Some(89.6);
+
+        let env = crate::estimate::EstimateEnv::from_profile(&profile, None, 0);
+        assert_eq!(env.bandwidth_gbps, Some(89.6));
+        let gpu = env.discrete.unwrap();
+        assert_eq!(gpu.budget_bytes, 8 * GIB);
+        assert_eq!(gpu.bandwidth_gbps, None);
+    }
+
     struct Counting(AtomicUsize);
     impl HardwareDetector for Counting {
         fn detect(&self) -> Result<HardwareProfile, HardwareError> {
@@ -617,7 +634,7 @@ mod tests {
         });
         let mut profile = detector.detect().unwrap();
         profile.memory_bandwidth_gbps = Some(512.0);
-        profile.system_memory_bandwidth_gbps = Some(12.655_235_102_685_26);
+        profile.system_memory_bandwidth_gbps = Some(89.6);
 
         let env = crate::estimate::EstimateEnv::from_profile(&profile, None, 0);
         assert_eq!(env.bandwidth_gbps, profile.system_memory_bandwidth_gbps);

@@ -93,6 +93,17 @@ describe('Settings modal sections', () => {
     expect(await screen.findByRole('dialog', { name: 'Settings — Hardware' })).toBeVisible();
   });
 
+  it('links from the models folder to the existing model import controls', async () => {
+    const user = userEvent.setup();
+    render(Host, { component: SettingsModal });
+    ui.openSettings('models');
+    expect(await screen.findByText(/This folder is where downloads are saved/)).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: /Providers > Existing models/ }));
+    expect(await screen.findByRole('dialog', { name: 'Settings — Providers' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Existing models on this computer' })).toHaveFocus();
+  });
+
   it('keeps the download settings inside Models & Storage', async () => {
     render(Host, { component: SettingsModal });
     ui.openSettings('models');

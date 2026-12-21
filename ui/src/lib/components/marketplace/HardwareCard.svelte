@@ -4,7 +4,7 @@
   import { t } from '#lib/i18n/t';
   import { hardware } from '#lib/stores/hardware.svelte';
   import { formatBytes, formatMemory } from '#lib/utils/format';
-  import { memoryAmounts } from '#lib/utils/hardware';
+  import { hardwareGpuName, memoryAmounts } from '#lib/utils/hardware';
   import { Card, Skeleton } from '../ui';
 
   onMount(() => {
@@ -14,7 +14,32 @@
   const summary = $derived.by(() => {
     const p = hardware.profile;
     if (!p) return '';
-    const memory = memoryAmounts(p.memoryTopology);
+    const topology = p.memoryTopology;
+    if (topology.kind !== 'unified') {
+      const gpu = hardwareGpuName(p);
+      const params = {
+        machine: p.machineName,
+        chip: p.chipName,
+        ram: formatMemory(topology.ramBytes),
+        gpu: gpu ?? t('common.unknown'),
+        vram: topology.kind === 'discrete' ? formatMemory(topology.vramBytes) : ''
+      };
+      const base = t(
+        topology.kind === 'discrete'
+          ? 'marketplace.hardware.discreteSummary'
+          : gpu
+            ? 'marketplace.hardware.sharedGpuSummary'
+            : 'marketplace.hardware.cpuSummary',
+        params
+      );
+      return p.memoryBandwidthGbps === null
+        ? base
+        : base +
+            t('marketplace.hardware.bandwidthSuffix', {
+              bandwidth: Math.round(p.memoryBandwidthGbps)
+            });
+    }
+    const memory = memoryAmounts(topology);
     const params = {
       machine: p.machineName,
       chip: p.chipName,

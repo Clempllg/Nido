@@ -1,7 +1,7 @@
 //! A local folder attached to a chat as extra context.
 //!
 //! The folder is read again before each generation: files are found by a bounded walk, their
-//! text is extracted on this Mac (PDFs through PDFKit) and cached by path, size and
+//! text is extracted locally and cached by path, size and
 //! modification time, so only new or changed files are read again. Nothing is copied out of the
 //! folder and the chat only ever runs on Nido's local runtime.
 
@@ -11,9 +11,11 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncReadExt;
 use ts_rs::TS;
 
-use super::documents::{self, ChatDocument, DocumentSection, MAX_FILE_BYTES, MAX_TEXT_BYTES};
+use super::documents::{ChatDocument, DocumentSection, MAX_FILE_BYTES, MAX_TEXT_BYTES};
+use super::pdf;
 use crate::error::{AppError, ErrorCode};
 
 /// Most files read from one folder; further files are counted as skipped.
@@ -177,9 +179,19 @@ fn truncate(mut text: String) -> String {
 
 /// Extracts the text of one file; `None` when it has no readable text.
 async fn extract(candidate: &Candidate) -> Option<Vec<DocumentSection>> {
-    let bytes = tokio::fs::read(&candidate.absolute).await.ok()?;
+    let mut bytes = Vec::new();
+    tokio::fs::File::open(&candidate.absolute)
+        .await
+        .ok()?
+        .take((MAX_FILE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await
+        .ok()?;
+    if bytes.len() > MAX_FILE_BYTES {
+        return None;
+    }
     let sections = if extension(&candidate.relative).as_deref() == Some("pdf") {
-        documents::read_pdf(bytes).await.ok()?
+        pdf::read(bytes).await.ok()?
     } else {
         let text = String::from_utf8(bytes).ok()?;
         vec![DocumentSection {

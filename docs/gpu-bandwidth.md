@@ -36,17 +36,11 @@ currently in use do not supply both inputs. Unknown discrete GPUs therefore repo
 
 ## Windows system RAM
 
-Nido can reuse the most recent formal Windows System Assessment Tool (WinSAT) result under
-`%SystemRoot%/Performance/WinSAT/DataStore`. WinSAT measures large memory-to-memory copies.
-The detector checks the report completed successfully, recorded the current total physical
-RAM, and supplied a positive bandwidth in bytes per second. It reads the saved assessment without
-running a new benchmark. A missing, invalid, or mismatched report leaves the value unknown.
-A saved measurement may reflect an earlier RAM configuration with the same capacity.
+Nido computes system RAM bandwidth from the Windows firmware inventory
+(`Win32_PhysicalMemory`): configured DIMM speed x 8 bytes x populated channels. The result is a
+theoretical peak, like the table above. It is unknown when the modules report different or
+missing speeds, or when their channels cannot be identified.
 
-The measurement supplies the estimate for the system-memory tier, including CPU-only profiles
-and integrated graphics that use system RAM. Shared-memory GPUs have no fixed VRAM bandwidth
-by GPU name. Apple unified memory continues to use its chip table.
-
-See the [WinSAT memory test](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/winsat-mem),
-[WinSAT XML schema](https://learn.microsoft.com/en-us/windows/win32/winsat/winsat-schema), and
-[a recorded WinSAT report](https://www.drwindows.de/xf/threads/pc-friert-komplett-ein.75329/).
+The value supplies the estimate for the system-memory tier, including CPU-only profiles and
+integrated graphics that use system RAM. Shared-memory GPUs have no fixed VRAM bandwidth by GPU
+name. Apple unified memory continues to use its chip table.

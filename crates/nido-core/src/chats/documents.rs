@@ -4,12 +4,12 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::Message;
+use super::{pdf, Message};
 use crate::error::{AppError, ErrorCode};
 
 pub(super) const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 4;
-const MAX_PAGES: usize = 250;
+pub(super) const MAX_PAGES: usize = 250;
 pub(super) const MAX_TEXT_BYTES: usize = 256 * 1024;
 const CONTEXT_BYTES: usize = 4800;
 const CONTEXT_DOCUMENTS: usize = 16;
@@ -39,11 +39,11 @@ fn document_error(code: ErrorCode, message: &str) -> AppError {
     AppError::new(code, message)
 }
 
-fn unreadable() -> AppError {
+pub(super) fn unreadable() -> AppError {
     document_error(ErrorCode::DocumentUnreadable, "No readable document text")
 }
 
-fn too_large() -> AppError {
+pub(super) fn too_large() -> AppError {
     document_error(
         ErrorCode::DocumentTooLarge,
         "Document exceeds the extraction limit",
@@ -58,7 +58,8 @@ pub fn local_documents_only() -> AppError {
     )
 }
 
-/// Extracts text from a local document sent by the composer. PDF extraction uses macOS PDFKit.
+/// Extracts text from a local document sent by the composer.
+/// The application must call [`super::initialize_pdf_worker`] at startup to support PDFs.
 pub async fn read_document(name: String, data: String) -> Result<ChatDocument, AppError> {
     if data.len() > MAX_FILE_BYTES.div_ceil(3) * 4 {
         return Err(too_large());
@@ -77,7 +78,7 @@ pub async fn read_document(name: String, data: String) -> Result<ChatDocument, A
         .rsplit_once('.')
         .map(|(_, ext)| ext.to_ascii_lowercase());
     let sections = match extension.as_deref() {
-        Some("pdf") => read_pdf(bytes).await?,
+        Some("pdf") => pdf::read(bytes).await?,
         Some("txt" | "md" | "csv" | "json" | "log" | "tsv") => vec![DocumentSection {
             page: None,
             text: String::from_utf8(bytes)
@@ -126,43 +127,6 @@ pub(super) fn validate(documents: &[ChatDocument]) -> Result<(), AppError> {
         }
     }
     Ok(())
-}
-
-#[cfg(target_os = "macos")]
-pub(super) async fn read_pdf(bytes: Vec<u8>) -> Result<Vec<DocumentSection>, AppError> {
-    use std::process::Stdio;
-    use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
-
-    // Pass the document as data on stdin. The script is static and runs without shell evaluation.
-    let mut child = Command::new("/usr/bin/osascript")
-        .args(["-l", "JavaScript", "-e", include_str!("pdfkit.js")])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| unreadable())?;
-    let mut stdin = child.stdin.take().ok_or_else(unreadable)?;
-    let output = timeout(std::time::Duration::from_secs(10), async move {
-        stdin.write_all(&bytes).await?;
-        drop(stdin);
-        child.wait_with_output().await
-    })
-    .await
-    .map_err(|_| unreadable())?
-    .map_err(|_| unreadable())?;
-    if !output.status.success() {
-        return Err(unreadable());
-    }
-    if output.stdout == b"null\n" {
-        return Err(too_large());
-    }
-    serde_json::from_slice(&output.stdout).map_err(|_| unreadable())
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(super) async fn read_pdf(_bytes: Vec<u8>) -> Result<Vec<DocumentSection>, AppError> {
-    Err(unreadable())
 }
 
 fn passages(mut text: &str) -> impl Iterator<Item = &str> {
@@ -272,20 +236,5 @@ pub(super) fn source_label(name: &str, page: Option<u32>) -> String {
     match page {
         Some(page) => format!("[{name}, p. {page}]"),
         None => format!("[{name}]"),
-    }
-}
-
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn extracts_pdf_text_with_its_page_number() {
-        let data = STANDARD.encode(include_bytes!("../../tests/fixtures/chat_document.pdf"));
-        let document = read_document("reference.pdf".into(), data).await.unwrap();
-        assert_eq!(document.name, "reference.pdf");
-        assert_eq!(document.sections.len(), 1);
-        assert_eq!(document.sections[0].page, Some(1));
-        assert_eq!(document.sections[0].text.trim(), "A local lemon document.");
     }
 }
