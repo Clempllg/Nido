@@ -1,0 +1,55 @@
+# Validating Nido on a real Windows PC
+
+`scripts/windows-validate.ps1` collects, in one run, the evidence that the Windows support
+work items still need from physical hardware:
+
+| Issue | What the script records |
+| --- | --- |
+| #45 | `llama-server --version`, `--help` and `--list-devices`: stdout, stderr and exit code, named like the existing fixtures in `crates/nido-core/tests/fixtures/llama-server/` |
+| #46 | `nido-cli hardware` next to the raw inventory it must match (CPU, RAM, video controllers, `nvidia-smi`, `vulkaninfo`) |
+| #47 | The WinSAT formal assessment (a real fixture for the memory-bandwidth parser), DIMM rated and configured speed, module and slot count |
+| #49 | The layers `llama-server` really offloads for `-ngl 0`, `auto` and `all`, read from its own log |
+| #51 | Prompt and generation tokens/s per configuration, per model and per backend (Vulkan and, optionally, CUDA) |
+| #52 | Proof that the sidecar loads a model and offloads it to the GPU |
+
+## Run it
+
+From the repository root, in Windows PowerShell 5.1 or PowerShell 7:
+
+```powershell
+# Minimum: captures and hardware (no model needed)
+.\scripts\windows-validate.ps1
+
+# Full run: benchmark a small model, and a larger one to see partial offload
+.\scripts\windows-validate.ps1 `
+  -Model C:\models\small-q4_k_m.gguf `
+  -LargeModel C:\models\larger-than-vram-q4_k_m.gguf `
+  -CudaLlamaServer C:\cuda\llama-server.exe `
+  -Anonymize
+```
+
+It looks for `llama-server.exe` in `-LlamaServer`, `$env:NIDO_LLAMA_SERVER`,
+`src-tauri\binaries\` and the installed Nido app, in that order. It warns when the binary is not
+the pinned build (`b13263`, commit `0c3b205`). It uses `target\release\nido-cli.exe` when present
+and falls back to `cargo run -p nido-cli -- hardware`.
+
+Run it once from a normal prompt. Run it again from an elevated prompt if no WinSAT report
+exists: the script then runs `winsat mem` itself.
+
+## What to send back
+
+The script writes a folder and a `.zip` next to it. `REPORT.md` is the entry point: it lists the
+problems it found, the `--list-devices` output, the `nido-cli hardware` output and the benchmark
+table. `fixtures/` holds the files ready to commit under
+`crates/nido-core/tests/fixtures/llama-server/`.
+
+The folder contains the computer name, the user name in paths and hardware identifiers. Read it
+before sharing it, or pass `-Anonymize`. Nothing is uploaded.
+
+## Limits
+
+- It does not replace the manual checks: confirm in Task Manager that the GPU is busy while the
+  app generates (#52), and that the detected values match the Performance tab (#46).
+- Only flags verified against the pinned `llama-server --help` are used.
+- `-ngl auto` and `-ngl all` are the values Nido sends today; `0` is the CPU-only baseline.
+- Throughput numbers are only comparable between runs on the same machine with the same model.
