@@ -141,8 +141,12 @@ pub trait ServerLauncher: Send + Sync {
 fn server_path(path: &std::path::Path) -> String {
     #[cfg(windows)]
     if let Ok(absolute) = path.canonicalize() {
-        // Account for relative paths whose absolute form crosses the limit.
-        if path.as_os_str().len() >= 260 || absolute.as_os_str().len() >= 264 {
+        use std::os::windows::ffi::OsStrExt;
+        // Lengths are in UTF-16 units (what Win32 counts), not bytes. The absolute form is
+        // checked too, since a relative path may cross the limit once resolved.
+        if path.as_os_str().encode_wide().count() >= 260
+            || absolute.as_os_str().encode_wide().count() >= 264
+        {
             return absolute.to_string_lossy().into_owned();
         }
     }
@@ -513,6 +517,19 @@ mod tests {
         ));
         assert!(looks_like_bind_failure("bind: Address already in use"));
         assert!(!looks_like_bind_failure("fatal: model load failed"));
+    }
+
+    #[test]
+    fn args_use_the_server_path_for_model_and_mmproj() {
+        let launcher = ProcessLauncher::new(PathBuf::from("/x/llama-server"), None);
+        let spec = LaunchSpec {
+            model_path: PathBuf::from("/models/m-00001-of-00002.gguf"),
+            mmproj_path: Some(PathBuf::from("/models/mmproj.gguf")),
+            load_options: LoadOptions::default(),
+        };
+        let args = launcher.args(&spec, 8080);
+        assert!(args.contains(&server_path(&spec.model_path)));
+        assert!(args.contains(&server_path(spec.mmproj_path.as_ref().unwrap())));
     }
 
     #[test]
