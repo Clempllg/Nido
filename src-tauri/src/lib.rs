@@ -309,6 +309,29 @@ mod tests {
     }
 
     #[test]
+    fn windows_override_keeps_shared_window_config_in_sync() {
+        let base: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let windows: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.windows.conf.json")).unwrap();
+        // The platform override replaces app.windows as an array, so it must repeat
+        // the base window's shared options.
+        let base_windows = base["app"]["windows"].as_array().unwrap();
+        let windows_windows = windows["app"]["windows"].as_array().unwrap();
+        assert_eq!(base_windows.len(), windows_windows.len());
+        for (base_window, windows_window) in base_windows.iter().zip(windows_windows) {
+            for (key, value) in base_window.as_object().unwrap() {
+                if !matches!(
+                    key.as_str(),
+                    "titleBarStyle" | "hiddenTitle" | "trafficLightPosition" | "windowEffects"
+                ) {
+                    assert_eq!(windows_window.get(key), Some(value), "window option {key}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_webview_runs_under_a_strict_csp() {
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
