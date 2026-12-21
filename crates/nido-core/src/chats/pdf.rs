@@ -2,7 +2,7 @@
 
 use std::{
     io::{self, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{ExitCode, Stdio},
     sync::OnceLock,
     time::Duration,
@@ -113,26 +113,49 @@ fn extract(bytes: &[u8]) -> Reply {
 }
 
 pub(super) async fn read(bytes: Vec<u8>) -> Result<Vec<DocumentSection>, AppError> {
+    let Some(executable) = WORKER.get() else {
+        tracing::error!("PDF worker is not initialised; call initialize_pdf_worker at startup");
+        return Err(unreadable());
+    };
+    read_with(executable, &WORKER_SLOTS, DEADLINE, &bytes).await
+}
+
+/// Waits for a free slot, then runs one worker. Only the worker run is bounded by `deadline`:
+/// time spent queued behind other PDFs must not count against it.
+async fn read_with(
+    executable: &Path,
+    slots: &Semaphore,
+    deadline: Duration,
+    bytes: &[u8],
+) -> Result<Vec<DocumentSection>, AppError> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(too_large());
     }
-    let executable = WORKER.get().ok_or_else(unreadable)?;
-    let reply = timeout(DEADLINE, async {
-        let _slot = WORKER_SLOTS.acquire().await.map_err(io::Error::other)?;
-        let mut command = Command::new(executable);
-        #[cfg(windows)]
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        command
-            .arg(WORKER_ARG)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        run(command, &bytes).await
-    })
-    .await
-    .map_err(|_| unreadable())?
-    .map_err(|_| unreadable())?;
+    let Ok(_slot) = slots.acquire().await else {
+        tracing::error!("PDF worker slots are closed");
+        return Err(unreadable());
+    };
+    let mut command = Command::new(executable);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    command
+        .arg(WORKER_ARG)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    // Dropping the future on timeout drops the child, and `kill_on_drop` terminates it.
+    let reply = match timeout(deadline, run(command, bytes)).await {
+        Ok(Ok(reply)) => reply,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "PDF worker failed");
+            return Err(unreadable());
+        }
+        Err(_) => {
+            tracing::warn!(?deadline, "PDF worker timed out");
+            return Err(unreadable());
+        }
+    };
     reply.into_result()
 }
 
@@ -215,6 +238,34 @@ mod tests {
         let error = extract(&vec![0; MAX_FILE_BYTES + 1])
             .into_result()
             .unwrap_err();
+        assert_eq!(error.code, ErrorCode::DocumentTooLarge);
+    }
+
+    #[cfg(unix)]
+    fn stub_worker(dir: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("worker.sh");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn waiting_for_a_slot_does_not_count_against_the_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let worker = stub_worker(dir.path(), "cat >/dev/null; echo '\"TooLarge\"'");
+        let slots = std::sync::Arc::new(Semaphore::new(1));
+        let held = slots.clone().acquire_owned().await.unwrap();
+        let release = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            drop(held);
+        });
+        // The queue wait (600 ms) is longer than the deadline (400 ms) but the worker is fast.
+        let error = read_with(&worker, &slots, Duration::from_millis(400), b"%PDF")
+            .await
+            .unwrap_err();
+        release.await.unwrap();
         assert_eq!(error.code, ErrorCode::DocumentTooLarge);
     }
 }
