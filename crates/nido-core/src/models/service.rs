@@ -336,7 +336,8 @@ impl ModelsService {
             .ok_or_else(|| ModelsError::NotFound(id.to_string()))
     }
 
-    /// Deletes a model: its files, then its row. Imported models (any source but `nido`) are
+    /// Deletes a model: its files, then its row. All files are staged (renamed) before any is
+    /// removed, so a locked shard leaves the model fully intact and its record kept. Imported models (any source but `nido`) are
     /// only unregistered: their files belong to another application and are never touched. Empty parent folders are removed up to (not
     /// including) `models_dir`. Missing files are ignored.
     pub async fn delete(&self, id: &str, models_dir: &Path) -> Result<(), ModelsError> {
@@ -348,18 +349,34 @@ impl ModelsService {
                 installed_models_repo::delete(db, &key)?;
                 return Ok(());
             }
+            // Stage every file first (rename to a sibling name): a locked or undeletable shard
+            // fails here, before anything is removed, and the staged files are put back.
+            let mut staged: Vec<(PathBuf, PathBuf)> = Vec::new();
             for f in &record.files {
-                let path = Path::new(&f.path);
-                match std::fs::remove_file(path) {
+                let path = PathBuf::from(&f.path);
+                let mut name = path.as_os_str().to_os_string();
+                name.push(".nido-deleting");
+                let tmp = PathBuf::from(name);
+                match std::fs::rename(&path, &tmp) {
+                    Ok(()) => staged.push((path, tmp)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => {
+                        for (original, tmp) in staged.iter().rev() {
+                            let _ = std::fs::rename(tmp, original);
+                        }
+                        return Err(delete_error(&path, e));
+                    }
+                }
+            }
+            for (original, tmp) in &staged {
+                match std::fs::remove_file(tmp) {
                     Ok(()) => {}
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    #[cfg(windows)]
-                    Err(e) if matches!(e.raw_os_error(), Some(32 | 33)) => {
-                        return Err(ModelsError::FileInUse(path.display().to_string()));
-                    }
-                    Err(e) => return Err(e.into()),
+                    Err(e) => return Err(delete_error(original, e)),
                 }
-                prune_empty_parents(path, &models_dir);
+            }
+            for f in &record.files {
+                prune_empty_parents(Path::new(&f.path), &models_dir);
             }
             installed_models_repo::delete(db, &key)?;
             Ok(())
@@ -475,6 +492,17 @@ fn to_dto(
     }
 }
 
+/// Maps an I/O error from deleting a model file; on Windows, sharing violations (32, 33) and
+/// access denied (5) mean another process holds the file.
+fn delete_error(path: &Path, e: std::io::Error) -> ModelsError {
+    #[cfg(windows)]
+    if matches!(e.raw_os_error(), Some(5 | 32 | 33)) {
+        return ModelsError::FileInUse(path.display().to_string());
+    }
+    let _ = path;
+    e.into()
+}
+
 /// Removes empty directories from `file`'s parent upwards, stopping at `root`.
 fn prune_empty_parents(file: &Path, root: &Path) {
     let mut dir = file.parent();
@@ -577,6 +605,43 @@ mod tests {
         assert!(svc.get("a/b:Q4_K_M").await.is_ok());
         drop(lock);
         svc.delete("a/b:Q4_K_M", tmp.path()).await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn delete_split_model_with_undeletable_shard_removes_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (svc, db) = service();
+        let mut r = record("a/b:Q4_K_M", 1);
+        let second = r.files[0].clone();
+        r.files.push(second);
+        let d1 = tmp.path().join("one");
+        let d2 = tmp.path().join("two");
+        std::fs::create_dir_all(&d1).unwrap();
+        std::fs::create_dir_all(&d2).unwrap();
+        for (f, dir) in r.files.iter_mut().zip([&d1, &d2]) {
+            let p = dir.join("shard.gguf");
+            std::fs::write(&p, [0u8; 4]).unwrap();
+            f.path = p.to_string_lossy().into_owned();
+            f.size = 4;
+        }
+        installed_models_repo::upsert(&db, &r).unwrap();
+        std::fs::set_permissions(&d2, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let probe = d2.join("probe");
+        if std::fs::write(&probe, b"").is_ok() {
+            // Permissions are not enforced (running as root): nothing to assert.
+            std::fs::set_permissions(&d2, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let result = svc.delete("a/b:Q4_K_M", tmp.path()).await;
+        std::fs::set_permissions(&d2, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_err());
+        assert!(svc.get("a/b:Q4_K_M").await.is_ok(), "record is kept");
+        for f in &r.files {
+            assert!(Path::new(&f.path).exists(), "no shard is removed");
+        }
+        assert!(!d1.join("shard.gguf.nido-deleting").exists());
     }
 
     #[tokio::test]
