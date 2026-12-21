@@ -29,9 +29,29 @@
           efficiency: p.cpuEfficiencyCores
         })
       ],
-      [t('settings.hardware.gpu'), p.gpuCores === null ? t('common.unknown') : String(p.gpuCores)],
-      [t('settings.hardware.memory'), formatMemory(memory.total)],
-      [t('settings.hardware.usable'), formatBytes(memory.usable)],
+      ...(p.memoryTopology.kind === 'unified'
+        ? [
+            [
+              t('settings.hardware.gpu'),
+              p.gpuCores === null ? t('common.unknown') : String(p.gpuCores)
+            ],
+            [t('settings.hardware.memory'), formatMemory(memory.total)],
+            [t('settings.hardware.usable'), formatBytes(memory.usable)]
+          ]
+        : [
+            ...(p.memoryTopology.kind === 'discrete'
+              ? [
+                  [
+                    t('settings.hardware.gpuName'),
+                    p.gpuDevices.map((device) => device.name).join(', ') || t('common.unknown')
+                  ]
+                ]
+              : []),
+            [t('settings.hardware.ram'), formatMemory(p.memoryTopology.ramBytes)],
+            ...(p.memoryTopology.kind === 'discrete'
+              ? [[t('settings.hardware.vram'), formatMemory(p.memoryTopology.vramBytes)]]
+              : [])
+          ]),
       [
         t('settings.hardware.bandwidth'),
         p.memoryBandwidthGbps === null
@@ -73,7 +93,15 @@
   </div>
 {/if}
 
-<p class="mt-4 text-xs text-fg-secondary">{t('settings.hardware.explanation')}</p>
+<p class="mt-4 text-xs text-fg-secondary">
+  {t(
+    hardware.profile?.memoryTopology.kind === 'discrete'
+      ? 'settings.hardware.discreteExplanation'
+      : hardware.profile?.memoryTopology.kind === 'cpuOnly'
+        ? 'settings.hardware.cpuExplanation'
+        : 'settings.hardware.explanation'
+  )}
+</p>
 <div class="mt-3">
   <Button onclick={rescan} disabled={hardware.loading}>
     {#if hardware.loading}

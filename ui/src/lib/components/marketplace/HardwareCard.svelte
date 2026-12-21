@@ -14,7 +14,29 @@
   const summary = $derived.by(() => {
     const p = hardware.profile;
     if (!p) return '';
-    const memory = memoryAmounts(p.memoryTopology);
+    const topology = p.memoryTopology;
+    if (topology.kind !== 'unified') {
+      const params = {
+        machine: p.machineName,
+        chip: p.chipName,
+        ram: formatMemory(topology.ramBytes),
+        gpu: p.gpuDevices.map((device) => device.name).join(', ') || t('common.unknown'),
+        vram: topology.kind === 'discrete' ? formatMemory(topology.vramBytes) : ''
+      };
+      const base = t(
+        topology.kind === 'discrete'
+          ? 'marketplace.hardware.discreteSummary'
+          : 'marketplace.hardware.cpuSummary',
+        params
+      );
+      return p.memoryBandwidthGbps === null
+        ? base
+        : base +
+            t('marketplace.hardware.bandwidthSuffix', {
+              bandwidth: Math.round(p.memoryBandwidthGbps)
+            });
+    }
+    const memory = memoryAmounts(topology);
     const params = {
       machine: p.machineName,
       chip: p.chipName,
