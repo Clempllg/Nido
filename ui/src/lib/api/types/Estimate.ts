@@ -38,7 +38,8 @@ tokensPerSecond: number | null,
  */
 rating: Rating, 
 /**
- * Number of model layers estimated to fit in dedicated GPU memory.
+ * Number of repeating model blocks estimated to fit in dedicated GPU memory.
+ * A full fit includes the output layer in the weight estimate.
  * Absent for unified-memory and CPU-only systems.
  */
 gpuLayers: number | null,

@@ -1422,20 +1422,13 @@ async fn a_missing_folder_fails_the_turn_without_storing_the_message() {
     assert!(f.fake.script.requests.lock().unwrap().is_empty());
 }
 
-#[tokio::test]
-async fn automatic_gpu_offload_reaches_launcher_and_explicit_values_win() {
-    use crate::hardware::{
-        HardwareDetector, HardwareError, HardwareProfile, HardwareService, MemoryTopology,
-    };
-    use crate::options::GpuLayers;
-    struct Discrete;
-    impl HardwareDetector for Discrete {
+fn gpu_offload_fixture(topology: Option<MemoryTopology>) -> Fixture {
+    use crate::hardware::{HardwareDetector, HardwareError, HardwareProfile, HardwareService};
+    struct Detector(MemoryTopology);
+    impl HardwareDetector for Detector {
         fn detect(&self) -> Result<HardwareProfile, HardwareError> {
             Ok(HardwareProfile {
-                memory_topology: MemoryTopology::Discrete {
-                    ram_bytes: 32 << 30,
-                    vram_bytes: 5 << 30,
-                },
+                memory_topology: self.0.clone(),
                 machine_name: String::new(),
                 model_identifier: String::new(),
                 chip_name: String::new(),
@@ -1465,8 +1458,17 @@ async fn automatic_gpu_offload_reaches_launcher_and_explicit_values_win() {
             std::path::Path::new("/data"),
         )),
         test_providers(&db),
-        Some(Arc::new(HardwareService::new(Arc::new(Discrete)))),
+        topology.map(|topology| Arc::new(HardwareService::new(Arc::new(Detector(topology))))),
     );
+    Fixture { service, fake, db }
+}
+
+#[tokio::test]
+async fn automatic_gpu_offload_reaches_launcher_and_explicit_values_win() {
+    let Fixture { service, fake, .. } = gpu_offload_fixture(Some(MemoryTopology::Discrete {
+        ram_bytes: 32 << 30,
+        vram_bytes: 5 << 30,
+    }));
     for value in [GpuLayers::Auto, GpuLayers::Count(7), GpuLayers::All] {
         service
             .load_model(
@@ -1488,4 +1490,46 @@ async fn automatic_gpu_offload_reaches_launcher_and_explicit_values_win() {
     assert!(matches!(launches[0].load_options.gpu_layers, GpuLayers::Count(n) if n > 0 && n < 32));
     assert_eq!(launches[1].load_options.gpu_layers, GpuLayers::Count(7));
     assert_eq!(launches[2].load_options.gpu_layers, GpuLayers::All);
+}
+
+#[tokio::test]
+async fn auto_offload_uses_all_for_full_fit_and_preserves_auto_without_vram_or_hardware() {
+    let cases = [
+        (
+            Some(MemoryTopology::Discrete {
+                ram_bytes: 32 << 30,
+                vram_bytes: 32 << 30,
+            }),
+            GpuLayers::All,
+            "all",
+        ),
+        (
+            Some(MemoryTopology::Unified {
+                total_bytes: 32 << 30,
+                usable_bytes: 24 << 30,
+            }),
+            GpuLayers::All,
+            "all",
+        ),
+        (
+            Some(MemoryTopology::Discrete {
+                ram_bytes: 32 << 30,
+                vram_bytes: 0,
+            }),
+            GpuLayers::Auto,
+            "auto",
+        ),
+        (None, GpuLayers::Auto, "auto"),
+    ];
+    for (topology, expected, arg) in cases {
+        let Fixture { service, fake, .. } = gpu_offload_fixture(topology.clone());
+        service.load_model("a/b:Q4_K_M", None).await.unwrap();
+        let launches = fake.script.launches.lock().unwrap();
+        let options = &launches[0].load_options;
+        assert_eq!(options.gpu_layers, expected, "{topology:?}");
+        assert!(options
+            .to_args(None)
+            .windows(2)
+            .any(|pair| pair == ["-ngl", arg]));
+    }
 }
