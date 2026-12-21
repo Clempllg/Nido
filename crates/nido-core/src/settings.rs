@@ -246,7 +246,7 @@ impl Default for EngineSettings {
     }
 }
 
-/// `"all"` or a number of GPU layers.
+/// GPU layer preference: automatic, all layers, or an explicit count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, TS)]
 #[ts(export, type = "\"auto\" | \"all\" | number")]
 pub enum GpuLayersSetting {
@@ -302,25 +302,37 @@ macro_rules! named_or_count {
         }
     };
 }
+impl From<GpuLayersSetting> for crate::options::GpuLayers {
+    fn from(setting: GpuLayersSetting) -> Self {
+        match setting {
+            GpuLayersSetting::Auto => Self::Auto,
+            GpuLayersSetting::All => Self::All,
+            GpuLayersSetting::Count(n) => Self::Count(n),
+        }
+    }
+}
+
+impl From<crate::options::GpuLayers> for GpuLayersSetting {
+    fn from(layers: crate::options::GpuLayers) -> Self {
+        match layers {
+            crate::options::GpuLayers::Auto => Self::Auto,
+            crate::options::GpuLayers::All => Self::All,
+            crate::options::GpuLayers::Count(n) => Self::Count(n),
+        }
+    }
+}
 impl Serialize for GpuLayersSetting {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Auto => s.serialize_str("auto"),
-            Self::All => s.serialize_str("all"),
-            Self::Count(n) => s.serialize_u32(*n),
-        }
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        crate::options::GpuLayers::from(*self).serialize(serializer)
     }
 }
+
 impl<'de> Deserialize<'de> for GpuLayersSetting {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        match NamedOrCount::deserialize(d)? {
-            NamedOrCount::Name(n) if n == "auto" => Ok(Self::Auto),
-            NamedOrCount::Name(n) if n == "all" => Ok(Self::All),
-            NamedOrCount::Count(n) => Ok(Self::Count(n)),
-            _ => Err(serde::de::Error::custom("expected auto, all or a number")),
-        }
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::options::GpuLayers::deserialize(deserializer).map(Self::from)
     }
 }
+
 named_or_count!(ThreadsSetting, Auto, "auto");
 
 /// Download settings.
@@ -553,6 +565,19 @@ mod tests {
 
     fn defaults() -> Settings {
         Settings::defaults_for(Path::new("/data"))
+    }
+
+    #[test]
+    fn engine_gpu_layers_preserve_auto_and_stored_all() {
+        for (stored, expected) in [
+            ("auto", GpuLayersSetting::Auto),
+            ("all", GpuLayersSetting::All),
+        ] {
+            let engine: EngineSettings =
+                serde_json::from_value(json!({ "gpuLayers": stored })).unwrap();
+            assert_eq!(engine.gpu_layers, expected);
+            assert_eq!(serde_json::to_value(engine).unwrap()["gpuLayers"], stored);
+        }
     }
 
     #[test]
