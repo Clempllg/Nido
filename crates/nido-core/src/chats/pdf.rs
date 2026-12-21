@@ -24,7 +24,9 @@ use crate::error::AppError;
 
 const WORKER_ARG: &str = "--nido-pdf-worker";
 const DEADLINE: Duration = Duration::from_secs(10);
-const MAX_DECOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
+// Bounds the decompressed size of any one stream while loading, and of one page's content while
+// extracting its text. A real page of text is far below this.
+const MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;
 // JSON may expand text bytes up to sixfold, plus one object envelope per page.
 const MAX_REPLY_BYTES: usize = MAX_TEXT_BYTES * 6 + MAX_PAGES * 32 + 64;
 
@@ -77,7 +79,7 @@ fn extract(bytes: &[u8]) -> Reply {
     if bytes.len() > MAX_FILE_BYTES {
         return Reply::TooLarge;
     }
-    let options = LoadOptions::with_max_decompressed_size(MAX_DECOMPRESSED_BYTES);
+    let options = LoadOptions::with_max_decompressed_size(MAX_STREAM_BYTES);
     let Ok(document) = Document::load_mem_with_options(bytes, options) else {
         return Reply::Unreadable;
     };
@@ -85,10 +87,17 @@ fn extract(bytes: &[u8]) -> Reply {
         return Reply::TooLarge;
     }
 
+    // Residual risk: without `unsafe` there is no portable way to cap this process's memory
+    // (no `setrlimit`). The limits above and below bound each stream and each page, and the
+    // running text total stops the work early, but a hostile file can still make the worker use
+    // a few times `MAX_STREAM_BYTES` before the parent's deadline kills it. The worker is a
+    // separate process, so the app itself is not affected.
     let mut sections = Vec::new();
     let mut text_bytes = 0;
     for page in document.get_pages().into_keys() {
-        let Ok(text) = document.extract_text_with_limit(&[page], MAX_DECOMPRESSED_BYTES) else {
+        // The limit is per page, not the remaining text budget: content streams carry far more
+        // operator bytes than text, so a budget-sized limit would reject ordinary pages.
+        let Ok(text) = document.extract_text_with_limit(&[page], MAX_STREAM_BYTES) else {
             return Reply::Unreadable;
         };
         if text.trim().is_empty() {
