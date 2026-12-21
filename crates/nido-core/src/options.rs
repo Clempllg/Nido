@@ -6,9 +6,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::settings::{
-    DefaultPreset, EngineSettings, FlashAttentionSetting, GpuLayersSetting, ThreadsSetting,
-};
+use crate::settings::{DefaultPreset, EngineSettings, FlashAttentionSetting, ThreadsSetting};
 
 /// Largest accepted top-k (the Options panel stops at 200).
 const MAX_TOP_K: u32 = 1000;
@@ -265,7 +263,7 @@ pub struct ModelDefaults {
     pub load: Option<LoadOptions>,
 }
 
-/// GPU offload: all layers or a count.
+/// GPU offload: automatic, all layers, or an explicit count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, TS)]
 #[ts(export, type = "\"auto\" | \"all\" | number")]
 pub enum GpuLayers {
@@ -366,11 +364,7 @@ impl LoadOptions {
     pub fn from_engine(engine: &EngineSettings) -> Self {
         Self {
             context_length: engine.context_length,
-            gpu_layers: match engine.gpu_layers {
-                GpuLayersSetting::Auto => GpuLayers::Auto,
-                GpuLayersSetting::All => GpuLayers::All,
-                GpuLayersSetting::Count(n) => GpuLayers::Count(n),
-            },
+            gpu_layers: engine.gpu_layers.into(),
             flash_attention: match engine.flash_attention {
                 FlashAttentionSetting::Auto => FlashAttention::Auto,
                 FlashAttentionSetting::On => FlashAttention::On,
@@ -540,6 +534,14 @@ mod tests {
 
     #[test]
     fn gpu_layers_serde() {
+        assert_eq!(
+            serde_json::to_string(&GpuLayers::Auto).unwrap(),
+            r#""auto""#
+        );
+        assert_eq!(
+            serde_json::from_str::<GpuLayers>(r#""auto""#).unwrap(),
+            GpuLayers::Auto
+        );
         assert_eq!(serde_json::to_string(&GpuLayers::All).unwrap(), "\"all\"");
         assert_eq!(
             serde_json::from_str::<GpuLayers>("7").unwrap(),
