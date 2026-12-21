@@ -1,17 +1,9 @@
 {
   "bundle": {
-    "targets": [
-      "nsis"
-    ],
-    "icon": [
-      "icons/32x32.png",
-      "icons/128x128.png",
-      "icons/128x128@2x.png",
-      "icons/icon.ico"
-    ]
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
   },
   "app": {
-    "macOSPrivateApi": false,
     "windows": [
       {
         "label": "main",
@@ -23,11 +15,7 @@
         "minHeight": 560,
         "decorations": true,
         "transparent": true,
-        "windowEffects": {
-          "effects": [
-            "mica"
-          ]
-        }
+        "windowEffects": { "effects": ["mica"] }
       }
     ]
   }
