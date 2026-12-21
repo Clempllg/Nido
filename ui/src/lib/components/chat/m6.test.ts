@@ -78,6 +78,23 @@ beforeEach(async () => {
 });
 
 describe('MessageItem', () => {
+  it('shows generation speed when an answer completes', async () => {
+    const message = answer({ tokensPerSecond: 42.5, streaming: true });
+    const { rerender } = render(Host, { component: MessageItem, childProps: { message } });
+    expect(screen.queryByText('42.5 tok/s')).toBeNull();
+
+    await rerender({ childProps: { message: { ...message, streaming: false } } });
+    expect(screen.getByText('42.5 tok/s')).toBeVisible();
+
+    await rerender({
+      childProps: { message: answer({ tokensPerSecond: 42.5, status: 'stopped' }) }
+    });
+    expect(screen.queryByText('42.5 tok/s')).toBeNull();
+
+    await rerender({ childProps: { message: answer() } });
+    expect(screen.queryByText(/tok\/s/)).toBeNull();
+  });
+
   it('lets the reader inspect the actual excerpts selected for an answer', async () => {
     render(Host, {
       component: MessageItem,

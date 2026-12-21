@@ -25,7 +25,7 @@ pub use types::{
 
 use crate::error::{AppError, ErrorCode};
 use crate::estimate::{estimate, EstimateEnv, EstimateInput, KvCacheType};
-use crate::hardware::{MemorySnapshot, MemoryTopology};
+use crate::hardware::{HardwareProfile, MemorySnapshot, MemoryTopology};
 use crate::ids::{now_ms, uuid_v7};
 use crate::models::ModelsService;
 use crate::options::{GpuLayers, LoadOptions, ModelDefaults, OptionsPatch, ResolvedOptions};
@@ -513,9 +513,10 @@ impl ChatService {
                 None => LoadOptions::from_engine(&self.inner.settings.get().await?.engine),
             },
         };
-        let resolved_gpu_layers = if options.gpu_layers == GpuLayers::Auto {
-            self.estimate_gpu_layers(
+        let resolved_gpu_layers = self
+            .resolve_gpu_layers(
                 model_id,
+                options.gpu_layers,
                 EstimateInput {
                     metadata: &record.metadata,
                     weights_bytes,
@@ -525,10 +526,7 @@ impl ChatService {
                     is_approximate: false,
                 },
             )
-            .await
-        } else {
-            None
-        };
+            .await;
         let key = model_id.to_string();
         self.db(move |db| installed_models_repo::touch_last_used(db, &key, now_ms()))
             .await?;
@@ -546,19 +544,53 @@ impl ChatService {
             .map_err(AppError::from)
     }
 
-    async fn estimate_gpu_layers(
+    async fn resolve_gpu_layers(
         &self,
         model_id: &str,
+        requested: GpuLayers,
         input: EstimateInput<'_>,
     ) -> Option<GpuLayers> {
-        let hardware = self.inner.hardware.as_ref()?;
-        let profile = match hardware.profile().await {
-            Ok(profile) => profile,
-            Err(error) => {
-                tracing::warn!(%model_id, %error, "could not detect hardware for GPU offload");
-                return None;
-            }
+        let profile = match (requested, &self.inner.hardware) {
+            (GpuLayers::Auto, Some(hardware)) => match hardware.profile().await {
+                Ok(profile) => Some(profile),
+                Err(error) => {
+                    tracing::warn!(%model_id, %error, "could not detect hardware for GPU offload");
+                    None
+                }
+            },
+            _ => None,
         };
+        let resolved = profile
+            .as_deref()
+            .and_then(|profile| Self::estimate_gpu_layers(model_id, input, profile));
+        let vram = profile.as_deref().and_then(|profile| {
+            let MemoryTopology::Discrete { vram_bytes, .. } = profile.memory_topology else {
+                return None;
+            };
+            let free = profile
+                .gpu_devices
+                .iter()
+                .filter(|gpu| gpu.dedicated && gpu.total_bytes == vram_bytes)
+                .map(|gpu| gpu.free_bytes)
+                .max();
+            Some((vram_bytes, free))
+        });
+        // The estimate budgets total dedicated VRAM. Free VRAM is from the hardware snapshot.
+        tracing::info!(
+            %model_id,
+            ngl = %resolved.unwrap_or(requested),
+            vram_total_bytes = vram.map(|(total, _)| total),
+            vram_free_bytes = vram.and_then(|(_, free)| free),
+            "resolved GPU offload"
+        );
+        resolved
+    }
+
+    fn estimate_gpu_layers(
+        model_id: &str,
+        input: EstimateInput<'_>,
+        profile: &HardwareProfile,
+    ) -> Option<GpuLayers> {
         match profile.memory_topology {
             MemoryTopology::Unified { .. } => return Some(GpuLayers::All),
             MemoryTopology::CpuOnly { .. } => return None,
@@ -572,7 +604,7 @@ impl ChatService {
         let snapshot =
             (snapshot.available_bytes > 0 || snapshot.used_bytes > 0).then_some(&snapshot);
         // A discrete estimate cannot credit the old model's full size back to system RAM.
-        let env = EstimateEnv::from_profile(&profile, snapshot, 0);
+        let env = EstimateEnv::from_profile(profile, snapshot, 0);
         match estimate(&input, &env) {
             Ok(estimate) => estimate.gpu_layers.map(|layers| {
                 // llama.cpp counts the output layer after the model's repeating blocks.

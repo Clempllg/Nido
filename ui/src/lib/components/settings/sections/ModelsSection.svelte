@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import {
     cleanupIncompleteDownloads,
     pickModelsDirectory,
@@ -44,6 +44,12 @@
     });
 
   const reveal = () => guarded(revealModelsDirectory);
+
+  async function openExistingModels() {
+    ui.setSettingsSection('providers');
+    await tick();
+    document.getElementById('import-title')?.focus();
+  }
 
   async function cleanup() {
     confirming = null;
@@ -97,6 +103,12 @@
     </Button>
   </div>
 </SettingRow>
+<p class="py-2 text-xs text-fg-secondary">
+  {t('settings.models.folderHint')}
+  <button type="button" class="underline hover:text-fg" onclick={openExistingModels}>
+    {t('settings.models.existingModelsLink')}
+  </button>
+</p>
 <SettingRow label={t('settings.models.disk')}>
   <div class="flex flex-col items-end gap-0.5 text-sm text-fg-secondary" data-testid="models-disk">
     {#if disk}
