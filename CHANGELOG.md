@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- Engine: GPU layers now default to **Auto** for new settings. An existing setting saved as
+  **All** continues to use **All**.
+
 ## 1.0.1
 
 - Fix: the app bundle is now signed ad-hoc as a whole, so its signature is consistent. In 1.0.0
