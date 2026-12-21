@@ -12,6 +12,8 @@ mod metal;
 mod profiler;
 #[cfg(not(windows))]
 mod sysctl;
+#[cfg(any(windows, test))]
+mod winsat;
 
 use std::sync::{Arc, Mutex};
 
@@ -150,6 +152,10 @@ pub struct HardwareProfile {
     pub gpu_cores: Option<u32>,
     /// Bandwidth in GB/s for the memory used by the current estimator.
     pub memory_bandwidth_gbps: Option<f64>,
+    /// Measured system RAM bandwidth in GB/s when VRAM is a separate memory pool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub system_memory_bandwidth_gbps: Option<f64>,
     /// Operating system name, e.g. "macOS".
     pub os_name: String,
     /// Operating system version, e.g. "15.1".
@@ -280,6 +286,7 @@ impl HardwareProfile {
                 .unwrap_or_else(|| "Mac".to_string()),
             model_identifier: raw.model_identifier,
             memory_bandwidth_gbps: chip.and_then(|c| memory_bandwidth_gbps(c, gpu_cores)),
+            system_memory_bandwidth_gbps: None,
             chip_name: raw.chip_name,
             cpu_performance_cores: raw.cpu_performance_cores,
             cpu_efficiency_cores: raw.cpu_efficiency_cores,
@@ -354,7 +361,11 @@ impl HardwareDetector for WindowsDetector {
         let gpu_devices = device_list::detect(&self.0)?;
         let selected_gpu = largest_dedicated_gpu(&gpu_devices);
         let vram = selected_gpu.map(|gpu| gpu.total_bytes);
-        let bandwidth = selected_gpu.and_then(|gpu| gpu_memory_bandwidth_gbps(&gpu.name));
+        let ram_bandwidth = winsat::system_memory_bandwidth(ram);
+        let bandwidth = match selected_gpu {
+            Some(gpu) => gpu_memory_bandwidth_gbps(&gpu.name),
+            None => ram_bandwidth,
+        };
         let chip_name = system
             .cpus()
             .first()
@@ -377,6 +388,7 @@ impl HardwareDetector for WindowsDetector {
             gpu_devices,
             gpu_cores: None,
             memory_bandwidth_gbps: bandwidth,
+            system_memory_bandwidth_gbps: if vram.is_some() { ram_bandwidth } else { None },
             os_name: "Windows".into(),
             os_version: System::os_version().unwrap_or_default(),
         })
@@ -540,6 +552,7 @@ mod tests {
                 gpu_devices: Vec::new(),
                 gpu_cores: None,
                 memory_bandwidth_gbps: None,
+                system_memory_bandwidth_gbps: None,
                 os_name: "Windows".into(),
                 os_version: "11".into(),
             })
@@ -594,6 +607,24 @@ mod tests {
         assert_eq!(det.0.load(Ordering::SeqCst), 1);
         svc.rescan().await.unwrap();
         assert_eq!(det.0.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn estimate_environment_uses_independent_ram_bandwidth() {
+        let detector = MockDetector(MemoryTopology::Discrete {
+            ram_bytes: 32 * GIB,
+            vram_bytes: 12 * GIB,
+        });
+        let mut profile = detector.detect().unwrap();
+        profile.memory_bandwidth_gbps = Some(512.0);
+        profile.system_memory_bandwidth_gbps = Some(12.655_235_102_685_26);
+
+        let env = crate::estimate::EstimateEnv::from_profile(&profile, None, 0);
+        assert_eq!(env.bandwidth_gbps, profile.system_memory_bandwidth_gbps);
+        assert_eq!(
+            env.discrete.unwrap().bandwidth_gbps,
+            profile.memory_bandwidth_gbps
+        );
     }
 
     #[test]

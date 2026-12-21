@@ -43,6 +43,10 @@ gpuCores: number | null,
  */
 memoryBandwidthGbps: number | null, 
 /**
+ * Measured system RAM bandwidth in GB/s when VRAM is a separate memory pool.
+ */
+systemMemoryBandwidthGbps?: number, 
+/**
  * Operating system name, e.g. "macOS".
  */
 osName: string, 

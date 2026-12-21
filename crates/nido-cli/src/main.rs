@@ -118,6 +118,9 @@ async fn cmd_hardware() -> Result<()> {
         Some(b) => println!("Memory bandwidth:   {b} GB/s"),
         None => println!("Memory bandwidth:   unknown (ratings use memory only)"),
     }
+    if let Some(bandwidth) = p.system_memory_bandwidth_gbps {
+        println!("System RAM bandwidth: {bandwidth:.2} GB/s");
+    }
     println!("Total memory:       {}", gib(p.total_memory_bytes()));
     println!("Usable budget:      {}", gib(p.usable_bytes()));
     println!("Available now:      {}", gib(snap.available_bytes));

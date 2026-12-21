@@ -3,13 +3,17 @@
 // Exact model names prevent a laptop, Ti, SUPER, or other variant from matching its base model.
 // Entries are (normalized model, nominal GB/s).
 const GPUS: &[(&str, f64)] = &[
+    ("geforce rtx 5090", 1792.0),
+    ("geforce rtx 5080", 960.0),
     ("geforce rtx 4090", 1008.0),
     ("geforce rtx 3090", 936.0),
     ("geforce rtx 3090 ti", 1008.0),
     ("geforce rtx 4070 ti super", 672.0),
+    ("radeon rx 9070 xt", 640.0),
     ("radeon rx 7900 xtx", 960.0),
     ("radeon rx 7900 xt", 800.0),
     ("radeon rx 7800 xt", 624.0),
+    ("arc b580", 456.0),
     ("arc a750", 512.0),
     ("arc a580", 512.0),
 ];
@@ -68,6 +72,11 @@ mod tests {
             Some(672.0)
         );
         assert_eq!(gpu_memory_bandwidth_gbps("GeForce RTX 4090 SUPER"), None);
+        assert_eq!(
+            gpu_memory_bandwidth_gbps("Intel Arc B580 Graphics"),
+            Some(456.0)
+        );
+        assert_eq!(gpu_memory_bandwidth_gbps("Intel Arc Graphics"), None);
         assert_eq!(gpu_memory_bandwidth_gbps("unknown"), None);
     }
 

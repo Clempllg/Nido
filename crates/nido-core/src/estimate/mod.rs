@@ -70,8 +70,8 @@ pub struct DiscreteMemory {
 }
 
 impl EstimateEnv {
-    /// Builds an environment from a hardware profile. The profile bandwidth describes the
-    /// current estimator's memory, which is the dedicated GPU on discrete machines.
+    /// Builds an environment from a hardware profile, with separate RAM and VRAM
+    /// bandwidths on discrete machines.
     pub fn from_profile(
         profile: &HardwareProfile,
         snapshot: Option<&MemorySnapshot>,
@@ -85,7 +85,7 @@ impl EstimateEnv {
                 budget_bytes: snapshot
                     // Only the total loaded file size is known. Its RAM share is unknown.
                     .map_or(ram_bytes, |s| effective_budget(ram_bytes, s, 0)),
-                bandwidth_gbps: None,
+                bandwidth_gbps: profile.system_memory_bandwidth_gbps,
                 discrete: Some(DiscreteMemory {
                     budget_bytes: vram_bytes,
                     bandwidth_gbps: profile.memory_bandwidth_gbps,
