@@ -85,6 +85,7 @@
   --dur-fade-reduced: 100ms;
 
   --sidebar-width: 260px;
+  --sidebar-tint-windows: 85%;
   --control-h: 2rem;
   --control-h-sm: 1.5rem;
   /* Minimum pointer hit area of any control (macOS default control size, 28px). Small controls
@@ -330,6 +331,10 @@ body {
   -webkit-user-select: none;
   cursor: default;
 }
+/* Paint through startup and any layout gaps when the Windows backdrop is unavailable. */
+html[data-native='true'][data-windows='true']:not([data-windows-mica='true']) body {
+  background: var(--surface);
+}
 /* In a plain browser (no native window) paint a real background. */
 html:not([data-native='true']) body {
   background: var(--bg);
@@ -496,11 +501,11 @@ html[data-reduce-motion='true'] .nido-lift:hover {
 .sidebar-surface {
   background: var(--surface);
 }
-html[data-native='true'] .sidebar-surface {
+html[data-native='true']:not([data-windows='true']) .sidebar-surface {
   background: transparent;
 }
-html[data-native='true'][data-windows='true'] .sidebar-surface {
-  background: color-mix(in srgb, var(--surface) 85%, transparent);
+html[data-native='true'][data-windows-mica='true'] .sidebar-surface {
+  background: color-mix(in srgb, var(--surface) var(--sidebar-tint-windows), transparent);
 }
 
 /* Reduce transparency. Native vs CSS: the sidebar's vibrancy material is drawn by macOS behind
@@ -509,8 +514,8 @@ html[data-native='true'][data-windows='true'] .sidebar-surface {
    become opaque tokens. Popovers, menus and dialogs already use opaque tokens. The media query
    covers the first paint; the data attribute mirrors it like the other OS flags. */
 @media (prefers-reduced-transparency: reduce) {
-  html[data-native='true'] .sidebar-surface,
-  html[data-native='true'][data-windows='true'] .sidebar-surface {
+  html[data-native='true']:not([data-windows='true']) .sidebar-surface,
+  html[data-native='true'][data-windows-mica='true'] .sidebar-surface {
     background: var(--surface);
   }
   .bg-overlay {
@@ -518,8 +523,7 @@ html[data-native='true'][data-windows='true'] .sidebar-surface {
     backdrop-filter: none;
   }
 }
-html[data-reduce-transparency='true'][data-native='true'] .sidebar-surface,
-html[data-reduce-transparency='true'][data-native='true'][data-windows='true'] .sidebar-surface {
+html[data-reduce-transparency='true'][data-native='true'] .sidebar-surface {
   background: var(--surface);
 }
 html[data-reduce-transparency='true'] .bg-overlay {

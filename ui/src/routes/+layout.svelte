@@ -24,6 +24,7 @@
   import { menuCommands, runCommand } from '#lib/utils/commands';
   import { preventFileDropNavigation } from '#lib/utils/fileDrag';
   import { findShortcut } from '#lib/utils/keyboard';
+  import { initializeWindowsBackdrop } from '#lib/utils/platform';
 
   let { children } = $props();
 
@@ -69,6 +70,7 @@
   });
 
   onMount(() => {
+    void initializeWindowsBackdrop();
     let unlisten: (() => void) | undefined;
     void (async () => {
       await settings.load();
