@@ -11,6 +11,8 @@ mod metal;
 mod profiler;
 #[cfg(not(windows))]
 mod sysctl;
+#[cfg(any(windows, test))]
+mod windows_memory;
 
 use std::sync::{Arc, Mutex};
 
@@ -146,7 +148,7 @@ pub struct HardwareProfile {
     pub gpu_devices: Vec<GpuDevice>,
     /// GPU core count, when known.
     pub gpu_cores: Option<u32>,
-    /// Bandwidth in GB/s for the memory used by the current estimator.
+    /// System RAM bandwidth in GB/s, including unified memory when applicable.
     pub memory_bandwidth_gbps: Option<f64>,
     /// Operating system name, e.g. "macOS".
     pub os_name: String,
@@ -368,7 +370,7 @@ impl HardwareDetector for WindowsDetector {
             cpu_efficiency_cores: 0,
             gpu_devices,
             gpu_cores: None,
-            memory_bandwidth_gbps: None,
+            memory_bandwidth_gbps: windows_memory::detect_bandwidth_gbps(),
             os_name: "Windows".into(),
             os_version: System::os_version().unwrap_or_default(),
         })
@@ -562,6 +564,23 @@ mod tests {
             assert_eq!(profile.usable_bytes(), usable);
             assert_eq!(profile.effective_budget(&snapshot, 0), live);
         }
+    }
+
+    #[test]
+    fn discrete_profile_exposes_ram_bandwidth_without_assuming_vram_bandwidth() {
+        let mut profile = MockDetector(MemoryTopology::Discrete {
+            ram_bytes: 32 * GIB,
+            vram_bytes: 8 * GIB,
+        })
+        .detect()
+        .unwrap();
+        profile.memory_bandwidth_gbps = Some(89.6);
+
+        let env = crate::estimate::EstimateEnv::from_profile(&profile, None, 0);
+        assert_eq!(env.bandwidth_gbps, Some(89.6));
+        let gpu = env.discrete.unwrap();
+        assert_eq!(gpu.budget_bytes, 8 * GIB);
+        assert_eq!(gpu.bandwidth_gbps, None);
     }
 
     struct Counting(AtomicUsize);

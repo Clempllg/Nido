@@ -276,6 +276,16 @@ pub enum GpuLayers {
     Count(u32),
 }
 
+impl std::fmt::Display for GpuLayers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Auto => f.write_str("auto"),
+            Self::All => f.write_str("all"),
+            Self::Count(layers) => layers.fmt(f),
+        }
+    }
+}
+
 /// Flash attention mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -387,11 +397,7 @@ impl LoadOptions {
                 .clamp(MIN_CONTEXT, MAX_CONTEXT)
                 .to_string(),
             "-ngl".to_string(),
-            match self.gpu_layers {
-                GpuLayers::Auto => "auto".to_string(),
-                GpuLayers::All => "all".to_string(),
-                GpuLayers::Count(n) => n.to_string(),
-            },
+            self.gpu_layers.to_string(),
             "-fa".to_string(),
             self.flash_attention.as_flag().to_string(),
         ];

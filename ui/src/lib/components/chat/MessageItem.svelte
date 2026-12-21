@@ -44,9 +44,7 @@
         model: message.modelId,
         preset: t(`options.presets.${presetOf(message.optionsSnapshot)}`)
       };
-      return message.tokensPerSecond
-        ? t('chat.infoExternal', { ...ext, speed: Math.round(message.tokensPerSecond) })
-        : t('chat.infoExternalNoSpeed', ext);
+      return t('chat.infoExternal', ext);
     }
     if (!model) return null;
     const params = {
@@ -54,9 +52,7 @@
       quant: model.quant,
       preset: t(`options.presets.${presetOf(message.optionsSnapshot)}`)
     };
-    return message.tokensPerSecond
-      ? t('chat.info', { ...params, speed: Math.round(message.tokensPerSecond) })
-      : t('chat.infoNoSpeed', params);
+    return t('chat.info', params);
   });
   const thinking = $derived(!!message.streaming && !!message.reasoning && !message.content);
   const matched = $derived(search.activeMessageId === message.id);
@@ -163,6 +159,11 @@
       <p class="mt-1 text-xs text-fg-secondary">{t('chat.stopped')}</p>
     {:else if message.status === 'error'}
       <p role="alert" class="mt-1 text-xs text-poor-text">{t('chat.failed')}</p>
+    {/if}
+    {#if !message.streaming && message.status === 'complete' && message.tokensPerSecond != null && Number.isFinite(message.tokensPerSecond) && message.tokensPerSecond > 0}
+      <p class="mt-1 text-xs text-fg-secondary tabular-nums">
+        {t('chat.generationSpeed', { speed: message.tokensPerSecond.toFixed(1) })}
+      </p>
     {/if}
     {#if message.documents?.length}
       <details class="mt-2 text-sm text-fg-secondary">

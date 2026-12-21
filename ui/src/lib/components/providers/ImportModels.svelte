@@ -83,7 +83,7 @@
 
 <section aria-labelledby="import-title" class="mt-8 flex flex-col gap-3">
   <div>
-    <h3 id="import-title" class="text-sm font-semibold text-fg">
+    <h3 id="import-title" tabindex="-1" class="text-sm font-semibold text-fg">
       {t('settings.providers.import.title')}
     </h3>
     <p class="mt-0.5 text-xs text-fg-secondary">{t('settings.providers.import.description')}</p>
