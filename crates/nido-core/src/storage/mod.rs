@@ -64,7 +64,7 @@ fn restrict_permissions(path: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
-/// Windows uses inherited ACLs from the app data directory in the user profile. Nido does not
+/// Platforms without Unix permissions (Windows) use inherited ACLs from the app data directory in the user profile. Nido does not
 /// replace those ACLs; a custom NIDO_DATA_DIR inherits its parent permissions, which the user
 /// or administrator must configure appropriately.
 #[cfg(not(unix))]
