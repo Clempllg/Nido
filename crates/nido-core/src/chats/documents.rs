@@ -10,6 +10,9 @@ use crate::error::{AppError, ErrorCode};
 pub(super) const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 4;
 pub(super) const MAX_PAGES: usize = 250;
+/// Text limit in UTF-8 bytes, for every document format (see `validate` and the folder reader).
+/// The previous PDFKit extractor counted UTF-16 characters, so a PDF in a non-Latin script now
+/// reaches the limit with fewer characters than before.
 pub(super) const MAX_TEXT_BYTES: usize = 256 * 1024;
 const CONTEXT_BYTES: usize = 4800;
 const CONTEXT_DOCUMENTS: usize = 16;

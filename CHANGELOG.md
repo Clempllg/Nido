@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file.
 
 - Settings: the Hardware section shows a plain CPU core count when the system reports no
   efficiency cores.
+- Chat documents: PDF text is now extracted with the `lopdf` crate in a separate worker process
+  instead of macOS PDFKit through `osascript`, so it no longer depends on macOS. The 256 KiB
+  text limit is counted in UTF-8 bytes, as for the other document formats, instead of
+  characters: PDFs in non-Latin scripts reach it sooner. Extraction quality can differ from
+  PDFKit on unusual fonts.
 - Engine: GPU layers now default to **Auto** for new settings. An existing setting saved as
   **All** continues to use **All**.
 - Estimates: speed on the CPU now uses an efficiency of 0.62, calibrated on one Windows laptop.
