@@ -52,7 +52,16 @@ pub fn initialize_pdf_worker() -> Option<ExitCode> {
 enum Reply {
     Text(Vec<DocumentSection>),
     TooLarge,
-    Unreadable,
+    Unreadable(Unreadable),
+}
+
+/// Why a document has no text. Only used for diagnostics; the user always sees the same error.
+#[derive(Debug, Deserialize, Serialize)]
+enum Unreadable {
+    Parse,
+    Encrypted,
+    PageText,
+    NoText,
 }
 
 impl Reply {
@@ -60,7 +69,10 @@ impl Reply {
         match self {
             Self::Text(sections) => Ok(sections),
             Self::TooLarge => Err(too_large()),
-            Self::Unreadable => Err(unreadable()),
+            Self::Unreadable(reason) => {
+                tracing::info!(?reason, "PDF has no readable text");
+                Err(unreadable())
+            }
         }
     }
 }
@@ -81,8 +93,11 @@ fn extract(bytes: &[u8]) -> Reply {
     }
     let options = LoadOptions::with_max_decompressed_size(MAX_STREAM_BYTES);
     let Ok(document) = Document::load_mem_with_options(bytes, options) else {
-        return Reply::Unreadable;
+        return Reply::Unreadable(Unreadable::Parse);
     };
+    if document.is_encrypted() {
+        return Reply::Unreadable(Unreadable::Encrypted);
+    }
     if document.page_iter().take(MAX_PAGES + 1).count() > MAX_PAGES {
         return Reply::TooLarge;
     }
@@ -98,7 +113,7 @@ fn extract(bytes: &[u8]) -> Reply {
         // The limit is per page, not the remaining text budget: content streams carry far more
         // operator bytes than text, so a budget-sized limit would reject ordinary pages.
         let Ok(text) = document.extract_text_with_limit(&[page], MAX_STREAM_BYTES) else {
-            return Reply::Unreadable;
+            return Reply::Unreadable(Unreadable::PageText);
         };
         if text.trim().is_empty() {
             continue;
@@ -119,13 +134,14 @@ fn extract(bytes: &[u8]) -> Reply {
         });
     }
     if sections.is_empty() {
-        return Reply::Unreadable;
+        return Reply::Unreadable(Unreadable::NoText);
     }
     Reply::Text(sections)
 }
 
 pub(super) async fn read(bytes: Vec<u8>) -> Result<Vec<DocumentSection>, AppError> {
     let Some(executable) = WORKER.get() else {
+        // A programming error in the host application, not a problem with the document.
         tracing::error!("PDF worker is not initialised; call initialize_pdf_worker at startup");
         return Err(unreadable());
     };
@@ -160,6 +176,7 @@ async fn read_with(
     let reply = match timeout(deadline, run(command, bytes)).await {
         Ok(Ok(reply)) => reply,
         Ok(Err(error)) => {
+            // Spawn failure, crash or non-zero exit, oversized reply or malformed reply.
             tracing::warn!(%error, "PDF worker failed");
             return Err(unreadable());
         }
@@ -195,7 +212,7 @@ async fn run(mut command: Command, bytes: &[u8]) -> io::Result<Reply> {
     };
     let (_, output, status) = tokio::try_join!(write, read, child.wait())?;
     if !status.success() {
-        return Err(io::Error::other("PDF worker failed"));
+        return Err(io::Error::other(format!("PDF worker exited with {status}")));
     }
     Ok(serde_json::from_slice(&output)?)
 }
