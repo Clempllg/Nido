@@ -1437,6 +1437,7 @@ fn gpu_offload_fixture(topology: Option<MemoryTopology>) -> Fixture {
                 gpu_devices: vec![],
                 gpu_cores: None,
                 memory_bandwidth_gbps: None,
+                system_memory_bandwidth_gbps: None,
                 os_name: String::new(),
                 os_version: String::new(),
             })

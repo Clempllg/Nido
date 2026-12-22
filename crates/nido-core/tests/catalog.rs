@@ -48,6 +48,7 @@ impl HardwareDetector for FakeMac {
                 usable_bytes: 12 * GIB,
             },
             memory_bandwidth_gbps: Some(150.0),
+            system_memory_bandwidth_gbps: None,
             os_name: "macOS".into(),
             os_version: "15.0".into(),
         })
