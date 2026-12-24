@@ -1,0 +1,3 @@
+Available devices:
+  Vulkan0: NVIDIA GeForce RTX 5070 Laptop GPU (7891 MiB, 7123 MiB free)
+  Vulkan1: Intel(R) RaptorLake-S Mobile Graphics Controller (16245 MiB, 15477 MiB free)
