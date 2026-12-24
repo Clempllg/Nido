@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 - Engine: GPU layers now default to **Auto** for new settings. An existing setting saved as
   **All** continues to use **All**.
+- Estimates: speed on the CPU now uses an efficiency of 0.62, calibrated on one Windows laptop.
+  Apple Silicon and GPU estimates are unchanged.
 
 ## 1.0.1
 
