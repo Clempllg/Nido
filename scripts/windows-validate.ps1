@@ -122,6 +122,7 @@ function Invoke-Captured([string]$Exe, [string[]]$Arguments, [int]$TimeoutSec = 
                 RedirectStandardOutput = $out; RedirectStandardError = $err }
     if ($Arguments -and $Arguments.Count -gt 0) { $splat.ArgumentList = $Arguments }
     $p = Start-Process @splat
+    $null = $p.Handle   # Windows PowerShell 5.1: without this, ExitCode is $null after -PassThru
     if (-not $p.WaitForExit($TimeoutSec * 1000)) {
       $result.TimedOut = $true
       try { $p.Kill() } catch { }
@@ -277,13 +278,14 @@ function Invoke-ServerBench([string]$Label, [string]$Exe, [string]$ModelPath, [s
   $logOut = Join-Path $OutDir "bench-$name.server.stdout.log"
   $logErr = Join-Path $OutDir "bench-$name.server.stderr.log"
   $argList = @('-m', $ModelPath, '--host', '127.0.0.1', '--port', "$Port", '-c', '4096', '-ngl', $Ngl,
-               '-fa', 'auto', '--jinja', '--no-webui')
+               '-fa', 'auto', '--jinja', '--no-webui', '-lv', '4')   # b13263 logs "offloaded X/Y layers" only from -lv 4
   $row = [ordered]@{ Config = $Label; Model = [IO.Path]::GetFileName($ModelPath); Ngl = $Ngl
                      Loaded = $false; Offload = ''; PromptTps = $null; GenTps = $null; VramUsedMiB = ''; Error = '' }
   $proc = $null
   try {
     $proc = Start-Process -FilePath $Exe -ArgumentList $argList -NoNewWindow -PassThru `
       -RedirectStandardOutput $logOut -RedirectStandardError $logErr
+    $null = $proc.Handle   # keep the handle so ExitCode is readable on Windows PowerShell 5.1
     $deadline = (Get-Date).AddSeconds($LoadTimeoutSec)
     $ready = $false
     while ((Get-Date) -lt $deadline -and -not $proc.HasExited) {
