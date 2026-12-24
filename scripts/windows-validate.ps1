@@ -272,13 +272,14 @@ function Get-FreeVram {
   return ($r.Stdout.Trim())
 }
 
-function Invoke-ServerBench([string]$Label, [string]$Exe, [string]$ModelPath, [string]$Ngl) {
+function Invoke-ServerBench([string]$Label, [string]$Exe, [string]$ModelPath, [string]$Ngl, [string[]]$Extra = @()) {
   $name = "$Label-$([IO.Path]::GetFileNameWithoutExtension($ModelPath))-ngl$Ngl"
   Say "   $name"
   $logOut = Join-Path $OutDir "bench-$name.server.stdout.log"
   $logErr = Join-Path $OutDir "bench-$name.server.stderr.log"
   $argList = @('-m', $ModelPath, '--host', '127.0.0.1', '--port', "$Port", '-c', '4096', '-ngl', $Ngl,
                '-fa', 'auto', '--jinja', '--no-webui', '-lv', '4')   # b13263 logs "offloaded X/Y layers" only from -lv 4
+  $argList += $Extra
   $row = [ordered]@{ Config = $Label; Model = [IO.Path]::GetFileName($ModelPath); Ngl = $Ngl
                      Loaded = $false; Offload = ''; PromptTps = $null; GenTps = $null; VramUsedMiB = ''; Error = '' }
   $proc = $null
@@ -335,7 +336,9 @@ if ($SkipBench -or -not $Model) {
   foreach ($mp in $models) {
     if (-not (Test-Path -LiteralPath $mp)) { Problem "Model not found: $mp"; continue }
     $mp = (Resolve-Path -LiteralPath $mp).Path
-    # `0` = CPU only, `auto` = what Nido sends when it cannot estimate, `all` = previous default.
+    # `-ngl 0` still reserves a compute buffer on the GPU; only `--device none` is a pure CPU baseline.
+    $bench.Add((Invoke-ServerBench 'cpu' $Server $mp '0' @('--device', 'none')))
+    # `0` = no layer offloaded, `auto` = what Nido sends when it cannot estimate, `all` = previous default.
     foreach ($ngl in @('0', 'auto', 'all')) { $bench.Add((Invoke-ServerBench 'default' $Server $mp $ngl)) }
     if ($CudaLlamaServer -and (Test-Path -LiteralPath $CudaLlamaServer)) {
       foreach ($ngl in @('auto', 'all')) { $bench.Add((Invoke-ServerBench 'cuda' $CudaLlamaServer $mp $ngl)) }

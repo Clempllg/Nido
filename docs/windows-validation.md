@@ -51,5 +51,6 @@ before sharing it, or pass `-Anonymize`. Nothing is uploaded.
 - It does not replace the manual checks: confirm in Task Manager that the GPU is busy while the
   app generates (#52), and that the detected values match the Performance tab (#46).
 - Only flags verified against the pinned `llama-server --help` are used.
-- `-ngl auto` and `-ngl all` are the values Nido sends today; `0` is the CPU-only baseline.
+- `-ngl auto` and `-ngl all` are the values Nido sends today. `-ngl 0` offloads no layer but still
+  reserves a compute buffer on the GPU, so the `cpu` rows add `--device none` for a pure CPU baseline.
 - Throughput numbers are only comparable between runs on the same machine with the same model.
