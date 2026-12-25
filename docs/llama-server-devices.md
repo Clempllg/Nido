@@ -43,7 +43,7 @@ The [pinned argument implementation](https://github.com/ggml-org/llama.cpp/blob/
 
 The [pinned Vulkan implementation](https://github.com/ggml-org/llama.cpp/blob/0c3b2052564943d0020427d7b6b8f18bde41d1e4/ggml/src/ggml-vulkan/ggml-vulkan.cpp#L17760-L17795) uses the driver's memory budget extension where available and reports the heap size as free otherwise. It sums all heaps for integrated GPUs, so those figures can include shared system memory. These details come from source inspection.
 
-On the laptop above, the NVIDIA total was 7891 MiB with Vulkan and 8123 MiB with CUDA, while `nvidia-smi` reported 8151 MiB. The cause of these differences was not investigated. The Intel GPU's 16245 MiB is shared system memory, not dedicated VRAM. Free memory is a snapshot and varies with what else is running. The Vulkan driver names the Intel GPU `Intel(R) RaptorLake-S Mobile Graphics Controller`, not `Intel UHD Graphics`.
+On the laptop above, the NVIDIA total was 7891 MiB with Vulkan and 8123 MiB with CUDA, while `nvidia-smi` reported 8151 MiB. Task Manager showed 8.0 GB of dedicated memory with 301 MB reserved by the hardware; 8192 - 301 is exactly the Vulkan total, so Vulkan appears to exclude that reserve. The `nvidia-smi` and CUDA differences were not investigated. The Intel GPU's 16245 MiB is shared system memory, not dedicated VRAM: Task Manager listed 15.9 GB of shared memory and no dedicated memory for it. Free memory is a snapshot and varies with what else is running. The Vulkan driver names the Intel GPU `Intel(R) RaptorLake-S Mobile Graphics Controller`, not `Intel UHD Graphics`.
 
 ## Decision
 
