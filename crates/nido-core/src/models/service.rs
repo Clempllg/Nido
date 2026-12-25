@@ -696,6 +696,7 @@ mod tests {
         let env = EstimateEnv {
             budget_bytes: 8 << 30,
             bandwidth_gbps: Some(100.0),
+            efficiency: crate::estimate::EFFICIENCY,
             discrete: None,
         };
         let rated = svc.list(Some(env), 8192).await.unwrap();
@@ -713,6 +714,7 @@ mod tests {
         let roomy = EstimateEnv {
             budget_bytes: 8 << 30,
             bandwidth_gbps: Some(100.0),
+            efficiency: crate::estimate::EFFICIENCY,
             discrete: None,
         };
         let tight = EstimateEnv {

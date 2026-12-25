@@ -25,6 +25,7 @@ use nido_core::catalog::{
 use nido_core::download::{DownloadJob, DownloadManager, DownloadState};
 use nido_core::estimate::{
     best_variant, estimate, EstimateEnv, EstimateInput, KvCacheType, Quant, DEFAULT_CONTEXT_LENGTH,
+    EFFICIENCY,
 };
 use nido_core::gguf::{self, GgufMetadata};
 use nido_core::hardware::{HardwareProfile, HardwareService, MemorySnapshot};
@@ -281,14 +282,37 @@ async fn cmd_estimate(args: &[String]) -> Result<()> {
         hw.chip_name,
         f64::from(e.memory_ratio) * 100.0
     );
-    match (e.tokens_per_second, hw.memory_bandwidth_gbps) {
-        (Some(t), Some(b)) => {
-            println!("Speed:           ~{t:.1} tokens/s (bandwidth {b} GB/s x 0.65)")
-        }
-        _ => println!("Speed:           unknown (no bandwidth for this chip)"),
+    match e.tokens_per_second {
+        Some(t) => println!(
+            "Speed:           ~{t:.1} tokens/s ({})",
+            speed_basis(&env, e.gpu_layers, meta.block_count)
+        ),
+        None => println!("Speed:           unknown (no bandwidth for this chip)"),
     }
     println!("Rating:          {:?}", e.rating);
     Ok(())
+}
+
+/// Bandwidth and coefficient of each memory tier behind a speed estimate.
+fn speed_basis(env: &EstimateEnv, gpu_layers: Option<u32>, blocks: u32) -> String {
+    let tier = |label: &str, bandwidth: Option<f64>, efficiency: f64| {
+        bandwidth.map(|b| format!("{label}bandwidth {b} GB/s x {efficiency}"))
+    };
+    let tiers = match env.discrete {
+        Some(gpu) => {
+            let layers = gpu_layers.unwrap_or(0);
+            [
+                (layers > 0)
+                    .then(|| tier("GPU ", gpu.bandwidth_gbps, EFFICIENCY))
+                    .flatten(),
+                (layers < blocks || blocks == 0)
+                    .then(|| tier("RAM ", env.bandwidth_gbps, env.efficiency))
+                    .flatten(),
+            ]
+        }
+        None => [tier("", env.bandwidth_gbps, env.efficiency), None],
+    };
+    tiers.into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
 async fn fetch_metadata(hf: &HfClient, repo: &str, path: &str) -> Result<GgufMetadata> {
@@ -634,6 +658,7 @@ async fn cmd_recommend(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nido_core::estimate::DiscreteMemory;
 
     #[test]
     fn splits_remote_targets() {
@@ -647,5 +672,29 @@ mod tests {
         );
         assert_eq!(split_remote("a/b"), None);
         assert_eq!(split_remote("m.gguf"), None);
+    }
+
+    #[test]
+    fn speed_basis_names_the_tiers_that_hold_weights() {
+        let mut env = EstimateEnv {
+            budget_bytes: 0,
+            bandwidth_gbps: Some(50.0),
+            efficiency: 0.62,
+            discrete: Some(DiscreteMemory {
+                budget_bytes: 0,
+                bandwidth_gbps: Some(400.0),
+            }),
+        };
+        let gpu = format!("GPU bandwidth 400 GB/s x {EFFICIENCY}");
+        let ram = "RAM bandwidth 50 GB/s x 0.62";
+        assert_eq!(speed_basis(&env, Some(0), 32), ram);
+        assert_eq!(speed_basis(&env, Some(16), 32), format!("{gpu}, {ram}"));
+        assert_eq!(speed_basis(&env, Some(32), 32), gpu);
+        // Without a block count, a full offload cannot be told apart from a partial one.
+        assert_eq!(speed_basis(&env, Some(0), 0), ram);
+        assert_eq!(speed_basis(&env, Some(16), 0), format!("{gpu}, {ram}"));
+
+        env.discrete = None;
+        assert_eq!(speed_basis(&env, None, 32), "bandwidth 50 GB/s x 0.62");
     }
 }

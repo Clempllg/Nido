@@ -908,6 +908,7 @@ mod key_tests {
         let env = EstimateEnv {
             budget_bytes: 150_000_000_000,
             bandwidth_gbps: None,
+            efficiency: crate::estimate::EFFICIENCY,
             discrete: None,
         };
         let estimates = variant_estimates(&metadata, true, &variants, 4096, &env).unwrap();
@@ -918,6 +919,7 @@ mod key_tests {
         let constrained = EstimateEnv {
             budget_bytes: 100_000_000_000,
             bandwidth_gbps: None,
+            efficiency: crate::estimate::EFFICIENCY,
             discrete: None,
         };
         let variants = vec![
@@ -952,6 +954,7 @@ mod key_tests {
         let env = EstimateEnv {
             budget_bytes: 32_000_000_000,
             bandwidth_gbps: None,
+            efficiency: crate::estimate::EFFICIENCY,
             discrete: Some(DiscreteMemory {
                 budget_bytes: 8_000_000_000,
                 bandwidth_gbps: Some(400.0),
