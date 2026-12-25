@@ -28,14 +28,14 @@ The 0.62 CPU coefficient and its tolerance of ±15% come from one machine, one m
 
 ### Results
 
-Speeds are generation tokens/s, as ranges over the measured runs (warm-ups excluded). Gap is (estimated - measured) / measured; positive means the estimate is too high. "Unknown bandwidth" means no estimate is made. RAM is DDR5-5600 (89.6 GB/s) in every row.
+Speeds are generation tokens/s, as ranges over the measured runs (warm-ups excluded). Gap is (estimated - measured) / measured; positive means the estimate is too high. "Unknown bandwidth" means no estimate is made. RAM is DDR5-5600 (89.6 GB/s) in every row. Gaps are computed from unrounded values (token counts and times in the server logs) and exact file sizes, so recomputing them from the rounded figures shown can differ by a point.
 
 | Model and quant | Backend | GPU | Series, GPU power state | Measured | Estimated | Gap | Gap with the former 0.65 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 4B Q4_K_M | CPU | not used | 1 | 20.5 to 20.8 | 22.2 | +7 to +9% | +12 to +14% |
 | 4B Q4_K_M | CPU | not used | 2 | 19.3 to 19.5 | 22.2 | +14 to +16% | +19 to +21% |
 | 4B Q4_K_M | CPU | not used | 3 | 20.0 | 22.2 | +11% | +17% |
-| 8B Q4_K_M | CPU | not used | 2 | 11.8 to 12.0 | 11.0 | -8 to -7% | -4 to -2% |
+| 8B Q4_K_M | CPU | not used | 2 | 11.8 to 12.0 | 11.0 | -8 to -6% | -4 to -2% |
 | 8B Q4_K_M | CPU | not used | 3 | 12.1 to 12.2 | 11.0 | -10 to -9% | -5% |
 | 14B Q4_K_M | CPU | not used | 1 | 6.8 to 6.9 | 6.2 | -10 to -9% | -6 to -5% |
 | 14B Q4_K_M | CPU | not used | 3 | 6.9 to 7.0 | 6.2 | -11% | -7% |
