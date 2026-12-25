@@ -101,6 +101,18 @@ describe('settings CPU cores', () => {
     expect(screen.queryByText(/efficiency/)).not.toBeInTheDocument();
   });
 
+  it('says the count is unknown when no core was detected', () => {
+    hardware.profile = {
+      ...profile(topology),
+      cpuPerformanceCores: 0,
+      cpuEfficiencyCores: 0,
+      memoryBandwidthGbps: 100 // the only other value that could read as unknown
+    };
+    render(HardwareSection);
+    expect(screen.getByText('Unknown')).toBeInTheDocument();
+    expect(screen.queryByText('0')).not.toBeInTheDocument();
+  });
+
   it('shows the split when efficiency cores are reported', () => {
     hardware.profile = { ...profile(topology), cpuPerformanceCores: 6, cpuEfficiencyCores: 4 };
     render(HardwareSection);
