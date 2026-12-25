@@ -28,8 +28,10 @@ From the repository root, in Windows PowerShell 5.1 or PowerShell 7:
   -Anonymize
 ```
 
-It looks for `llama-server.exe` in `-LlamaServer`, `$env:NIDO_LLAMA_SERVER`,
-`src-tauri\binaries\` and the installed Nido app, in that order. It warns when the binary is not
+It uses `-LlamaServer` when given; otherwise it looks for `llama-server.exe` in
+`$env:NIDO_LLAMA_SERVER`, `src-tauri\binaries\` and the installed Nido app, in that order. An
+explicit `-LlamaServer` or `-NidoCli` that does not exist is reported as a problem and the steps
+that need it are skipped. It warns when the binary is not
 the pinned build (`b13263`, commit `0c3b205`). It uses `target\release\nido-cli.exe` when present
 and falls back to `cargo run -p nido-cli -- hardware`. The benchmark reports an error if `-Port`
 (default 18080) is already in use.

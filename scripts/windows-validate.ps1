@@ -133,8 +133,12 @@ function Save-Text([string]$Name, $Content, [string]$Dir = $OutDir) {
 }
 
 function Find-LlamaServer {
+  # An explicit path is used or nothing is: no silent fallback to another binary.
+  if ($LlamaServer) {
+    if (Test-Path -LiteralPath $LlamaServer -PathType Leaf) { return (Resolve-Path -LiteralPath $LlamaServer).ProviderPath }
+    return $null
+  }
   $candidates = @()
-  if ($LlamaServer) { $candidates += $LlamaServer }
   if ($env:NIDO_LLAMA_SERVER) { $candidates += $env:NIDO_LLAMA_SERVER }
   $candidates += (Join-Path $RepoRoot 'src-tauri\binaries\llama-server-x86_64-pc-windows-msvc.exe')
   foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA)) {
@@ -226,7 +230,8 @@ if ($vkinfo) {
 Say '== 2/7 llama-server captures (#45)'
 $Server = Find-LlamaServer
 if (-not $Server) {
-  Problem 'llama-server.exe not found. Pass -LlamaServer, set NIDO_LLAMA_SERVER, or install Nido.'
+  if ($LlamaServer) { Problem "-LlamaServer not found: $LlamaServer. Captures and benchmarks are skipped." }
+  else { Problem 'llama-server.exe not found. Pass -LlamaServer, set NIDO_LLAMA_SERVER, or install Nido.' }
 } else {
   Say "   using $Server"
   Note "- Vulkan/default sidecar: $Server"
@@ -260,14 +265,21 @@ if ($CudaLlamaServer) {
 
 # ---------------------------------------------------------------------------------------------
 Say '== 3/7 nido-cli hardware (#46)'
-if ($SkipCli) { Note '- nido-cli skipped (-SkipCli).' } else {
+if ($SkipCli) { Note '- nido-cli skipped (-SkipCli).' }
+elseif ($LlamaServer -and -not $Server) { Note '- nido-cli hardware skipped: -LlamaServer not found, it would have used another sidecar.' }
+elseif ($NidoCli -and -not (Test-Path -LiteralPath $NidoCli -PathType Leaf)) { Problem "-NidoCli not found: $NidoCli. nido-cli hardware is skipped." }
+else {
   if ($Server) { $env:NIDO_LLAMA_SERVER = $Server }
+  $candidates = if ($NidoCli) { @($NidoCli) } else { @((Join-Path $RepoRoot 'target\release\nido-cli.exe'), (Join-Path $RepoRoot 'target\debug\nido-cli.exe')) }
   $cli = $null
-  foreach ($c in @($NidoCli, (Join-Path $RepoRoot 'target\release\nido-cli.exe'), (Join-Path $RepoRoot 'target\debug\nido-cli.exe'))) {
-    if ($c -and (Test-Path -LiteralPath $c)) { $cli = (Resolve-Path -LiteralPath $c).Path; break }
+  foreach ($c in $candidates) {
+    if (Test-Path -LiteralPath $c) { $cli = (Resolve-Path -LiteralPath $c).ProviderPath; break }
   }
-  if ($cli) { $r = Invoke-Captured $cli @('hardware') 120 }
-  elseif (Get-Command cargo -ErrorAction SilentlyContinue) {
+  if ($cli) {
+    Note "- nido-cli used: $cli"
+    $r = Invoke-Captured $cli @('hardware') 120
+  } elseif (Get-Command cargo -ErrorAction SilentlyContinue) {
+    Note '- nido-cli used: cargo run -p nido-cli (this checkout)'
     Push-Location $RepoRoot
     try { $r = Invoke-Captured 'cargo' @('run', '-q', '-p', 'nido-cli', '--', 'hardware') 900 } finally { Pop-Location }
   } else { $r = $null; Problem 'Neither nido-cli.exe nor cargo found; skipped `nido-cli hardware`.' }
