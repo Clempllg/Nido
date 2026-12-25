@@ -95,11 +95,20 @@ $Problems = New-Object System.Collections.Generic.List[string]
 
 function Say([string]$Message) { Write-Host $Message }
 function Note([string]$Line) { $Summary.Add($Line) }
-function Problem([string]$Line) { $Problems.Add($Line); Write-Warning $Line }
+function Problem([string]$Line) {
+  $Line = $Line -replace '\s*[\r\n]+\s*', ' '
+  $Problems.Add($Line); Write-Warning $Line
+}
+
 # Start-Process joins -ArgumentList with spaces and quotes nothing.
 function Format-Argument([string]$Value) {
   if ($Value -and $Value -notmatch '[\s"]') { return $Value }
   return '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+}
+
+function Test-Capture([string]$What, $Result) {
+  if ($Result.TimedOut) { Problem "$What timed out after $($Result.Seconds)s." }
+  elseif ($Result.ExitCode -ne 0) { Problem "$What failed (exit $($Result.ExitCode))." }
 }
 
 # Masks identifiers in one file's text.
@@ -216,14 +225,17 @@ $nvsmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
 if ($nvsmi) {
   $r = Invoke-Captured $nvsmi.Source @('--query-gpu=name,driver_version,memory.total,memory.free,memory.used,clocks.max.memory,clocks.max.sm,power.limit,pcie.link.gen.current,pcie.link.width.current', '--format=csv') 30
   Save-Text 'nvidia-smi-query.txt' ($r.Stdout + $r.Stderr) | Out-Null
+  Test-Capture 'nvidia-smi --query-gpu' $r
   $r = Invoke-Captured $nvsmi.Source @('-q') 60
   Save-Text 'nvidia-smi-q.txt' ($r.Stdout + $r.Stderr) | Out-Null
+  Test-Capture 'nvidia-smi -q' $r
 } else { Note '- nvidia-smi not found (NVIDIA driver tools not on PATH).' }
 
 $vkinfo = Get-Command vulkaninfo -ErrorAction SilentlyContinue
 if ($vkinfo) {
   $r = Invoke-Captured $vkinfo.Source @('--summary') 60
   Save-Text 'vulkaninfo-summary.txt' ($r.Stdout + $r.Stderr) | Out-Null
+  Test-Capture 'vulkaninfo --summary' $r
 } else { Note '- vulkaninfo not found (installed with the Vulkan SDK); skipped.' }
 
 # ---------------------------------------------------------------------------------------------
@@ -242,6 +254,7 @@ if (-not $Server) {
     Save-Text "$tag-$($cap[0]).stderr.txt" $r.Stderr $Fixtures | Out-Null
     $code = if ($r.TimedOut) { 'TIMEOUT' } else { $r.ExitCode }
     Note "- llama-server $($cap[1]): exit $code in $($r.Seconds)s"
+    Test-Capture "llama-server $($cap[1])" $r
   }
   $versionText = Get-Content (Join-Path $Fixtures "$tag-version.stdout.txt") -Raw -ErrorAction SilentlyContinue
   $versionErr = Get-Content (Join-Path $Fixtures "$tag-version.stderr.txt") -Raw -ErrorAction SilentlyContinue
@@ -256,10 +269,17 @@ if (-not $Server) {
   Note ('```' + "`n" + ($devices.TrimEnd()) + "`n" + '```')
 }
 if ($CudaLlamaServer) {
-  if (Test-Path -LiteralPath $CudaLlamaServer) {
-    $r = Invoke-Captured $CudaLlamaServer @('--list-devices') 60
-    Save-Text 'cuda-list-devices.stdout.txt' $r.Stdout $Fixtures | Out-Null
-    Save-Text 'cuda-list-devices.stderr.txt' $r.Stderr $Fixtures | Out-Null
+  if (Test-Path -LiteralPath $CudaLlamaServer -PathType Leaf) {
+    $CudaLlamaServer = (Resolve-Path -LiteralPath $CudaLlamaServer).ProviderPath
+    Note "- CUDA llama-server: $CudaLlamaServer"
+    foreach ($cap in @('list-devices')) {
+      $r = Invoke-Captured $CudaLlamaServer @("--$cap") 60
+      Save-Text "cuda-$cap.stdout.txt" $r.Stdout $Fixtures | Out-Null
+      Save-Text "cuda-$cap.stderr.txt" $r.Stderr $Fixtures | Out-Null
+      $code = if ($r.TimedOut) { 'TIMEOUT' } else { $r.ExitCode }
+      Note "- CUDA llama-server --$($cap): exit $code in $($r.Seconds)s"
+      Test-Capture "CUDA llama-server --$cap" $r
+    }
   } else { Problem "-CudaLlamaServer not found: $CudaLlamaServer" }
 }
 
@@ -291,7 +311,7 @@ else {
       Save-Text 'nido-cli-hardware.stderr.txt' $r.Stderr | Out-Null
       Note "- nido-cli hardware: exit $($r.ExitCode)"
       Note ('```' + "`n" + $r.Stdout.TrimEnd() + "`n" + '```')
-      if ($r.ExitCode -ne 0) { Problem "nido-cli hardware failed (exit $($r.ExitCode)); see nido-cli-hardware.stderr.txt." }
+      Test-Capture 'nido-cli hardware (see nido-cli-hardware.stderr.txt)' $r
     }
   } finally {
     if ($hadServerEnv) { $env:NIDO_LLAMA_SERVER = $previousServerEnv }
@@ -406,6 +426,12 @@ if ($SkipBench -or -not $Model) {
       foreach ($ngl in @('auto', 'all')) { $bench.Add((Invoke-ServerBench 'cuda' $CudaLlamaServer $mp $ngl)) }
     }
   }
+}
+
+foreach ($b in $bench) {
+  $what = "Benchmark $($b.Config) $($b.Model) -ngl $($b.Ngl)"
+  if ($b.Error) { Problem "$what failed: $($b.Error)" }
+  elseif ($null -eq $b.GenTps) { Problem "$what returned no timings." }
 }
 
 # ---------------------------------------------------------------------------------------------
