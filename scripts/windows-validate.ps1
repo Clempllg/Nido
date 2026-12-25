@@ -12,8 +12,9 @@
     #52  evidence that the installed sidecar loads a model and offloads to the GPU
 
   Everything is written to one folder (and a .zip next to it). Read it before sharing: it contains
-  the machine name, the user name inside paths, and hardware identifiers. Use -Anonymize to
-  mask the machine and user names. Nothing is sent anywhere.
+  the machine name, the user name inside paths, and hardware identifiers. -Anonymize masks the
+  known ones, but it cannot recognise everything: read the output by hand before publishing it.
+  Nothing is sent anywhere.
 
   Windows PowerShell 5.1 and PowerShell 7 are both supported. Only flags verified against
   `llama-server --help` of the pinned build (b13263) are used.
@@ -36,7 +37,7 @@
   Path to nido-cli.exe. Default: target\release or target\debug, otherwise `cargo run`.
 
 .PARAMETER OutDir
-  Output folder. Default: .\nido-validation-<computer>-<timestamp>
+  Output folder, which must be empty or not exist yet. Default: .\nido-validation-<timestamp>
 
 .PARAMETER Tokens
   Tokens generated per benchmark run (default 128).
@@ -45,7 +46,9 @@
   Measured runs per configuration after one warm-up (default 3).
 
 .PARAMETER Anonymize
-  Replace the computer name and the user name in every collected text file.
+  In every collected text file, mask the computer name, the user name and profile path, GPU UUIDs,
+  serial numbers, PDI, board ID and part number, PNP instance IDs, Vulkan device and driver UUIDs
+  and the nvidia-smi process list. Model names and paths outside the user profile are kept.
 
 .EXAMPLE
   .\scripts\windows-validate.ps1 -Model C:\models\qwen2.5-3b-instruct-q4_k_m.gguf
@@ -76,7 +79,14 @@ $ErrorActionPreference = 'Continue'
 $PinnedTag = 'b13263'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-if (-not $OutDir) { $OutDir = Join-Path (Get-Location) "nido-validation-$($env:COMPUTERNAME)-$Stamp" }
+$FixtureTag = 'windows-local'   # no host name: fixtures and archives may be published
+if (-not $OutDir) { $OutDir = "nido-validation-$Stamp" }
+# .NET calls resolve relative paths against the process directory, not the PowerShell location.
+$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir).TrimEnd('\', '/')
+if ((Test-Path -LiteralPath $OutDir) -and
+    (-not (Test-Path -LiteralPath $OutDir -PathType Container) -or (Get-ChildItem -LiteralPath $OutDir -Force | Select-Object -First 1))) {
+  throw "-OutDir must be an empty or new folder: $OutDir"
+}
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $Fixtures = Join-Path $OutDir 'fixtures'
 New-Item -ItemType Directory -Force -Path $Fixtures | Out-Null
@@ -85,7 +95,44 @@ $Problems = New-Object System.Collections.Generic.List[string]
 
 function Say([string]$Message) { Write-Host $Message }
 function Note([string]$Line) { $Summary.Add($Line) }
-function Problem([string]$Line) { $Problems.Add($Line); Write-Warning $Line }
+function Problem([string]$Line) {
+  $Line = $Line -replace '\s*[\r\n]+\s*', ' '
+  $Problems.Add($Line); Write-Warning $Line
+}
+
+# Start-Process joins -ArgumentList with spaces and quotes nothing.
+function Format-Argument([string]$Value) {
+  if ($Value -and $Value -notmatch '[\s"]') { return $Value }
+  return '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+}
+
+function Test-Capture([string]$What, $Result) {
+  if ($Result.TimedOut) { Problem "$What timed out after $($Result.Seconds)s." }
+  elseif ($Result.ExitCode -ne 0) { Problem "$What failed (exit $($Result.ExitCode))." }
+}
+
+function Format-Cell($Value) { return (("$Value" -replace '\s*[\r\n]+\s*', ' ') -replace '\|', '\|') }
+
+# Masks identifiers in one file's text.
+function Hide-Identifiers([string]$Text) {
+  if ($env:USERPROFILE) {
+    # Plain, forward-slash and JSON-escaped spellings of the profile folder.
+    $pattern = (($env:USERPROFILE -split '\\') | ForEach-Object { [regex]::Escape($_) }) -join '(?:\\{1,2}|/)'
+    $Text = [regex]::Replace($Text, $pattern, '%USERPROFILE%', 'IgnoreCase')
+  }
+  # nvidia-smi -q: the process list shows what else was running.
+  $Text = [regex]::Replace($Text, '(?m)^([ \t]*)Processes[ \t]*\r?\n(?:(?:\1[ \t]+[^\r\n]*)?\r?\n)*', ('$1Processes: REDACTED' + "`n"))
+  $fields = 'Serial Number|Chassis Serial Number|GPU UUID|GPU PDI|Board ID|Board Part Number|FRU Part Number|GPU Fabric GUID|ClusterUUID|deviceUUID|driverUUID'
+  $Text = [regex]::Replace($Text, "(?m)^([ \t]*(?:$fields)[ \t]*[:=][ \t]*)(?!N/A)[^\s][^\r\n]*", '$1REDACTED')
+  $Text = [regex]::Replace($Text, '(GPU|MIG)-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', '$1-REDACTED', 'IgnoreCase')
+  # PNP device IDs: keep the enumerator and hardware ID, mask the instance suffix.
+  $Text = [regex]::Replace($Text, '\b((?:PCI|USB|ACPI|HDAUDIO|SCSI|DISPLAY|HID|STORAGE|SWD)\\[^\\\s|"<]+\\)[^\s|"<,]+', '$1REDACTED', 'IgnoreCase')
+  $Text = [regex]::Replace($Text, '(<([\w.]*(?:Serial|UUID)[\w.]*)(?:\s[^<>]*)?>)[^<]+(</\2>)', '$1REDACTED$3', 'IgnoreCase')
+  foreach ($pair in @(@($env:COMPUTERNAME, 'HOST'), @([System.Net.Dns]::GetHostName(), 'HOST'), @($env:USERNAME, 'USER'))) {
+    if ($pair[0]) { $Text = [regex]::Replace($Text, [regex]::Escape($pair[0]), $pair[1], 'IgnoreCase') }
+  }
+  return $Text
+}
 
 function Save-Text([string]$Name, $Content, [string]$Dir = $OutDir) {
   $path = Join-Path $Dir $Name
@@ -97,8 +144,12 @@ function Save-Text([string]$Name, $Content, [string]$Dir = $OutDir) {
 }
 
 function Find-LlamaServer {
+  # An explicit path is used or nothing is: no silent fallback to another binary.
+  if ($LlamaServer) {
+    if (Test-Path -LiteralPath $LlamaServer -PathType Leaf) { return (Resolve-Path -LiteralPath $LlamaServer).ProviderPath }
+    return $null
+  }
   $candidates = @()
-  if ($LlamaServer) { $candidates += $LlamaServer }
   if ($env:NIDO_LLAMA_SERVER) { $candidates += $env:NIDO_LLAMA_SERVER }
   $candidates += (Join-Path $RepoRoot 'src-tauri\binaries\llama-server-x86_64-pc-windows-msvc.exe')
   foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA)) {
@@ -120,7 +171,7 @@ function Invoke-Captured([string]$Exe, [string[]]$Arguments, [int]$TimeoutSec = 
   try {
     $splat = @{ FilePath = $Exe; NoNewWindow = $true; PassThru = $true
                 RedirectStandardOutput = $out; RedirectStandardError = $err }
-    if ($Arguments -and $Arguments.Count -gt 0) { $splat.ArgumentList = $Arguments }
+    if ($Arguments -and $Arguments.Count -gt 0) { $splat.ArgumentList = @($Arguments | ForEach-Object { Format-Argument $_ }) }
     $p = Start-Process @splat
     $null = $p.Handle   # Windows PowerShell 5.1: without this, ExitCode is $null after -PassThru
     if (-not $p.WaitForExit($TimeoutSec * 1000)) {
@@ -169,6 +220,9 @@ try {
     $sys.Add("  - $($d.DeviceLocator) / $($d.BankLabel) | $([math]::Round($d.Capacity/1GB,0)) GiB | speed $($d.Speed) | configured $($d.ConfiguredClockSpeed) | SMBIOS type $($d.SMBIOSMemoryType) | width $($d.DataWidth)/$($d.TotalWidth) bit | $($d.Manufacturer) $($d.PartNumber)")
   }
   $sys.Add("  modules: $($dimms.Count); distinct locators: $(@($dimms | Select-Object -ExpandProperty DeviceLocator -Unique).Count)")
+  foreach ($array in Get-CimInstance Win32_PhysicalMemoryArray) {
+    $sys.Add("  slots (Win32_PhysicalMemoryArray.MemoryDevices): $($array.MemoryDevices)")
+  }
 } catch { Problem "System inventory failed: $($_.Exception.Message)" }
 Save-Text 'system-inventory.txt' $sys | Out-Null
 
@@ -176,31 +230,36 @@ $nvsmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
 if ($nvsmi) {
   $r = Invoke-Captured $nvsmi.Source @('--query-gpu=name,driver_version,memory.total,memory.free,memory.used,clocks.max.memory,clocks.max.sm,power.limit,pcie.link.gen.current,pcie.link.width.current', '--format=csv') 30
   Save-Text 'nvidia-smi-query.txt' ($r.Stdout + $r.Stderr) | Out-Null
+  Test-Capture 'nvidia-smi --query-gpu' $r
   $r = Invoke-Captured $nvsmi.Source @('-q') 60
   Save-Text 'nvidia-smi-q.txt' ($r.Stdout + $r.Stderr) | Out-Null
+  Test-Capture 'nvidia-smi -q' $r
 } else { Note '- nvidia-smi not found (NVIDIA driver tools not on PATH).' }
 
 $vkinfo = Get-Command vulkaninfo -ErrorAction SilentlyContinue
 if ($vkinfo) {
   $r = Invoke-Captured $vkinfo.Source @('--summary') 60
   Save-Text 'vulkaninfo-summary.txt' ($r.Stdout + $r.Stderr) | Out-Null
+  Test-Capture 'vulkaninfo --summary' $r
 } else { Note '- vulkaninfo not found (installed with the Vulkan SDK); skipped.' }
 
 # ---------------------------------------------------------------------------------------------
 Say '== 2/7 llama-server captures (#45)'
 $Server = Find-LlamaServer
 if (-not $Server) {
-  Problem 'llama-server.exe not found. Pass -LlamaServer, set NIDO_LLAMA_SERVER, or install Nido.'
+  if ($LlamaServer) { Problem "-LlamaServer not found: $LlamaServer. Captures and benchmarks are skipped." }
+  else { Problem 'llama-server.exe not found. Pass -LlamaServer, set NIDO_LLAMA_SERVER, or install Nido.' }
 } else {
   Say "   using $Server"
   Note "- Vulkan/default sidecar: $Server"
-  $tag = "windows-$($env:COMPUTERNAME.ToLower())"
+  $tag = $FixtureTag
   foreach ($cap in @(@('version', '--version'), @('help', '--help'), @('list-devices', '--list-devices'))) {
     $r = Invoke-Captured $Server @($cap[1]) 60
     Save-Text "$tag-$($cap[0]).stdout.txt" $r.Stdout $Fixtures | Out-Null
     Save-Text "$tag-$($cap[0]).stderr.txt" $r.Stderr $Fixtures | Out-Null
     $code = if ($r.TimedOut) { 'TIMEOUT' } else { $r.ExitCode }
     Note "- llama-server $($cap[1]): exit $code in $($r.Seconds)s"
+    Test-Capture "llama-server $($cap[1])" $r
   }
   $versionText = Get-Content (Join-Path $Fixtures "$tag-version.stdout.txt") -Raw -ErrorAction SilentlyContinue
   $versionErr = Get-Content (Join-Path $Fixtures "$tag-version.stderr.txt") -Raw -ErrorAction SilentlyContinue
@@ -215,32 +274,56 @@ if (-not $Server) {
   Note ('```' + "`n" + ($devices.TrimEnd()) + "`n" + '```')
 }
 if ($CudaLlamaServer) {
-  if (Test-Path -LiteralPath $CudaLlamaServer) {
-    $r = Invoke-Captured $CudaLlamaServer @('--list-devices') 60
-    Save-Text 'cuda-list-devices.stdout.txt' $r.Stdout $Fixtures | Out-Null
-    Save-Text 'cuda-list-devices.stderr.txt' $r.Stderr $Fixtures | Out-Null
+  if (Test-Path -LiteralPath $CudaLlamaServer -PathType Leaf) {
+    $CudaLlamaServer = (Resolve-Path -LiteralPath $CudaLlamaServer).ProviderPath
+    Note "- CUDA llama-server: $CudaLlamaServer"
+    foreach ($cap in @('version', 'list-devices')) {
+      $r = Invoke-Captured $CudaLlamaServer @("--$cap") 60
+      Save-Text "cuda-$cap.stdout.txt" $r.Stdout $Fixtures | Out-Null
+      Save-Text "cuda-$cap.stderr.txt" $r.Stderr $Fixtures | Out-Null
+      $code = if ($r.TimedOut) { 'TIMEOUT' } else { $r.ExitCode }
+      Note "- CUDA llama-server --$($cap): exit $code in $($r.Seconds)s"
+      Test-Capture "CUDA llama-server --$cap" $r
+      if ($cap -eq 'version' -and -not (("$($r.Stdout)$($r.Stderr)") -match '0c3b205')) {
+        Problem "The CUDA llama-server is not the pinned $PinnedTag build (commit 0c3b205 expected)."
+      }
+    }
   } else { Problem "-CudaLlamaServer not found: $CudaLlamaServer" }
 }
 
 # ---------------------------------------------------------------------------------------------
 Say '== 3/7 nido-cli hardware (#46)'
-if ($SkipCli) { Note '- nido-cli skipped (-SkipCli).' } else {
-  if ($Server) { $env:NIDO_LLAMA_SERVER = $Server }
-  $cli = $null
-  foreach ($c in @($NidoCli, (Join-Path $RepoRoot 'target\release\nido-cli.exe'), (Join-Path $RepoRoot 'target\debug\nido-cli.exe'))) {
-    if ($c -and (Test-Path -LiteralPath $c)) { $cli = (Resolve-Path -LiteralPath $c).Path; break }
-  }
-  if ($cli) { $r = Invoke-Captured $cli @('hardware') 120 }
-  elseif (Get-Command cargo -ErrorAction SilentlyContinue) {
-    Push-Location $RepoRoot
-    try { $r = Invoke-Captured 'cargo' @('run', '-q', '-p', 'nido-cli', '--', 'hardware') 900 } finally { Pop-Location }
-  } else { $r = $null; Problem 'Neither nido-cli.exe nor cargo found; skipped `nido-cli hardware`.' }
-  if ($r) {
-    Save-Text 'nido-cli-hardware.stdout.txt' $r.Stdout | Out-Null
-    Save-Text 'nido-cli-hardware.stderr.txt' $r.Stderr | Out-Null
-    Note "- nido-cli hardware: exit $($r.ExitCode)"
-    Note ('```' + "`n" + $r.Stdout.TrimEnd() + "`n" + '```')
-    if ($r.ExitCode -ne 0) { Problem "nido-cli hardware failed (exit $($r.ExitCode)); see nido-cli-hardware.stderr.txt." }
+if ($SkipCli) { Note '- nido-cli skipped (-SkipCli).' }
+elseif ($LlamaServer -and -not $Server) { Note '- nido-cli hardware skipped: -LlamaServer not found, it would have used another sidecar.' }
+elseif ($NidoCli -and -not (Test-Path -LiteralPath $NidoCli -PathType Leaf)) { Problem "-NidoCli not found: $NidoCli. nido-cli hardware is skipped." }
+else {
+  $hadServerEnv = Test-Path Env:NIDO_LLAMA_SERVER
+  $previousServerEnv = $env:NIDO_LLAMA_SERVER
+  try {
+    if ($Server) { $env:NIDO_LLAMA_SERVER = $Server }
+    $candidates = if ($NidoCli) { @($NidoCli) } else { @((Join-Path $RepoRoot 'target\release\nido-cli.exe'), (Join-Path $RepoRoot 'target\debug\nido-cli.exe')) }
+    $cli = $null
+    foreach ($c in $candidates) {
+      if (Test-Path -LiteralPath $c) { $cli = (Resolve-Path -LiteralPath $c).ProviderPath; break }
+    }
+    if ($cli) {
+      Note "- nido-cli used: $cli"
+      $r = Invoke-Captured $cli @('hardware') 120
+    } elseif (Get-Command cargo -ErrorAction SilentlyContinue) {
+      Note '- nido-cli used: cargo run -p nido-cli (this checkout)'
+      Push-Location $RepoRoot
+      try { $r = Invoke-Captured 'cargo' @('run', '-q', '-p', 'nido-cli', '--', 'hardware') 900 } finally { Pop-Location }
+    } else { $r = $null; Problem 'Neither nido-cli.exe nor cargo found; skipped `nido-cli hardware`.' }
+    if ($r) {
+      Save-Text 'nido-cli-hardware.stdout.txt' $r.Stdout | Out-Null
+      Save-Text 'nido-cli-hardware.stderr.txt' $r.Stderr | Out-Null
+      Note "- nido-cli hardware: exit $($r.ExitCode)"
+      Note ('```' + "`n" + $r.Stdout.TrimEnd() + "`n" + '```')
+      Test-Capture 'nido-cli hardware (see nido-cli-hardware.stderr.txt)' $r
+    }
+  } finally {
+    if ($hadServerEnv) { $env:NIDO_LLAMA_SERVER = $previousServerEnv }
+    else { Remove-Item Env:NIDO_LLAMA_SERVER -ErrorAction SilentlyContinue }
   }
 }
 
@@ -256,11 +339,17 @@ if ($formal) {
   Copy-Item $formal.FullName (Join-Path $Fixtures 'winsat-formal.assessment.xml')
   Note "- WinSAT report found: $($formal.Name) ($($formal.LastWriteTime))"
 } else {
-  Note '- No WinSAT report in the DataStore (common on recent Windows). Run `winsat mem` from an elevated prompt to create one, then re-run this script.'
+  Note '- No WinSAT formal assessment in the DataStore (common on recent Windows).'
   if (Test-Admin) {
     Say '   running winsat mem (about a minute)'
-    $r = Invoke-Captured 'winsat' @('mem') 300
+    $xml = Join-Path $Fixtures 'winsat-mem.xml'
+    $r = Invoke-Captured 'winsat' @('mem', '-xml', $xml) 300
     Save-Text 'winsat-mem.stdout.txt' ($r.Stdout + $r.Stderr) | Out-Null
+    Test-Capture 'winsat mem' $r
+    if (Test-Path -LiteralPath $xml) { Note '- winsat mem XML saved as fixtures/winsat-mem.xml.' }
+    else { Problem 'winsat mem did not write its XML report.' }
+  } else {
+    Note '- Run this script from an elevated prompt to save a `winsat mem` XML report.'
   }
 }
 
@@ -273,7 +362,9 @@ function Get-FreeVram {
 }
 
 function Invoke-ServerBench([string]$Label, [string]$Exe, [string]$ModelPath, [string]$Ngl, [string[]]$Extra = @()) {
-  $name = "$Label-$([IO.Path]::GetFileNameWithoutExtension($ModelPath))-ngl$Ngl"
+  $stem = [IO.Path]::GetFileNameWithoutExtension($ModelPath) -replace '[^A-Za-z0-9._-]', '_'
+  $name = "$Label-$stem-ngl$Ngl"
+  for ($n = 2; Test-Path -LiteralPath (Join-Path $OutDir "bench-$name.server.stderr.log"); $n++) { $name = "$Label-$stem-ngl$Ngl-$n" }
   Say "   $name"
   $logOut = Join-Path $OutDir "bench-$name.server.stdout.log"
   $logErr = Join-Path $OutDir "bench-$name.server.stderr.log"
@@ -281,10 +372,16 @@ function Invoke-ServerBench([string]$Label, [string]$Exe, [string]$ModelPath, [s
                '-fa', 'auto', '--jinja', '--no-webui', '-lv', '4')   # b13263 logs "offloaded X/Y layers" only from -lv 4
   $argList += $Extra
   $row = [ordered]@{ Config = $Label; Model = [IO.Path]::GetFileName($ModelPath); Ngl = $Ngl
-                     Loaded = $false; Offload = ''; PromptTps = $null; GenTps = $null; VramUsedMiB = ''; Error = '' }
+                     Loaded = $false; Offload = ''; PromptTps = $null; GenTps = $null; Tokens = ''; VramUsedMiB = ''; Error = '' }
   $proc = $null
   try {
-    $proc = Start-Process -FilePath $Exe -ArgumentList $argList -NoNewWindow -PassThru `
+    # Otherwise /health and /completion could be answered by another server.
+    $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    if ($listeners | Where-Object { $_.Port -eq $Port }) {
+      $row.Error = "port $Port is already in use (pass -Port)"; return [pscustomobject]$row
+    }
+    $quoted = @($argList | ForEach-Object { Format-Argument $_ })
+    $proc = Start-Process -FilePath $Exe -ArgumentList $quoted -NoNewWindow -PassThru `
       -RedirectStandardOutput $logOut -RedirectStandardError $logErr
     $null = $proc.Handle   # keep the handle so ExitCode is readable on Windows PowerShell 5.1
     $deadline = (Get-Date).AddSeconds($LoadTimeoutSec)
@@ -297,6 +394,7 @@ function Invoke-ServerBench([string]$Label, [string]$Exe, [string]$ModelPath, [s
       Start-Sleep -Milliseconds 700
     }
     if (-not $ready) { $row.Error = if ($proc.HasExited) { "server exited with $($proc.ExitCode)" } else { 'load timeout' }; return [pscustomobject]$row }
+    if ($proc.HasExited) { $row.Error = "server exited with $($proc.ExitCode); something else answered on port $Port"; return [pscustomobject]$row }
     $row.Loaded = $true
     $log = (Get-Content $logErr -Raw -ErrorAction SilentlyContinue) + (Get-Content $logOut -Raw -ErrorAction SilentlyContinue)
     $m = [regex]::Match($log, 'offloaded\s+(\d+)/(\d+)\s+layers to GPU')
@@ -304,14 +402,19 @@ function Invoke-ServerBench([string]$Label, [string]$Exe, [string]$ModelPath, [s
     $row.VramUsedMiB = Get-FreeVram
     $body = @{ prompt = ('Write a detailed explanation of how a transformer language model generates text. ' * 6)
                n_predict = $Tokens; temperature = 0; cache_prompt = $false; stream = $false } | ConvertTo-Json
-    $prompt = @(); $gen = @()
+    $prompt = @(); $gen = @(); $counts = @()
     for ($i = 0; $i -le $Runs; $i++) {   # run 0 is the warm-up and is discarded
       $resp = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$Port/completion" -Body $body `
         -ContentType 'application/json' -TimeoutSec 600
       if ($i -gt 0 -and $resp.timings) {
         $prompt += [double]$resp.timings.prompt_per_second
         $gen += [double]$resp.timings.predicted_per_second
+        $counts += [int]$resp.timings.predicted_n
       }
+    }
+    $row.Tokens = $counts -join ' '
+    if (@($counts | Where-Object { $_ -lt $Tokens }).Count) {
+      Problem "$($name): a run generated fewer tokens than the $Tokens requested ($($row.Tokens))."
     }
     if ($gen.Count) {
       $row.PromptTps = [math]::Round((($prompt | Measure-Object -Average).Average), 1)
@@ -335,15 +438,22 @@ if ($SkipBench -or -not $Model) {
   $models = @($Model); if ($LargeModel) { $models += $LargeModel }
   foreach ($mp in $models) {
     if (-not (Test-Path -LiteralPath $mp)) { Problem "Model not found: $mp"; continue }
-    $mp = (Resolve-Path -LiteralPath $mp).Path
+    $mp = (Resolve-Path -LiteralPath $mp).ProviderPath
     # `-ngl 0` still reserves a compute buffer on the GPU; only `--device none` is a pure CPU baseline.
     $bench.Add((Invoke-ServerBench 'cpu' $Server $mp '0' @('--device', 'none')))
-    # `0` = no layer offloaded, `auto` = what Nido sends when it cannot estimate, `all` = previous default.
+    # `0` = no layer offloaded. Nido sends `all` or a layer count from its estimate; `auto` is only the
+    # fallback when it cannot estimate. The app also passes `-t <physical cores>`; this benchmark does not.
     foreach ($ngl in @('0', 'auto', 'all')) { $bench.Add((Invoke-ServerBench 'default' $Server $mp $ngl)) }
     if ($CudaLlamaServer -and (Test-Path -LiteralPath $CudaLlamaServer)) {
       foreach ($ngl in @('auto', 'all')) { $bench.Add((Invoke-ServerBench 'cuda' $CudaLlamaServer $mp $ngl)) }
     }
   }
+}
+
+foreach ($b in $bench) {
+  $what = "Benchmark $($b.Config) $($b.Model) -ngl $($b.Ngl)"
+  if ($b.Error) { Problem "$what failed: $($b.Error)" }
+  elseif ($null -eq $b.GenTps) { Problem "$what returned no timings." }
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -362,12 +472,19 @@ if ($bench.Count) {
   $report.Add('')
   $report.Add('## Benchmark (tokens/s, mean of measured runs; first run discarded)')
   $report.Add('')
-  $report.Add('| Backend | Model | -ngl | Loaded | Offloaded layers | VRAM used/total MiB | Prompt t/s | Gen t/s | Error |')
-  $report.Add('| --- | --- | --- | --- | --- | --- | --- | --- | --- |')
+  $columns = @('Config', 'Model', 'Ngl', 'Loaded', 'Offload', 'VramUsedMiB', 'PromptTps', 'GenTps', 'Tokens', 'Error')
+  $report.Add('| Backend | Model | -ngl | Loaded | Offloaded layers | VRAM used/total MiB | Prompt t/s | Gen t/s | Tokens per run | Error |')
+  $report.Add('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
   foreach ($b in $bench) {
-    $report.Add("| $($b.Config) | $($b.Model) | $($b.Ngl) | $($b.Loaded) | $($b.Offload) | $($b.VramUsedMiB) | $($b.PromptTps) | $($b.GenTps) | $($b.Error) |")
+    $cells = foreach ($c in $columns) { Format-Cell $b.$c }
+    $report.Add('| ' + ($cells -join ' | ') + ' |')
   }
-  $bench | Export-Csv -NoTypeInformation -Encoding UTF8 -Path (Join-Path $OutDir 'benchmark.csv')
+  # String interpolation is culture invariant; Export-Csv alone would write decimal commas.
+  $bench | ForEach-Object {
+    $row = [ordered]@{}
+    foreach ($p in $_.PSObject.Properties) { $row[$p.Name] = "$($p.Value)" }
+    [pscustomobject]$row
+  } | Export-Csv -NoTypeInformation -Encoding UTF8 -Path (Join-Path $OutDir 'benchmark.csv')
 }
 $report.Add('')
 $report.Add('## Checklist to tick by hand')
@@ -377,23 +494,32 @@ $report.Add('- [ ] #49: in the app, a model bigger than VRAM loads with a partia
 Save-Text 'REPORT.md' $report | Out-Null
 
 # ---------------------------------------------------------------------------------------------
+$anonymizeFailed = $false
 if ($Anonymize) {
-  Say '== Anonymizing computer and user names'
-  foreach ($f in Get-ChildItem $OutDir -Recurse -File -Include *.txt, *.md, *.csv, *.log, *.xml) {
-    $t = [System.IO.File]::ReadAllText($f.FullName)
-    foreach ($pair in @(@($env:COMPUTERNAME, 'HOST'), @($env:USERNAME, 'USER'))) {
-      if ($pair[0]) { $t = [regex]::Replace($t, [regex]::Escape($pair[0]), $pair[1], 'IgnoreCase') }
+  Say '== Anonymizing names and identifiers'
+  # Every file here was created by this run: -OutDir was empty.
+  foreach ($f in Get-ChildItem -LiteralPath $OutDir -Recurse -File) {
+    try {
+      # Keep each file's encoding (WinSAT writes UTF-16 XML); BOM-less files are UTF-8.
+      $reader = New-Object System.IO.StreamReader($f.FullName, (New-Object System.Text.UTF8Encoding($false)), $true)
+      try { $t = $reader.ReadToEnd(); $encoding = $reader.CurrentEncoding } finally { $reader.Dispose() }
+      [System.IO.File]::WriteAllText($f.FullName, (Hide-Identifiers $t), $encoding)
+    } catch {
+      $anonymizeFailed = $true
+      Problem "Could not anonymize $($f.Name): $($_.Exception.Message)"
     }
-    [System.IO.File]::WriteAllText($f.FullName, $t, (New-Object System.Text.UTF8Encoding($false)))
   }
 }
 
 Say '== 7/7 Archive'
 $zip = "$OutDir.zip"
 try {
-  if (Test-Path $zip) { Remove-Item $zip -Force }
-  Compress-Archive -Path (Join-Path $OutDir '*') -DestinationPath $zip -Force
-  Say "   $zip"
+  if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+  if ($anonymizeFailed) { Problem 'No zip was created because anonymization failed.' }
+  else {
+    Compress-Archive -LiteralPath @(Get-ChildItem -LiteralPath $OutDir | ForEach-Object { $_.FullName }) -DestinationPath $zip -Force
+    Say "   $zip"
+  }
 } catch { Problem "Could not create the zip: $($_.Exception.Message)" }
 
 Say ''

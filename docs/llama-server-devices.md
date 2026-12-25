@@ -31,7 +31,7 @@ The sidecar was built by `scripts/build-llama-server.ps1` from `b13263` (commit 
 | `--help` | [stdout][laptop-help-out] | [stderr][laptop-help-err] |
 | `--list-devices` | [stdout][laptop-devices-out] | [stderr][laptop-devices-err] |
 
-The official ggml-org `b13263` CUDA 13.5 x64 release (Clang 22.1.8), run on the same machine, also exited 0 with empty stderr and listed only `CUDA0: NVIDIA GeForce RTX 5070 Laptop GPU (8123 MiB, 7013 MiB free)`.
+The official ggml-org `b13263` CUDA 13.5 x64 release (Clang 22.1.8), run on the same machine, also exited 0 with empty stderr and listed only `CUDA0: NVIDIA GeForce RTX 5070 Laptop GPU (8123 MiB, 7013 MiB free)`. This CUDA listing has no committed fixture.
 
 ### macOS
 

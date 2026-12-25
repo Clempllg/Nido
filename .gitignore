@@ -33,3 +33,6 @@ SPEC.md
 
 # Claude Code agent worktrees
 .claude/worktrees/
+
+# Output of scripts/windows-validate.ps1: holds machine identifiers
+nido-validation-*
