@@ -359,7 +359,9 @@ function Get-FreeVram {
 }
 
 function Invoke-ServerBench([string]$Label, [string]$Exe, [string]$ModelPath, [string]$Ngl, [string[]]$Extra = @()) {
-  $name = "$Label-$([IO.Path]::GetFileNameWithoutExtension($ModelPath))-ngl$Ngl"
+  $stem = [IO.Path]::GetFileNameWithoutExtension($ModelPath) -replace '[^A-Za-z0-9._-]', '_'
+  $name = "$Label-$stem-ngl$Ngl"
+  for ($n = 2; Test-Path -LiteralPath (Join-Path $OutDir "bench-$name.server.stderr.log"); $n++) { $name = "$Label-$stem-ngl$Ngl-$n" }
   Say "   $name"
   $logOut = Join-Path $OutDir "bench-$name.server.stdout.log"
   $logErr = Join-Path $OutDir "bench-$name.server.stderr.log"
@@ -433,7 +435,7 @@ if ($SkipBench -or -not $Model) {
   $models = @($Model); if ($LargeModel) { $models += $LargeModel }
   foreach ($mp in $models) {
     if (-not (Test-Path -LiteralPath $mp)) { Problem "Model not found: $mp"; continue }
-    $mp = (Resolve-Path -LiteralPath $mp).Path
+    $mp = (Resolve-Path -LiteralPath $mp).ProviderPath
     # `-ngl 0` still reserves a compute buffer on the GPU; only `--device none` is a pure CPU baseline.
     $bench.Add((Invoke-ServerBench 'cpu' $Server $mp '0' @('--device', 'none')))
     # `0` = no layer offloaded. Nido sends `all` or a layer count from its estimate; `auto` is only the
