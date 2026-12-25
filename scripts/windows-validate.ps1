@@ -111,6 +111,8 @@ function Test-Capture([string]$What, $Result) {
   elseif ($Result.ExitCode -ne 0) { Problem "$What failed (exit $($Result.ExitCode))." }
 }
 
+function Format-Cell($Value) { return (("$Value" -replace '\s*[\r\n]+\s*', ' ') -replace '\|', '\|') }
+
 # Masks identifiers in one file's text.
 function Hide-Identifiers([string]$Text) {
   if ($env:USERPROFILE) {
@@ -465,12 +467,19 @@ if ($bench.Count) {
   $report.Add('')
   $report.Add('## Benchmark (tokens/s, mean of measured runs; first run discarded)')
   $report.Add('')
+  $columns = @('Config', 'Model', 'Ngl', 'Loaded', 'Offload', 'VramUsedMiB', 'PromptTps', 'GenTps', 'Tokens', 'Error')
   $report.Add('| Backend | Model | -ngl | Loaded | Offloaded layers | VRAM used/total MiB | Prompt t/s | Gen t/s | Tokens per run | Error |')
   $report.Add('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
   foreach ($b in $bench) {
-    $report.Add("| $($b.Config) | $($b.Model) | $($b.Ngl) | $($b.Loaded) | $($b.Offload) | $($b.VramUsedMiB) | $($b.PromptTps) | $($b.GenTps) | $($b.Tokens) | $($b.Error) |")
+    $cells = foreach ($c in $columns) { Format-Cell $b.$c }
+    $report.Add('| ' + ($cells -join ' | ') + ' |')
   }
-  $bench | Export-Csv -NoTypeInformation -Encoding UTF8 -Path (Join-Path $OutDir 'benchmark.csv')
+  # String interpolation is culture invariant; Export-Csv alone would write decimal commas.
+  $bench | ForEach-Object {
+    $row = [ordered]@{}
+    foreach ($p in $_.PSObject.Properties) { $row[$p.Name] = "$($p.Value)" }
+    [pscustomobject]$row
+  } | Export-Csv -NoTypeInformation -Encoding UTF8 -Path (Join-Path $OutDir 'benchmark.csv')
 }
 $report.Add('')
 $report.Add('## Checklist to tick by hand')
