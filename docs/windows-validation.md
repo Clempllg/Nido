@@ -7,7 +7,7 @@ work items still need from physical hardware:
 | --- | --- |
 | #45 | `llama-server --version`, `--help` and `--list-devices`: stdout, stderr and exit code, named like the existing fixtures in `crates/nido-core/tests/fixtures/llama-server/` |
 | #46 | `nido-cli hardware` next to the raw inventory it must match (CPU, RAM, video controllers, `nvidia-smi`, `vulkaninfo`) |
-| #47 | The WinSAT formal assessment (a real fixture for the memory-bandwidth parser), DIMM rated and configured speed, module and slot count |
+| #47 | The latest WinSAT formal assessment if one exists, otherwise the XML of `winsat mem` from an elevated run; DIMM rated and configured speed, module and slot count |
 | #49 | The layers `llama-server` really offloads for `-ngl 0`, `auto` and `all`, read from its own log |
 | #51 | Prompt and generation tokens/s per configuration, per model and per backend (Vulkan and, optionally, CUDA) |
 | #52 | Proof that the sidecar loads a model and offloads it to the GPU |
@@ -36,8 +36,8 @@ the pinned build (`b13263`, commit `0c3b205`). It uses `target\release\nido-cli.
 and falls back to `cargo run -p nido-cli -- hardware`. The benchmark reports an error if `-Port`
 (default 18080) is already in use.
 
-Run it once from a normal prompt. Run it again from an elevated prompt if no WinSAT report
-exists: the script then runs `winsat mem` itself.
+Run it once from a normal prompt. Run it again from an elevated prompt if no WinSAT formal
+assessment exists: the script then runs `winsat mem -xml` and saves the XML in `fixtures/`.
 
 ## What to send back
 

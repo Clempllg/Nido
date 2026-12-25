@@ -334,11 +334,17 @@ if ($formal) {
   Copy-Item $formal.FullName (Join-Path $Fixtures 'winsat-formal.assessment.xml')
   Note "- WinSAT report found: $($formal.Name) ($($formal.LastWriteTime))"
 } else {
-  Note '- No WinSAT report in the DataStore (common on recent Windows). Run `winsat mem` from an elevated prompt to create one, then re-run this script.'
+  Note '- No WinSAT formal assessment in the DataStore (common on recent Windows).'
   if (Test-Admin) {
     Say '   running winsat mem (about a minute)'
-    $r = Invoke-Captured 'winsat' @('mem') 300
+    $xml = Join-Path $Fixtures 'winsat-mem.xml'
+    $r = Invoke-Captured 'winsat' @('mem', '-xml', $xml) 300
     Save-Text 'winsat-mem.stdout.txt' ($r.Stdout + $r.Stderr) | Out-Null
+    Test-Capture 'winsat mem' $r
+    if (Test-Path -LiteralPath $xml) { Note '- winsat mem XML saved as fixtures/winsat-mem.xml.' }
+    else { Problem 'winsat mem did not write its XML report.' }
+  } else {
+    Note '- Run this script from an elevated prompt to save a `winsat mem` XML report.'
   }
 }
 
