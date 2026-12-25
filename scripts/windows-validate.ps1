@@ -365,7 +365,7 @@ function Invoke-ServerBench([string]$Label, [string]$Exe, [string]$ModelPath, [s
                '-fa', 'auto', '--jinja', '--no-webui', '-lv', '4')   # b13263 logs "offloaded X/Y layers" only from -lv 4
   $argList += $Extra
   $row = [ordered]@{ Config = $Label; Model = [IO.Path]::GetFileName($ModelPath); Ngl = $Ngl
-                     Loaded = $false; Offload = ''; PromptTps = $null; GenTps = $null; VramUsedMiB = ''; Error = '' }
+                     Loaded = $false; Offload = ''; PromptTps = $null; GenTps = $null; Tokens = ''; VramUsedMiB = ''; Error = '' }
   $proc = $null
   try {
     # Otherwise /health and /completion could be answered by another server.
@@ -395,14 +395,19 @@ function Invoke-ServerBench([string]$Label, [string]$Exe, [string]$ModelPath, [s
     $row.VramUsedMiB = Get-FreeVram
     $body = @{ prompt = ('Write a detailed explanation of how a transformer language model generates text. ' * 6)
                n_predict = $Tokens; temperature = 0; cache_prompt = $false; stream = $false } | ConvertTo-Json
-    $prompt = @(); $gen = @()
+    $prompt = @(); $gen = @(); $counts = @()
     for ($i = 0; $i -le $Runs; $i++) {   # run 0 is the warm-up and is discarded
       $resp = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$Port/completion" -Body $body `
         -ContentType 'application/json' -TimeoutSec 600
       if ($i -gt 0 -and $resp.timings) {
         $prompt += [double]$resp.timings.prompt_per_second
         $gen += [double]$resp.timings.predicted_per_second
+        $counts += [int]$resp.timings.predicted_n
       }
+    }
+    $row.Tokens = $counts -join ' '
+    if (@($counts | Where-Object { $_ -lt $Tokens }).Count) {
+      Problem "$($name): a run generated fewer tokens than the $Tokens requested ($($row.Tokens))."
     }
     if ($gen.Count) {
       $row.PromptTps = [math]::Round((($prompt | Measure-Object -Average).Average), 1)
@@ -460,10 +465,10 @@ if ($bench.Count) {
   $report.Add('')
   $report.Add('## Benchmark (tokens/s, mean of measured runs; first run discarded)')
   $report.Add('')
-  $report.Add('| Backend | Model | -ngl | Loaded | Offloaded layers | VRAM used/total MiB | Prompt t/s | Gen t/s | Error |')
-  $report.Add('| --- | --- | --- | --- | --- | --- | --- | --- | --- |')
+  $report.Add('| Backend | Model | -ngl | Loaded | Offloaded layers | VRAM used/total MiB | Prompt t/s | Gen t/s | Tokens per run | Error |')
+  $report.Add('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
   foreach ($b in $bench) {
-    $report.Add("| $($b.Config) | $($b.Model) | $($b.Ngl) | $($b.Loaded) | $($b.Offload) | $($b.VramUsedMiB) | $($b.PromptTps) | $($b.GenTps) | $($b.Error) |")
+    $report.Add("| $($b.Config) | $($b.Model) | $($b.Ngl) | $($b.Loaded) | $($b.Offload) | $($b.VramUsedMiB) | $($b.PromptTps) | $($b.GenTps) | $($b.Tokens) | $($b.Error) |")
   }
   $bench | Export-Csv -NoTypeInformation -Encoding UTF8 -Path (Join-Path $OutDir 'benchmark.csv')
 }
