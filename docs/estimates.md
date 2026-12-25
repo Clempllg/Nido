@@ -52,7 +52,7 @@ Speeds are generation tokens/s, as ranges over the measured runs (warm-ups exclu
 | 14B Q4_K_M, 26/41 layers (control) | Vulkan | RTX 5070 Laptop | 1 (not recorded) and 3 (mostly low) | 11.0 to 11.4 | unknown bandwidth | unknown bandwidth | unknown bandwidth |
 | 14B Q4_K_M, 26/41 layers (control) | CUDA | RTX 5070 Laptop | 1 (not recorded) and 3 (mostly low) | 14.6 to 15.0 | unknown bandwidth | unknown bandwidth | unknown bandwidth |
 
-Every CPU series mean is within ±15% of the estimate; the largest single-run gap is +16% (4B, series 2). The gap changes with model size, so one coefficient cannot centre all three. The CPU warm-up of 8B in series 3 (11.07 tokens/s) is slower than its measured runs. In series 1, the lowest run of some GPU configurations is reconstructed from the recorded mean because the server log lost its last request.
+Every CPU series mean is within ±15% of the estimate; the largest single-run gap is +16% (4B, series 2). The gap changes with model size, so one coefficient cannot centre all three. The CPU warm-up of 8B in series 3 (11.07 tokens/s) is slower than its measured runs. In series 1, the lowest run of some GPU configurations is reconstructed from the recorded mean because the server log lost its last request. In series 2, the 4B CPU log also stops during the fourth run, so its range and gap cover the three logged runs.
 
 Outside the benchmark series, one 2038-token generation in the Nido app with the 14B partial offload (Vulkan) ran at 9.0 tokens/s, below the benchmark range.
 
