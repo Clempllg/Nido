@@ -320,6 +320,11 @@ function Invoke-ServerBench([string]$Label, [string]$Exe, [string]$ModelPath, [s
                      Loaded = $false; Offload = ''; PromptTps = $null; GenTps = $null; VramUsedMiB = ''; Error = '' }
   $proc = $null
   try {
+    # Otherwise /health and /completion could be answered by another server.
+    $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    if ($listeners | Where-Object { $_.Port -eq $Port }) {
+      $row.Error = "port $Port is already in use (pass -Port)"; return [pscustomobject]$row
+    }
     $quoted = @($argList | ForEach-Object { Format-Argument $_ })
     $proc = Start-Process -FilePath $Exe -ArgumentList $quoted -NoNewWindow -PassThru `
       -RedirectStandardOutput $logOut -RedirectStandardError $logErr
@@ -334,6 +339,7 @@ function Invoke-ServerBench([string]$Label, [string]$Exe, [string]$ModelPath, [s
       Start-Sleep -Milliseconds 700
     }
     if (-not $ready) { $row.Error = if ($proc.HasExited) { "server exited with $($proc.ExitCode)" } else { 'load timeout' }; return [pscustomobject]$row }
+    if ($proc.HasExited) { $row.Error = "server exited with $($proc.ExitCode); something else answered on port $Port"; return [pscustomobject]$row }
     $row.Loaded = $true
     $log = (Get-Content $logErr -Raw -ErrorAction SilentlyContinue) + (Get-Content $logOut -Raw -ErrorAction SilentlyContinue)
     $m = [regex]::Match($log, 'offloaded\s+(\d+)/(\d+)\s+layers to GPU')
