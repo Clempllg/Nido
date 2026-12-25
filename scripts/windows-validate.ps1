@@ -37,7 +37,7 @@
   Path to nido-cli.exe. Default: target\release or target\debug, otherwise `cargo run`.
 
 .PARAMETER OutDir
-  Output folder. Default: .\nido-validation-<timestamp>
+  Output folder, which must be empty or not exist yet. Default: .\nido-validation-<timestamp>
 
 .PARAMETER Tokens
   Tokens generated per benchmark run (default 128).
@@ -80,7 +80,13 @@ $PinnedTag = 'b13263'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $FixtureTag = 'windows-local'   # no host name: fixtures and archives may be published
-if (-not $OutDir) { $OutDir = Join-Path (Get-Location) "nido-validation-$Stamp" }
+if (-not $OutDir) { $OutDir = "nido-validation-$Stamp" }
+# .NET calls resolve relative paths against the process directory, not the PowerShell location.
+$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir).TrimEnd('\', '/')
+if ((Test-Path -LiteralPath $OutDir) -and
+    (-not (Test-Path -LiteralPath $OutDir -PathType Container) -or (Get-ChildItem -LiteralPath $OutDir -Force | Select-Object -First 1))) {
+  throw "-OutDir must be an empty or new folder: $OutDir"
+}
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $Fixtures = Join-Path $OutDir 'fixtures'
 New-Item -ItemType Directory -Force -Path $Fixtures | Out-Null
