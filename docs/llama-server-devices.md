@@ -69,7 +69,7 @@ For #52, the Nido app (development build, sidecar from `scripts/build-llama-serv
 | Model | `-ngl` sent by Nido | Layers on the GPU | GPU use while generating | VRAM in use | Tokens generated |
 | --- | --- | --- | --- | --- | --- |
 | Qwen3-4B Q4_K_M | `all` | 37/37 | 88-96% | about 4.4 GiB | 2155 |
-| Qwen3-14B Q4_K_M (larger than VRAM) | `26` | 26/41 | 42% on average, up to 68%, with CPU use averaging 55% | about 6.3 GiB | 2038, at 9.0 tokens/s |
+| Qwen3-14B Q4_K_M (larger than VRAM) | `26` | 26/41 | 42% on average, up to 68%, with CPU use averaging 56% | about 6.3 GiB | 2038, at 9.0 tokens/s |
 
 Neither run reported an out-of-memory error. The 4B layer count comes from a second load of the same model with verbose logging. With `-ngl all`, the 14B fails to load on Vulkan (`ErrorOutOfDeviceMemory`). The installed bundle was not tested on this machine; only the development build was.
 
