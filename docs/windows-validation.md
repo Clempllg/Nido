@@ -59,6 +59,9 @@ the machine's manufacturer and model, and hardware and driver details. Nothing i
 - It does not replace the manual checks: confirm in Task Manager that the GPU is busy while the
   app generates (#52), and that the detected values match the Performance tab (#46).
 - Only flags verified against the pinned `llama-server --help` are used.
-- `-ngl auto` and `-ngl all` are the values Nido sends today. `-ngl 0` offloads no layer but still
-  reserves a compute buffer on the GPU, so the `cpu` rows add `--device none` for a pure CPU baseline.
+- Nido sends `-ngl all` or a layer count computed from its estimate; `-ngl auto` is only the
+  fallback when it cannot estimate. `-ngl 0` offloads no layer but still reserves a compute buffer
+  on the GPU, so the `cpu` rows add `--device none` for a pure CPU baseline.
+- The app also passes `-t <physical cores>` (unless a thread count is set); the benchmark does not
+  and leaves the thread count to `llama-server`.
 - Throughput numbers are only comparable between runs on the same machine with the same model.

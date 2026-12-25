@@ -429,7 +429,8 @@ if ($SkipBench -or -not $Model) {
     $mp = (Resolve-Path -LiteralPath $mp).Path
     # `-ngl 0` still reserves a compute buffer on the GPU; only `--device none` is a pure CPU baseline.
     $bench.Add((Invoke-ServerBench 'cpu' $Server $mp '0' @('--device', 'none')))
-    # `0` = no layer offloaded, `auto` = what Nido sends when it cannot estimate, `all` = previous default.
+    # `0` = no layer offloaded. Nido sends `all` or a layer count from its estimate; `auto` is only the
+    # fallback when it cannot estimate. The app also passes `-t <physical cores>`; this benchmark does not.
     foreach ($ngl in @('0', 'auto', 'all')) { $bench.Add((Invoke-ServerBench 'default' $Server $mp $ngl)) }
     if ($CudaLlamaServer -and (Test-Path -LiteralPath $CudaLlamaServer)) {
       foreach ($ngl in @('auto', 'all')) { $bench.Add((Invoke-ServerBench 'cuda' $CudaLlamaServer $mp $ngl)) }
