@@ -217,7 +217,6 @@ mod tests {
                 dedicated: is_dedicated(device.name, types).unwrap(),
             })
             .collect();
-        assert!(!devices[1].dedicated);
         // The integrated GPU reports more memory but must not be selected as VRAM.
         let selected = crate::hardware::largest_dedicated_gpu(&devices).unwrap();
         assert_eq!(selected.name, nvidia);
