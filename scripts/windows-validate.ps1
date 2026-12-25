@@ -269,26 +269,33 @@ if ($SkipCli) { Note '- nido-cli skipped (-SkipCli).' }
 elseif ($LlamaServer -and -not $Server) { Note '- nido-cli hardware skipped: -LlamaServer not found, it would have used another sidecar.' }
 elseif ($NidoCli -and -not (Test-Path -LiteralPath $NidoCli -PathType Leaf)) { Problem "-NidoCli not found: $NidoCli. nido-cli hardware is skipped." }
 else {
-  if ($Server) { $env:NIDO_LLAMA_SERVER = $Server }
-  $candidates = if ($NidoCli) { @($NidoCli) } else { @((Join-Path $RepoRoot 'target\release\nido-cli.exe'), (Join-Path $RepoRoot 'target\debug\nido-cli.exe')) }
-  $cli = $null
-  foreach ($c in $candidates) {
-    if (Test-Path -LiteralPath $c) { $cli = (Resolve-Path -LiteralPath $c).ProviderPath; break }
-  }
-  if ($cli) {
-    Note "- nido-cli used: $cli"
-    $r = Invoke-Captured $cli @('hardware') 120
-  } elseif (Get-Command cargo -ErrorAction SilentlyContinue) {
-    Note '- nido-cli used: cargo run -p nido-cli (this checkout)'
-    Push-Location $RepoRoot
-    try { $r = Invoke-Captured 'cargo' @('run', '-q', '-p', 'nido-cli', '--', 'hardware') 900 } finally { Pop-Location }
-  } else { $r = $null; Problem 'Neither nido-cli.exe nor cargo found; skipped `nido-cli hardware`.' }
-  if ($r) {
-    Save-Text 'nido-cli-hardware.stdout.txt' $r.Stdout | Out-Null
-    Save-Text 'nido-cli-hardware.stderr.txt' $r.Stderr | Out-Null
-    Note "- nido-cli hardware: exit $($r.ExitCode)"
-    Note ('```' + "`n" + $r.Stdout.TrimEnd() + "`n" + '```')
-    if ($r.ExitCode -ne 0) { Problem "nido-cli hardware failed (exit $($r.ExitCode)); see nido-cli-hardware.stderr.txt." }
+  $hadServerEnv = Test-Path Env:NIDO_LLAMA_SERVER
+  $previousServerEnv = $env:NIDO_LLAMA_SERVER
+  try {
+    if ($Server) { $env:NIDO_LLAMA_SERVER = $Server }
+    $candidates = if ($NidoCli) { @($NidoCli) } else { @((Join-Path $RepoRoot 'target\release\nido-cli.exe'), (Join-Path $RepoRoot 'target\debug\nido-cli.exe')) }
+    $cli = $null
+    foreach ($c in $candidates) {
+      if (Test-Path -LiteralPath $c) { $cli = (Resolve-Path -LiteralPath $c).ProviderPath; break }
+    }
+    if ($cli) {
+      Note "- nido-cli used: $cli"
+      $r = Invoke-Captured $cli @('hardware') 120
+    } elseif (Get-Command cargo -ErrorAction SilentlyContinue) {
+      Note '- nido-cli used: cargo run -p nido-cli (this checkout)'
+      Push-Location $RepoRoot
+      try { $r = Invoke-Captured 'cargo' @('run', '-q', '-p', 'nido-cli', '--', 'hardware') 900 } finally { Pop-Location }
+    } else { $r = $null; Problem 'Neither nido-cli.exe nor cargo found; skipped `nido-cli hardware`.' }
+    if ($r) {
+      Save-Text 'nido-cli-hardware.stdout.txt' $r.Stdout | Out-Null
+      Save-Text 'nido-cli-hardware.stderr.txt' $r.Stderr | Out-Null
+      Note "- nido-cli hardware: exit $($r.ExitCode)"
+      Note ('```' + "`n" + $r.Stdout.TrimEnd() + "`n" + '```')
+      if ($r.ExitCode -ne 0) { Problem "nido-cli hardware failed (exit $($r.ExitCode)); see nido-cli-hardware.stderr.txt." }
+    }
+  } finally {
+    if ($hadServerEnv) { $env:NIDO_LLAMA_SERVER = $previousServerEnv }
+    else { Remove-Item Env:NIDO_LLAMA_SERVER -ErrorAction SilentlyContinue }
   }
 }
 
