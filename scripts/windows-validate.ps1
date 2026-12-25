@@ -220,6 +220,9 @@ try {
     $sys.Add("  - $($d.DeviceLocator) / $($d.BankLabel) | $([math]::Round($d.Capacity/1GB,0)) GiB | speed $($d.Speed) | configured $($d.ConfiguredClockSpeed) | SMBIOS type $($d.SMBIOSMemoryType) | width $($d.DataWidth)/$($d.TotalWidth) bit | $($d.Manufacturer) $($d.PartNumber)")
   }
   $sys.Add("  modules: $($dimms.Count); distinct locators: $(@($dimms | Select-Object -ExpandProperty DeviceLocator -Unique).Count)")
+  foreach ($array in Get-CimInstance Win32_PhysicalMemoryArray) {
+    $sys.Add("  slots (Win32_PhysicalMemoryArray.MemoryDevices): $($array.MemoryDevices)")
+  }
 } catch { Problem "System inventory failed: $($_.Exception.Message)" }
 Save-Text 'system-inventory.txt' $sys | Out-Null
 
