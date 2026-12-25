@@ -272,13 +272,16 @@ if ($CudaLlamaServer) {
   if (Test-Path -LiteralPath $CudaLlamaServer -PathType Leaf) {
     $CudaLlamaServer = (Resolve-Path -LiteralPath $CudaLlamaServer).ProviderPath
     Note "- CUDA llama-server: $CudaLlamaServer"
-    foreach ($cap in @('list-devices')) {
+    foreach ($cap in @('version', 'list-devices')) {
       $r = Invoke-Captured $CudaLlamaServer @("--$cap") 60
       Save-Text "cuda-$cap.stdout.txt" $r.Stdout $Fixtures | Out-Null
       Save-Text "cuda-$cap.stderr.txt" $r.Stderr $Fixtures | Out-Null
       $code = if ($r.TimedOut) { 'TIMEOUT' } else { $r.ExitCode }
       Note "- CUDA llama-server --$($cap): exit $code in $($r.Seconds)s"
       Test-Capture "CUDA llama-server --$cap" $r
+      if ($cap -eq 'version' -and -not (("$($r.Stdout)$($r.Stderr)") -match '0c3b205')) {
+        Problem "The CUDA llama-server is not the pinned $PinnedTag build (commit 0c3b205 expected)."
+      }
     }
   } else { Problem "-CudaLlamaServer not found: $CudaLlamaServer" }
 }
