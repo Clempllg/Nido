@@ -96,6 +96,12 @@ $Problems = New-Object System.Collections.Generic.List[string]
 function Say([string]$Message) { Write-Host $Message }
 function Note([string]$Line) { $Summary.Add($Line) }
 function Problem([string]$Line) { $Problems.Add($Line); Write-Warning $Line }
+# Start-Process joins -ArgumentList with spaces and quotes nothing.
+function Format-Argument([string]$Value) {
+  if ($Value -and $Value -notmatch '[\s"]') { return $Value }
+  return '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+}
+
 # Masks identifiers in one file's text.
 function Hide-Identifiers([string]$Text) {
   if ($env:USERPROFILE) {
@@ -150,7 +156,7 @@ function Invoke-Captured([string]$Exe, [string[]]$Arguments, [int]$TimeoutSec = 
   try {
     $splat = @{ FilePath = $Exe; NoNewWindow = $true; PassThru = $true
                 RedirectStandardOutput = $out; RedirectStandardError = $err }
-    if ($Arguments -and $Arguments.Count -gt 0) { $splat.ArgumentList = $Arguments }
+    if ($Arguments -and $Arguments.Count -gt 0) { $splat.ArgumentList = @($Arguments | ForEach-Object { Format-Argument $_ }) }
     $p = Start-Process @splat
     $null = $p.Handle   # Windows PowerShell 5.1: without this, ExitCode is $null after -PassThru
     if (-not $p.WaitForExit($TimeoutSec * 1000)) {
@@ -314,7 +320,8 @@ function Invoke-ServerBench([string]$Label, [string]$Exe, [string]$ModelPath, [s
                      Loaded = $false; Offload = ''; PromptTps = $null; GenTps = $null; VramUsedMiB = ''; Error = '' }
   $proc = $null
   try {
-    $proc = Start-Process -FilePath $Exe -ArgumentList $argList -NoNewWindow -PassThru `
+    $quoted = @($argList | ForEach-Object { Format-Argument $_ })
+    $proc = Start-Process -FilePath $Exe -ArgumentList $quoted -NoNewWindow -PassThru `
       -RedirectStandardOutput $logOut -RedirectStandardError $logErr
     $null = $proc.Handle   # keep the handle so ExitCode is readable on Windows PowerShell 5.1
     $deadline = (Get-Date).AddSeconds($LoadTimeoutSec)
