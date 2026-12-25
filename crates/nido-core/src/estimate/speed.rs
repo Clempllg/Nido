@@ -30,7 +30,7 @@ pub(super) fn split_tokens_per_second(
 
     let seconds =
         read_seconds(gpu_bytes, gpu_bandwidth_gbps)? + read_seconds(cpu_bytes, cpu_bandwidth_gbps)?;
-    (seconds > 0.0).then(|| (EFFICIENCY / seconds) as f32)
+    (seconds > 0.0).then_some((EFFICIENCY / seconds) as f32)
 }
 
 #[cfg(test)]
