@@ -658,6 +658,7 @@ async fn cmd_recommend(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nido_core::estimate::DiscreteMemory;
 
     #[test]
     fn splits_remote_targets() {
@@ -671,5 +672,29 @@ mod tests {
         );
         assert_eq!(split_remote("a/b"), None);
         assert_eq!(split_remote("m.gguf"), None);
+    }
+
+    #[test]
+    fn speed_basis_names_the_tiers_that_hold_weights() {
+        let mut env = EstimateEnv {
+            budget_bytes: 0,
+            bandwidth_gbps: Some(50.0),
+            efficiency: 0.62,
+            discrete: Some(DiscreteMemory {
+                budget_bytes: 0,
+                bandwidth_gbps: Some(400.0),
+            }),
+        };
+        let gpu = format!("GPU bandwidth 400 GB/s x {EFFICIENCY}");
+        let ram = "RAM bandwidth 50 GB/s x 0.62";
+        assert_eq!(speed_basis(&env, Some(0), 32), ram);
+        assert_eq!(speed_basis(&env, Some(16), 32), format!("{gpu}, {ram}"));
+        assert_eq!(speed_basis(&env, Some(32), 32), gpu);
+        // Without a block count, a full offload cannot be told apart from a partial one.
+        assert_eq!(speed_basis(&env, Some(0), 0), ram);
+        assert_eq!(speed_basis(&env, Some(16), 0), format!("{gpu}, {ram}"));
+
+        env.discrete = None;
+        assert_eq!(speed_basis(&env, None, 32), "bandwidth 50 GB/s x 0.62");
     }
 }
