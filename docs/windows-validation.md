@@ -40,11 +40,16 @@ exists: the script then runs `winsat mem` itself.
 
 The script writes a folder and a `.zip` next to it. `REPORT.md` is the entry point: it lists the
 problems it found, the `--list-devices` output, the `nido-cli hardware` output and the benchmark
-table. `fixtures/` holds the files ready to commit under
+table. `fixtures/` holds the raw captures. Review them and rename them after the machine's
+hardware (`windows-local-*` is a placeholder) before committing any under
 `crates/nido-core/tests/fixtures/llama-server/`.
 
-The folder contains the computer name, the user name in paths and hardware identifiers. Read it
-before sharing it, or pass `-Anonymize`. Nothing is uploaded.
+The folder contains the computer name, the user name in paths and hardware identifiers.
+`-Anonymize` masks the computer name, the user name and profile path, GPU UUIDs, serial numbers,
+PDI, board ID and part number, PNP instance IDs, Vulkan device and driver UUIDs and the
+`nvidia-smi` process list. It only recognises these, so **read every file by hand before
+publishing it**. What may remain includes model names, custom paths outside your user profile,
+the machine's manufacturer and model, and hardware and driver details. Nothing is uploaded.
 
 ## Limits
 

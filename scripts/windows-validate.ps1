@@ -12,8 +12,9 @@
     #52  evidence that the installed sidecar loads a model and offloads to the GPU
 
   Everything is written to one folder (and a .zip next to it). Read it before sharing: it contains
-  the machine name, the user name inside paths, and hardware identifiers. Use -Anonymize to
-  mask the machine and user names. Nothing is sent anywhere.
+  the machine name, the user name inside paths, and hardware identifiers. -Anonymize masks the
+  known ones, but it cannot recognise everything: read the output by hand before publishing it.
+  Nothing is sent anywhere.
 
   Windows PowerShell 5.1 and PowerShell 7 are both supported. Only flags verified against
   `llama-server --help` of the pinned build (b13263) are used.
@@ -36,7 +37,7 @@
   Path to nido-cli.exe. Default: target\release or target\debug, otherwise `cargo run`.
 
 .PARAMETER OutDir
-  Output folder. Default: .\nido-validation-<computer>-<timestamp>
+  Output folder. Default: .\nido-validation-<timestamp>
 
 .PARAMETER Tokens
   Tokens generated per benchmark run (default 128).
@@ -45,7 +46,9 @@
   Measured runs per configuration after one warm-up (default 3).
 
 .PARAMETER Anonymize
-  Replace the computer name and the user name in every collected text file.
+  In every collected text file, mask the computer name, the user name and profile path, GPU UUIDs,
+  serial numbers, PDI, board ID and part number, PNP instance IDs, Vulkan device and driver UUIDs
+  and the nvidia-smi process list. Model names and paths outside the user profile are kept.
 
 .EXAMPLE
   .\scripts\windows-validate.ps1 -Model C:\models\qwen2.5-3b-instruct-q4_k_m.gguf
@@ -76,7 +79,8 @@ $ErrorActionPreference = 'Continue'
 $PinnedTag = 'b13263'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-if (-not $OutDir) { $OutDir = Join-Path (Get-Location) "nido-validation-$($env:COMPUTERNAME)-$Stamp" }
+$FixtureTag = 'windows-local'   # no host name: fixtures and archives may be published
+if (-not $OutDir) { $OutDir = Join-Path (Get-Location) "nido-validation-$Stamp" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $Fixtures = Join-Path $OutDir 'fixtures'
 New-Item -ItemType Directory -Force -Path $Fixtures | Out-Null
@@ -86,6 +90,26 @@ $Problems = New-Object System.Collections.Generic.List[string]
 function Say([string]$Message) { Write-Host $Message }
 function Note([string]$Line) { $Summary.Add($Line) }
 function Problem([string]$Line) { $Problems.Add($Line); Write-Warning $Line }
+# Masks identifiers in one file's text.
+function Hide-Identifiers([string]$Text) {
+  if ($env:USERPROFILE) {
+    # Plain, forward-slash and JSON-escaped spellings of the profile folder.
+    $pattern = (($env:USERPROFILE -split '\\') | ForEach-Object { [regex]::Escape($_) }) -join '(?:\\{1,2}|/)'
+    $Text = [regex]::Replace($Text, $pattern, '%USERPROFILE%', 'IgnoreCase')
+  }
+  # nvidia-smi -q: the process list shows what else was running.
+  $Text = [regex]::Replace($Text, '(?m)^([ \t]*)Processes[ \t]*\r?\n(?:(?:\1[ \t]+[^\r\n]*)?\r?\n)*', ('$1Processes: REDACTED' + "`n"))
+  $fields = 'Serial Number|Chassis Serial Number|GPU UUID|GPU PDI|Board ID|Board Part Number|FRU Part Number|GPU Fabric GUID|ClusterUUID|deviceUUID|driverUUID'
+  $Text = [regex]::Replace($Text, "(?m)^([ \t]*(?:$fields)[ \t]*[:=][ \t]*)(?!N/A)[^\s][^\r\n]*", '$1REDACTED')
+  $Text = [regex]::Replace($Text, '(GPU|MIG)-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', '$1-REDACTED', 'IgnoreCase')
+  # PNP device IDs: keep the enumerator and hardware ID, mask the instance suffix.
+  $Text = [regex]::Replace($Text, '\b((?:PCI|USB|ACPI|HDAUDIO|SCSI|DISPLAY|HID|STORAGE|SWD)\\[^\\\s|"<]+\\)[^\s|"<,]+', '$1REDACTED', 'IgnoreCase')
+  $Text = [regex]::Replace($Text, '(<([\w.]*(?:Serial|UUID)[\w.]*)(?:\s[^<>]*)?>)[^<]+(</\2>)', '$1REDACTED$3', 'IgnoreCase')
+  foreach ($pair in @(@($env:COMPUTERNAME, 'HOST'), @([System.Net.Dns]::GetHostName(), 'HOST'), @($env:USERNAME, 'USER'))) {
+    if ($pair[0]) { $Text = [regex]::Replace($Text, [regex]::Escape($pair[0]), $pair[1], 'IgnoreCase') }
+  }
+  return $Text
+}
 
 function Save-Text([string]$Name, $Content, [string]$Dir = $OutDir) {
   $path = Join-Path $Dir $Name
@@ -194,7 +218,7 @@ if (-not $Server) {
 } else {
   Say "   using $Server"
   Note "- Vulkan/default sidecar: $Server"
-  $tag = "windows-$($env:COMPUTERNAME.ToLower())"
+  $tag = $FixtureTag
   foreach ($cap in @(@('version', '--version'), @('help', '--help'), @('list-devices', '--list-devices'))) {
     $r = Invoke-Captured $Server @($cap[1]) 60
     Save-Text "$tag-$($cap[0]).stdout.txt" $r.Stdout $Fixtures | Out-Null
@@ -377,23 +401,32 @@ $report.Add('- [ ] #49: in the app, a model bigger than VRAM loads with a partia
 Save-Text 'REPORT.md' $report | Out-Null
 
 # ---------------------------------------------------------------------------------------------
+$anonymizeFailed = $false
 if ($Anonymize) {
-  Say '== Anonymizing computer and user names'
-  foreach ($f in Get-ChildItem $OutDir -Recurse -File -Include *.txt, *.md, *.csv, *.log, *.xml) {
-    $t = [System.IO.File]::ReadAllText($f.FullName)
-    foreach ($pair in @(@($env:COMPUTERNAME, 'HOST'), @($env:USERNAME, 'USER'))) {
-      if ($pair[0]) { $t = [regex]::Replace($t, [regex]::Escape($pair[0]), $pair[1], 'IgnoreCase') }
+  Say '== Anonymizing names and identifiers'
+  # Every file here was created by this run: -OutDir was empty.
+  foreach ($f in Get-ChildItem -LiteralPath $OutDir -Recurse -File) {
+    try {
+      # Keep each file's encoding (WinSAT writes UTF-16 XML); BOM-less files are UTF-8.
+      $reader = New-Object System.IO.StreamReader($f.FullName, (New-Object System.Text.UTF8Encoding($false)), $true)
+      try { $t = $reader.ReadToEnd(); $encoding = $reader.CurrentEncoding } finally { $reader.Dispose() }
+      [System.IO.File]::WriteAllText($f.FullName, (Hide-Identifiers $t), $encoding)
+    } catch {
+      $anonymizeFailed = $true
+      Problem "Could not anonymize $($f.Name): $($_.Exception.Message)"
     }
-    [System.IO.File]::WriteAllText($f.FullName, $t, (New-Object System.Text.UTF8Encoding($false)))
   }
 }
 
 Say '== 7/7 Archive'
 $zip = "$OutDir.zip"
 try {
-  if (Test-Path $zip) { Remove-Item $zip -Force }
-  Compress-Archive -Path (Join-Path $OutDir '*') -DestinationPath $zip -Force
-  Say "   $zip"
+  if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+  if ($anonymizeFailed) { Problem 'No zip was created because anonymization failed.' }
+  else {
+    Compress-Archive -LiteralPath @(Get-ChildItem -LiteralPath $OutDir | ForEach-Object { $_.FullName }) -DestinationPath $zip -Force
+    Say "   $zip"
+  }
 } catch { Problem "Could not create the zip: $($_.Exception.Message)" }
 
 Say ''
