@@ -90,3 +90,32 @@ describe.each([
     expect(container).not.toHaveTextContent('VRAM');
   });
 });
+
+describe('settings CPU cores', () => {
+  const topology: MemoryTopology = { kind: 'cpuOnly', ramBytes: 32 * gib };
+
+  it('shows a plain count when no efficiency cores are reported', () => {
+    hardware.profile = { ...profile(topology), cpuPerformanceCores: 24, cpuEfficiencyCores: 0 };
+    render(HardwareSection);
+    expect(screen.getByText('24')).toBeInTheDocument();
+    expect(screen.queryByText(/efficiency/)).not.toBeInTheDocument();
+  });
+
+  it('says the count is unknown when no core was detected', () => {
+    hardware.profile = {
+      ...profile(topology),
+      cpuPerformanceCores: 0,
+      cpuEfficiencyCores: 0,
+      memoryBandwidthGbps: 100 // the only other value that could read as unknown
+    };
+    render(HardwareSection);
+    expect(screen.getByText('Unknown')).toBeInTheDocument();
+    expect(screen.queryByText('0')).not.toBeInTheDocument();
+  });
+
+  it('shows the split when efficiency cores are reported', () => {
+    hardware.profile = { ...profile(topology), cpuPerformanceCores: 6, cpuEfficiencyCores: 4 };
+    render(HardwareSection);
+    expect(screen.getByText('6 performance + 4 efficiency')).toBeInTheDocument();
+  });
+});

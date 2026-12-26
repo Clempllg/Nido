@@ -180,6 +180,50 @@ mod tests {
     }
 
     #[test]
+    fn windows_laptop_capture_keeps_the_integrated_gpu_out_of_vram() {
+        // Windows 11, RTX 5070 Laptop GPU plus Intel integrated graphics, Vulkan sidecar.
+        let listed = parse(include_str!(
+            "../../tests/fixtures/llama-server/windows-rtx5070-laptop-list-devices.stdout.txt"
+        ))
+        .unwrap();
+        let nvidia = "NVIDIA GeForce RTX 5070 Laptop GPU";
+        let intel = "Intel(R) RaptorLake-S Mobile Graphics Controller";
+        assert_eq!(
+            listed,
+            [
+                ListedDevice {
+                    id: "Vulkan0",
+                    name: nvidia,
+                    total_bytes: 7891 * MIB,
+                    free_bytes: 7123 * MIB,
+                },
+                ListedDevice {
+                    id: "Vulkan1",
+                    name: intel,
+                    total_bytes: 16_245 * MIB,
+                    free_bytes: 15_477 * MIB,
+                },
+            ]
+        );
+
+        // Device types as reported by `vulkaninfo --summary` on the same machine.
+        let types = [(nvidia, true), (intel, false)];
+        let devices: Vec<_> = listed
+            .iter()
+            .map(|device| crate::hardware::GpuDevice {
+                name: device.name.into(),
+                total_bytes: device.total_bytes,
+                free_bytes: device.free_bytes,
+                dedicated: is_dedicated(device.name, types).unwrap(),
+            })
+            .collect();
+        // The integrated GPU reports more memory but must not be selected as VRAM.
+        let selected = crate::hardware::largest_dedicated_gpu(&devices).unwrap();
+        assert_eq!(selected.name, nvidia);
+        assert_eq!(selected.total_bytes, 7891 * MIB);
+    }
+
+    #[test]
     fn missing_or_truncated_output_does_not_report_no_gpu() {
         assert!(parse("").is_err());
         assert!(parse("Available devices:\r\n").is_err());

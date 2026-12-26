@@ -25,10 +25,15 @@
       [t('settings.hardware.chip'), p.chipName],
       [
         t('settings.hardware.cpu'),
-        t('settings.hardware.cpuValue', {
-          performance: p.cpuPerformanceCores,
-          efficiency: p.cpuEfficiencyCores
-        })
+        // Windows counts every physical core together and reports no efficiency cores.
+        p.cpuPerformanceCores === 0
+          ? t('common.unknown')
+          : p.cpuEfficiencyCores === 0
+            ? String(p.cpuPerformanceCores)
+            : t('settings.hardware.cpuValue', {
+                performance: p.cpuPerformanceCores,
+                efficiency: p.cpuEfficiencyCores
+              })
       ],
       ...(p.memoryTopology.kind === 'unified'
         ? [
