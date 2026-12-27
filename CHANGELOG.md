@@ -11,6 +11,9 @@ All notable changes to this project will be documented in this file.
   text limit is counted in UTF-8 bytes, as for the other document formats, instead of
   characters: PDFs in non-Latin scripts reach it sooner. Extraction quality can differ from
   PDFKit on unusual fonts.
+- Chat documents: the PDF worker is now stopped when it uses more than 3 GiB of memory, so a
+  crafted PDF can no longer exhaust the memory of the machine. The document is reported as
+  unreadable.
 - Engine: GPU layers now default to **Auto** for new settings. An existing setting saved as
   **All** continues to use **All**.
 - Estimates: speed on the CPU now uses an efficiency of 0.62, calibrated on one Windows laptop.

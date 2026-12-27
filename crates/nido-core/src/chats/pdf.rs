@@ -10,11 +10,12 @@ use std::{
 
 use lopdf::{Document, LoadOptions};
 use serde::{Deserialize, Serialize};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
     sync::Semaphore,
-    time::timeout,
+    time::{interval, timeout, MissedTickBehavior},
 };
 
 use super::documents::{
@@ -30,6 +31,13 @@ const DEADLINE: Duration = Duration::from_secs(10);
 const MAX_STREAM_BYTES: usize = 16 * 1024 * 1024;
 // JSON may expand text bytes up to sixfold, plus one object envelope per page.
 const MAX_REPLY_BYTES: usize = MAX_TEXT_BYTES * 6 + MAX_PAGES * 32 + 64;
+
+// Bounds the worker's resident memory as a whole. Parsed content takes far more room than its
+// bytes: one page of 16 MiB of drawing operators needs about 1.6 GiB, and ten such pages about
+// 2.7 GiB, so a lower limit would reject documents that the limits above accept.
+const MAX_WORKER_BYTES: u64 = 3 * 1024 * 1024 * 1024;
+// How often the parent reads the worker's memory. One read costs a few tens of microseconds.
+const MEMORY_POLL: Duration = Duration::from_millis(25);
 
 static WORKER: OnceLock<PathBuf> = OnceLock::new();
 static WORKER_SLOTS: Semaphore = Semaphore::const_new(2);
@@ -109,13 +117,16 @@ fn extract(bytes: &[u8]) -> Reply {
         return Reply::TooLarge;
     }
 
-    // Residual risk: without `unsafe` there is no portable way to cap this process's memory
-    // (no `setrlimit`), and no total is bounded here. `MAX_STREAM_BYTES` applies to each stream
-    // and each page separately: loading decodes every object stream and keeps the parsed
-    // objects, which take more room than their bytes. A hostile file can therefore use far more
-    // than a few times that limit until the parent's deadline kills the worker. The worker is a
-    // separate process, so a crash or an abort there does not take the app down, but the memory
-    // pressure is felt by the whole machine.
+    // `MAX_STREAM_BYTES` applies to each stream and each page separately, while loading keeps
+    // the parsed objects of every object stream. The total is bounded by the parent, which
+    // kills this process once its resident memory passes `MAX_WORKER_BYTES`.
+    //
+    // Residual risk: without `unsafe` there is no portable way to make the system enforce that
+    // bound (no `setrlimit`). The parent only polls, so the worker can overshoot by what it
+    // allocates between two reads, typically a few hundred MiB, or more if the parent is not
+    // scheduled. Resident memory also leaves out pages the system has compressed or swapped, so
+    // on a machine already short of memory the worker can hold more than the limit; the
+    // deadline still applies. Each of the two slots has its own limit.
     let mut sections = Vec::new();
     let mut text_bytes = 0;
     for page in document.get_pages().into_keys() {
@@ -155,15 +166,24 @@ pub(super) async fn read(bytes: Vec<u8>) -> Result<Vec<DocumentSection>, AppErro
         tracing::error!("PDF worker is not initialised; call initialize_pdf_worker at startup");
         return Err(unreadable());
     };
-    read_with(executable, &WORKER_SLOTS, DEADLINE, &bytes).await
+    read_with(
+        executable,
+        &WORKER_SLOTS,
+        DEADLINE,
+        MAX_WORKER_BYTES,
+        &bytes,
+    )
+    .await
 }
 
 /// Waits for a free slot, then runs one worker. Only the worker run is bounded by `deadline`:
-/// time spent queued behind other PDFs must not count against it.
+/// time spent queued behind other PDFs must not count against it. The worker is killed once its
+/// resident memory exceeds `memory_cap` bytes.
 async fn read_with(
     executable: &Path,
     slots: &Semaphore,
     deadline: Duration,
+    memory_cap: u64,
     bytes: &[u8],
 ) -> Result<Vec<DocumentSection>, AppError> {
     if bytes.len() > MAX_FILE_BYTES {
@@ -183,10 +203,11 @@ async fn read_with(
         .stderr(Stdio::null())
         .kill_on_drop(true);
     // Dropping the future on timeout drops the child, and `kill_on_drop` terminates it.
-    let reply = match timeout(deadline, run(command, bytes)).await {
+    let reply = match timeout(deadline, run(command, bytes, memory_cap)).await {
         Ok(Ok(reply)) => reply,
         Ok(Err(error)) => {
-            // Spawn failure, crash or non-zero exit, oversized reply or malformed reply.
+            // Spawn failure, crash or non-zero exit, too much memory, oversized reply or
+            // malformed reply.
             tracing::warn!(%error, "PDF worker failed");
             return Err(unreadable());
         }
@@ -198,7 +219,18 @@ async fn read_with(
     reply.into_result()
 }
 
-async fn run(mut command: Command, bytes: &[u8]) -> io::Result<Reply> {
+/// Resident memory of the process `pid`, or `None` if it cannot be read.
+fn resident_bytes(system: &mut System, pid: u32) -> Option<u64> {
+    let pid = Pid::from_u32(pid);
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing().with_memory().without_tasks(),
+    );
+    system.process(pid).map(|process| process.memory())
+}
+
+async fn run(mut command: Command, bytes: &[u8], memory_cap: u64) -> io::Result<Reply> {
     let mut child = command.spawn()?;
     let mut stdin = child
         .stdin
@@ -220,7 +252,37 @@ async fn run(mut command: Command, bytes: &[u8]) -> io::Result<Reply> {
         }
         Ok(output)
     };
-    let (_, output, status) = tokio::try_join!(write, read, child.wait())?;
+    let exchange = async { tokio::try_join!(write, read) };
+    tokio::pin!(exchange);
+    // Without a reading of its memory, the worker is still bounded by the deadline.
+    let mut system = System::new().ok();
+    let mut poll = interval(MEMORY_POLL);
+    poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut output = None;
+    let mut status = None;
+    let (output, status) = loop {
+        tokio::select! {
+            done = &mut exchange, if output.is_none() => output = Some(done?.1),
+            done = child.wait(), if status.is_none() => status = Some(done?),
+            _ = poll.tick() => {
+                // `id` is `None` once the child is reaped, so a reused pid is never read.
+                let resident = child
+                    .id()
+                    .zip(system.as_mut())
+                    .and_then(|(pid, system)| resident_bytes(system, pid));
+                if let Some(resident) = resident.filter(|&resident| resident > memory_cap) {
+                    // Kills and reaps.
+                    child.kill().await?;
+                    return Err(io::Error::other(format!(
+                        "PDF worker used {resident} bytes of memory, over the {memory_cap} limit"
+                    )));
+                }
+            }
+        }
+        if let (Some(_), Some(status)) = (&output, status) {
+            break (output.take().unwrap_or_default(), status);
+        }
+    };
     if !status.success() {
         return Err(io::Error::other(format!("PDF worker exited with {status}")));
     }
@@ -231,6 +293,10 @@ async fn run(mut command: Command, bytes: &[u8]) -> io::Result<Reply> {
 mod tests {
     use super::*;
     use crate::error::ErrorCode;
+
+    /// A memory limit far above what any stub worker uses.
+    #[cfg(unix)]
+    const CAP: u64 = MAX_WORKER_BYTES;
 
     /// Builds a one-font PDF with one page per content stream.
     fn build_pdf(contents: &[&str]) -> Vec<u8> {
@@ -535,7 +601,7 @@ mod tests {
         });
         // The queue wait (2.5 s) is longer than the deadline (2 s) but the worker is fast. The
         // deadline leaves room for a loaded machine to start the shell.
-        let error = read_with(&worker, &slots, Duration::from_secs(2), b"%PDF")
+        let error = read_with(&worker, &slots, Duration::from_secs(2), CAP, b"%PDF")
             .await
             .unwrap_err();
         release.await.unwrap();
@@ -655,6 +721,89 @@ mod tests {
     }
 
     #[cfg(unix)]
+    async fn assert_process_gone(pid_file: &Path) {
+        let pid = std::fs::read_to_string(pid_file)
+            .unwrap()
+            .trim()
+            .to_string();
+        for _ in 0..50 {
+            let alive = std::process::Command::new("kill")
+                .args(["-0", &pid])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success();
+            if !alive {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("worker process {pid} is still running");
+    }
+
+    /// Shell lines that turn the stub into one process holding about `count` times 4 MiB, then
+    /// run `then`. `awk` replaces the shell, so the memory belongs to the worker's own pid.
+    #[cfg(unix)]
+    fn grow(count: usize, then: &str) -> String {
+        format!(
+            "exec awk 'BEGIN {{ s = \"x\"; for (i = 0; i < 22; i++) s = s s; \
+             for (i = 0; i < {count}; i++) a[i] = i s; {then} }}'"
+        )
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_worker_over_the_memory_limit_is_killed_before_the_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        // Grows to about 256 MiB and no further, then exits by itself if nothing kills it.
+        let worker = stub_worker(
+            dir.path(),
+            &format!(
+                "echo $$ > '{}'\n{}",
+                pid_file.display(),
+                grow(64, "system(\"exec sleep 20 >/dev/null 2>&1\")")
+            ),
+        );
+        let slots = Semaphore::new(1);
+        let started = std::time::Instant::now();
+        let error = read_with(
+            &worker,
+            &slots,
+            Duration::from_secs(60),
+            64 * 1024 * 1024,
+            b"%PDF",
+        )
+        .await
+        .unwrap_err();
+        let elapsed = started.elapsed();
+        assert_eq!(error.code, ErrorCode::DocumentUnreadable);
+        assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+        assert_process_gone(&pid_file).await;
+        assert_eq!(slots.available_permits(), 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_worker_under_the_memory_limit_succeeds() {
+        // About 32 MiB, held long enough to be measured several times.
+        let then = "system(\"sleep 1\"); print \"{\\\"Text\\\":[{\\\"page\\\":1,\\\"text\\\":\\\"stub\\\"}]}\"";
+        let dir = tempfile::tempdir().unwrap();
+        let worker = stub_worker(dir.path(), &grow(8, then));
+        let slots = Semaphore::new(1);
+        let sections = read_with(
+            &worker,
+            &slots,
+            Duration::from_secs(30),
+            512 * 1024 * 1024,
+            b"%PDF",
+        )
+        .await
+        .unwrap();
+        assert_eq!(sections[0].text, "stub");
+    }
+
+    #[cfg(unix)]
     async fn read_stub(
         body: &str,
         deadline: Duration,
@@ -663,7 +812,7 @@ mod tests {
         let worker = stub_worker(dir.path(), body);
         let slots = Semaphore::new(1);
         let started = std::time::Instant::now();
-        let result = read_with(&worker, &slots, deadline, b"%PDF").await;
+        let result = read_with(&worker, &slots, deadline, CAP, b"%PDF").await;
         (result, started.elapsed())
     }
 
@@ -680,7 +829,7 @@ mod tests {
         // Long enough for a loaded machine to start the shell, which writes its pid first.
         let deadline = Duration::from_secs(2);
         let started = std::time::Instant::now();
-        let error = read_with(&worker, &slots, deadline, b"%PDF")
+        let error = read_with(&worker, &slots, deadline, CAP, b"%PDF")
             .await
             .unwrap_err();
         let elapsed = started.elapsed();
@@ -688,25 +837,7 @@ mod tests {
         assert!(elapsed >= deadline, "{elapsed:?}");
         assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
 
-        let pid = std::fs::read_to_string(&pid_file)
-            .unwrap()
-            .trim()
-            .to_string();
-        let mut gone = false;
-        for _ in 0..50 {
-            let alive = std::process::Command::new("kill")
-                .args(["-0", &pid])
-                .stderr(Stdio::null())
-                .status()
-                .unwrap()
-                .success();
-            if !alive {
-                gone = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        assert!(gone, "worker process {pid} is still running");
+        assert_process_gone(&pid_file).await;
         // The slot is free again.
         assert_eq!(slots.available_permits(), 1);
     }
@@ -745,9 +876,15 @@ mod tests {
     #[tokio::test]
     async fn a_missing_worker_executable_is_unreadable() {
         let slots = Semaphore::new(1);
-        let error = read_with(Path::new("/nonexistent/worker"), &slots, DEADLINE, b"%PDF")
-            .await
-            .unwrap_err();
+        let error = read_with(
+            Path::new("/nonexistent/worker"),
+            &slots,
+            DEADLINE,
+            CAP,
+            b"%PDF",
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.code, ErrorCode::DocumentUnreadable);
     }
 
