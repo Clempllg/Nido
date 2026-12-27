@@ -25,8 +25,9 @@ use crate::error::AppError;
 const WORKER_ARG: &str = "--nido-pdf-worker";
 const DEADLINE: Duration = Duration::from_secs(10);
 // Bounds the decompressed size of any one stream while loading, and of one page's content while
-// extracting its text. A real page of text is far below this.
-const MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;
+// extracting its text. Vector drawing operators and object streams count towards it too, so it
+// is well above what the text alone needs.
+const MAX_STREAM_BYTES: usize = 16 * 1024 * 1024;
 // JSON may expand text bytes up to sixfold, plus one object envelope per page.
 const MAX_REPLY_BYTES: usize = MAX_TEXT_BYTES * 6 + MAX_PAGES * 32 + 64;
 
@@ -327,6 +328,104 @@ mod tests {
         assert_eq!(sections[0].text.trim(), "A");
     }
 
+    /// Deflates `raw` the way a real producer would.
+    fn flate(raw: Vec<u8>) -> Vec<u8> {
+        let mut stream = lopdf::Stream::new(lopdf::dictionary! {}, raw);
+        stream.compress().unwrap();
+        assert!(stream.dict.has(b"Filter"));
+        stream.content
+    }
+
+    #[test]
+    fn a_page_with_heavy_vector_graphics_does_not_reject_the_document() {
+        // About 6 MiB of path operators, as in a detailed drawing or map.
+        let drawing = "0 0 m 100 100 l S\n".repeat(6 * 1024 * 1024 / 18);
+        let mut doc = Document::load_mem(&build_pdf(&[&page_text("Normal"), "BT ET"])).unwrap();
+        let page = doc.page_iter().nth(1).unwrap();
+        let content = doc.get_page_contents(page)[0];
+        let stream = doc
+            .get_object_mut(content)
+            .unwrap()
+            .as_stream_mut()
+            .unwrap();
+        stream.dict.set("Filter", "FlateDecode");
+        stream.content = flate(drawing.into_bytes());
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        let sections = extract(&bytes).into_result().unwrap();
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].text.trim(), "Normal");
+    }
+
+    /// A one-page PDF with an object stream that inflates to a little over `filler` bytes and an
+    /// XRef stream pointing into it. Assembled by hand: `Document::save_to` drops object streams.
+    fn pdf_with_object_stream(filler: usize) -> Vec<u8> {
+        fn object(out: &mut Vec<u8>, offsets: &mut Vec<usize>, body: &[u8]) {
+            offsets.push(out.len());
+            out.extend(format!("{} 0 obj\n", offsets.len()).bytes());
+            out.extend(body);
+            out.extend(b"\nendobj\n");
+        }
+        fn stream(entries: &str, data: &[u8]) -> Vec<u8> {
+            let mut body = format!("<<{entries}/Length {}>>stream\n", data.len()).into_bytes();
+            body.extend(data);
+            body.extend(b"\nendstream");
+            body
+        }
+
+        let mut out = b"%PDF-1.5\n".to_vec();
+        let mut offsets = Vec::new();
+        let compressed = format!("7 0 ({})", "a".repeat(filler)).into_bytes();
+        for body in [
+            b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+            b"<</Type/Pages/Count 1/Kids[3 0 R]>>".to_vec(),
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Contents 4 0 R\
+              /Resources<</Font<</F1 5 0 R>>>>>>"
+                .to_vec(),
+            stream("", page_text("Normal").as_bytes()),
+            b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_vec(),
+            stream(
+                "/Type/ObjStm/N 1/First 4/Filter/FlateDecode",
+                &flate(compressed),
+            ),
+        ] {
+            object(&mut out, &mut offsets, &body);
+        }
+        // Entries are (type, offset or containing stream, generation or index).
+        let xref = out.len();
+        let mut rows = vec![(0u8, 0usize, u16::MAX)];
+        rows.extend(offsets.iter().map(|&offset| (1, offset, 0)));
+        rows.extend([(2, 6, 0), (1, xref, 0)]);
+        let table: Vec<u8> = rows
+            .iter()
+            .flat_map(|&(kind, offset, index)| {
+                let mut row = vec![kind];
+                row.extend((offset as u32).to_be_bytes());
+                row.extend(index.to_be_bytes());
+                row
+            })
+            .collect();
+        // Object 7 lives in the object stream, so the XRef stream is object 8.
+        out.extend(b"8 0 obj\n");
+        out.extend(stream("/Type/XRef/Size 9/W[1 4 2]/Root 1 0 R", &table));
+        out.extend(format!("\nendobj\nstartxref\n{xref}\n%%EOF\n").bytes());
+        out
+    }
+
+    #[test]
+    fn a_large_object_stream_does_not_reject_the_document() {
+        for filler in [1024 * 1024, 5 * 1024 * 1024] {
+            let bytes = pdf_with_object_stream(filler);
+            assert!(bytes.len() < MAX_FILE_BYTES);
+            let sections = extract(&bytes).into_result().unwrap();
+            assert_eq!(
+                sections[0].text.trim(),
+                "Normal",
+                "filler of {filler} bytes"
+            );
+        }
+    }
+
     #[test]
     fn every_page_with_text_is_kept_in_order() {
         let bytes = build_pdf(&[&page_text("First"), &page_text("Second")]);
@@ -453,7 +552,7 @@ mod tests {
     #[test]
     fn a_decompression_bomb_is_unreadable() {
         use lopdf::{dictionary, Stream};
-        // 20 MiB of zeros in about 100 KiB, over the 4 MiB stream limit.
+        // 20 MiB of zeros in about 100 KiB, over the 16 MiB stream limit.
         let bomb = zlib_zero_bomb(20 * 1024 * 1024 / 258);
         assert!(bomb.len() < 200 * 1024);
         let bytes = build_pdf_with_font(&["BT ET"], |doc| {
