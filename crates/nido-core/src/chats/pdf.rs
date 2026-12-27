@@ -124,9 +124,9 @@ fn extract(bytes: &[u8]) -> Reply {
     // Residual risk: without `unsafe` there is no portable way to make the system enforce that
     // bound (no `setrlimit`). The parent only polls, so the worker overshoots by what it
     // allocates between two reads and while being killed: about 100 MiB in measurements, more if
-    // the parent is not scheduled. Resident memory also leaves out pages the system has compressed or swapped, so
-    // on a machine already short of memory the worker can hold more than the limit; the
-    // deadline still applies. Each of the two slots has its own limit.
+    // the parent is not scheduled. Resident memory also leaves out pages the system has
+    // compressed or swapped, so on a machine already short of memory the worker can hold more
+    // than the limit; the deadline still applies. Each of the two slots has its own limit.
     let mut sections = Vec::new();
     let mut text_bytes = 0;
     for page in document.get_pages().into_keys() {
