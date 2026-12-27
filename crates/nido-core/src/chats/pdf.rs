@@ -122,9 +122,9 @@ fn extract(bytes: &[u8]) -> Reply {
     // kills this process once its resident memory passes `MAX_WORKER_BYTES`.
     //
     // Residual risk: without `unsafe` there is no portable way to make the system enforce that
-    // bound (no `setrlimit`). The parent only polls, so the worker can overshoot by what it
-    // allocates between two reads, typically a few hundred MiB, or more if the parent is not
-    // scheduled. Resident memory also leaves out pages the system has compressed or swapped, so
+    // bound (no `setrlimit`). The parent only polls, so the worker overshoots by what it
+    // allocates between two reads and while being killed: about 100 MiB in measurements, more if
+    // the parent is not scheduled. Resident memory also leaves out pages the system has compressed or swapped, so
     // on a machine already short of memory the worker can hold more than the limit; the
     // deadline still applies. Each of the two slots has its own limit.
     let mut sections = Vec::new();
