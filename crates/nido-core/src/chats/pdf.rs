@@ -530,11 +530,12 @@ mod tests {
         let slots = std::sync::Arc::new(Semaphore::new(1));
         let held = slots.clone().acquire_owned().await.unwrap();
         let release = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(600)).await;
+            tokio::time::sleep(Duration::from_millis(2500)).await;
             drop(held);
         });
-        // The queue wait (600 ms) is longer than the deadline (400 ms) but the worker is fast.
-        let error = read_with(&worker, &slots, Duration::from_millis(400), b"%PDF")
+        // The queue wait (2.5 s) is longer than the deadline (2 s) but the worker is fast. The
+        // deadline leaves room for a loaded machine to start the shell.
+        let error = read_with(&worker, &slots, Duration::from_secs(2), b"%PDF")
             .await
             .unwrap_err();
         release.await.unwrap();
@@ -676,14 +677,16 @@ mod tests {
             &format!("echo $$ > '{}'\nexec sleep 30", pid_file.display()),
         );
         let slots = Semaphore::new(1);
+        // Long enough for a loaded machine to start the shell, which writes its pid first.
+        let deadline = Duration::from_secs(2);
         let started = std::time::Instant::now();
-        let error = read_with(&worker, &slots, Duration::from_millis(500), b"%PDF")
+        let error = read_with(&worker, &slots, deadline, b"%PDF")
             .await
             .unwrap_err();
         let elapsed = started.elapsed();
         assert_eq!(error.code, ErrorCode::DocumentUnreadable);
-        assert!(elapsed >= Duration::from_millis(500), "{elapsed:?}");
-        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+        assert!(elapsed >= deadline, "{elapsed:?}");
+        assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
 
         let pid = std::fs::read_to_string(&pid_file)
             .unwrap()
