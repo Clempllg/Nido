@@ -176,6 +176,17 @@ pub(super) async fn read(bytes: Vec<u8>) -> Result<Vec<DocumentSection>, AppErro
     .await
 }
 
+/// Like the extraction of an attached PDF, with `executable` as the worker and `memory_cap`
+/// bytes as its memory limit. Only for tests of a real worker executable.
+#[doc(hidden)]
+pub async fn read_pdf_with_worker(
+    executable: &Path,
+    memory_cap: u64,
+    bytes: &[u8],
+) -> Result<Vec<DocumentSection>, AppError> {
+    read_with(executable, &WORKER_SLOTS, DEADLINE, memory_cap, bytes).await
+}
+
 /// Waits for a free slot, then runs one worker. Only the worker run is bounded by `deadline`:
 /// time spent queued behind other PDFs must not count against it. The worker is killed once its
 /// resident memory exceeds `memory_cap` bytes.
@@ -290,7 +301,12 @@ async fn run(mut command: Command, bytes: &[u8], memory_cap: u64) -> io::Result<
 }
 
 #[cfg(test)]
+#[path = "../../tests/support/object_streams.rs"]
+mod object_streams;
+
+#[cfg(test)]
 mod tests {
+    use super::object_streams::{flate, pdf_with_object_streams};
     use super::*;
     use crate::error::ErrorCode;
 
@@ -403,14 +419,6 @@ mod tests {
         assert_eq!(sections[0].text.trim(), "A");
     }
 
-    /// Deflates `raw` the way a real producer would.
-    fn flate(raw: Vec<u8>) -> Vec<u8> {
-        let mut stream = lopdf::Stream::new(lopdf::dictionary! {}, raw);
-        stream.compress().unwrap();
-        assert!(stream.dict.has(b"Filter"));
-        stream.content
-    }
-
     #[test]
     fn a_page_with_heavy_vector_graphics_does_not_reject_the_document() {
         // About 6 MiB of path operators, as in a detailed drawing or map.
@@ -432,65 +440,10 @@ mod tests {
         assert_eq!(sections[0].text.trim(), "Normal");
     }
 
-    /// A one-page PDF with an object stream that inflates to a little over `filler` bytes and an
-    /// XRef stream pointing into it. Assembled by hand: `Document::save_to` drops object streams.
-    fn pdf_with_object_stream(filler: usize) -> Vec<u8> {
-        fn object(out: &mut Vec<u8>, offsets: &mut Vec<usize>, body: &[u8]) {
-            offsets.push(out.len());
-            out.extend(format!("{} 0 obj\n", offsets.len()).bytes());
-            out.extend(body);
-            out.extend(b"\nendobj\n");
-        }
-        fn stream(entries: &str, data: &[u8]) -> Vec<u8> {
-            let mut body = format!("<<{entries}/Length {}>>stream\n", data.len()).into_bytes();
-            body.extend(data);
-            body.extend(b"\nendstream");
-            body
-        }
-
-        let mut out = b"%PDF-1.5\n".to_vec();
-        let mut offsets = Vec::new();
-        let compressed = format!("7 0 ({})", "a".repeat(filler)).into_bytes();
-        for body in [
-            b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
-            b"<</Type/Pages/Count 1/Kids[3 0 R]>>".to_vec(),
-            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Contents 4 0 R\
-              /Resources<</Font<</F1 5 0 R>>>>>>"
-                .to_vec(),
-            stream("", page_text("Normal").as_bytes()),
-            b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_vec(),
-            stream(
-                "/Type/ObjStm/N 1/First 4/Filter/FlateDecode",
-                &flate(compressed),
-            ),
-        ] {
-            object(&mut out, &mut offsets, &body);
-        }
-        // Entries are (type, offset or containing stream, generation or index).
-        let xref = out.len();
-        let mut rows = vec![(0u8, 0usize, u16::MAX)];
-        rows.extend(offsets.iter().map(|&offset| (1, offset, 0)));
-        rows.extend([(2, 6, 0), (1, xref, 0)]);
-        let table: Vec<u8> = rows
-            .iter()
-            .flat_map(|&(kind, offset, index)| {
-                let mut row = vec![kind];
-                row.extend((offset as u32).to_be_bytes());
-                row.extend(index.to_be_bytes());
-                row
-            })
-            .collect();
-        // Object 7 lives in the object stream, so the XRef stream is object 8.
-        out.extend(b"8 0 obj\n");
-        out.extend(stream("/Type/XRef/Size 9/W[1 4 2]/Root 1 0 R", &table));
-        out.extend(format!("\nendobj\nstartxref\n{xref}\n%%EOF\n").bytes());
-        out
-    }
-
     #[test]
     fn a_large_object_stream_does_not_reject_the_document() {
         for filler in [1024 * 1024, 5 * 1024 * 1024] {
-            let bytes = pdf_with_object_stream(filler);
+            let bytes = pdf_with_object_streams(1, filler);
             assert!(bytes.len() < MAX_FILE_BYTES);
             let sections = extract(&bytes).into_result().unwrap();
             assert_eq!(

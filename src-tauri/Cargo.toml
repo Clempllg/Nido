@@ -27,4 +27,7 @@ tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
+# Both only for the PDF worker test, which builds its hostile file with the parser's own helper.
+lopdf = { version = "0.48", default-features = false }
 tempfile = "3.27.0"
+tokio = { version = "1.53.4", features = ["rt", "macros"] }
