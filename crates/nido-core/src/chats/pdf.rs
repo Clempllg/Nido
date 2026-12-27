@@ -110,10 +110,12 @@ fn extract(bytes: &[u8]) -> Reply {
     }
 
     // Residual risk: without `unsafe` there is no portable way to cap this process's memory
-    // (no `setrlimit`). The limits above and below bound each stream and each page, and the
-    // running text total stops the work early, but a hostile file can still make the worker use
-    // a few times `MAX_STREAM_BYTES` before the parent's deadline kills it. The worker is a
-    // separate process, so the app itself is not affected.
+    // (no `setrlimit`), and no total is bounded here. `MAX_STREAM_BYTES` applies to each stream
+    // and each page separately: loading decodes every object stream and keeps the parsed
+    // objects, which take more room than their bytes. A hostile file can therefore use far more
+    // than a few times that limit until the parent's deadline kills the worker. The worker is a
+    // separate process, so a crash or an abort there does not take the app down, but the memory
+    // pressure is felt by the whole machine.
     let mut sections = Vec::new();
     let mut text_bytes = 0;
     for page in document.get_pages().into_keys() {
