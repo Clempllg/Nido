@@ -122,15 +122,16 @@ fn extract(bytes: &[u8]) -> Reply {
         let Ok(text) = document.extract_text_with_limit(&[page], MAX_STREAM_BYTES) else {
             return Reply::Unreadable(Unreadable::PageText);
         };
-        if text.trim().is_empty() {
+        // Whitespace, NUL and U+FFFD (a failed decode) carry no text on their own.
+        if text
+            .chars()
+            .all(|c| c.is_whitespace() || matches!(c, '\0' | '\u{fffd}'))
+        {
             continue;
         }
-        // `validate` rejects a section containing NUL, so one bad page must not sink the
-        // document. NUL and U+FFFD (a failed decode) carry no text: drop them.
-        let text = text.replace(['\0', '\u{fffd}'], "");
-        if text.trim().is_empty() {
-            continue;
-        }
+        // `validate` rejects a section containing NUL. Mark it as undecodable rather than drop
+        // it, which would join its neighbours ("1?5" must not read as "15").
+        let text = text.replace('\0', "\u{fffd}");
         text_bytes += text.len();
         if text_bytes > MAX_TEXT_BYTES {
             return Reply::TooLarge;
@@ -309,12 +310,18 @@ mod tests {
     }
 
     #[test]
-    fn to_unicode_text_is_extracted_and_nul_is_stripped() {
+    fn to_unicode_text_keeps_a_mark_for_undecodable_characters() {
         let content = "BT /F1 12 Tf 20 200 Td <00030001000200040005> Tj ET";
         let bytes = build_pdf_with_font(&[content], to_unicode_font);
         let sections = extract(&bytes).into_result().unwrap();
         assert_eq!(sections.len(), 1);
-        assert_eq!(sections[0].text.trim(), "Afi\u{e9}");
+        assert_eq!(sections[0].text.trim(), "A\u{fffd}\u{fffd}fi\u{e9}");
+        // The result must be accepted by the validation applied to every document.
+        super::super::documents::validate(&[super::super::documents::ChatDocument {
+            name: "a.pdf".into(),
+            sections,
+        }])
+        .unwrap();
     }
 
     #[test]
@@ -424,6 +431,27 @@ mod tests {
                 "filler of {filler} bytes"
             );
         }
+    }
+
+    #[test]
+    fn a_document_of_only_undecodable_characters_has_no_text() {
+        let content = "BT /F1 12 Tf 20 200 Td <00010002> Tj ET";
+        let bytes = build_pdf_with_font(&[content, content], to_unicode_font);
+        assert!(matches!(
+            extract(&bytes),
+            Reply::Unreadable(Unreadable::NoText)
+        ));
+    }
+
+    #[test]
+    fn the_text_limit_counts_replacement_characters() {
+        // 100,000 NULs are under the limit as extracted, and three times that once replaced.
+        let content = format!(
+            "BT /F1 12 Tf 20 200 Td <0003{}> Tj ET",
+            "0001".repeat(100_000)
+        );
+        let bytes = build_pdf_with_font(&[&content], to_unicode_font);
+        assert!(matches!(extract(&bytes), Reply::TooLarge));
     }
 
     #[test]
