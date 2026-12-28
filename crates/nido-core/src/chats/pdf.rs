@@ -40,7 +40,9 @@ const MAX_WORKER_BYTES: u64 = 3 * 1024 * 1024 * 1024;
 const MEMORY_POLL: Duration = Duration::from_millis(25);
 
 static WORKER: OnceLock<PathBuf> = OnceLock::new();
-static WORKER_SLOTS: Semaphore = Semaphore::const_new(2);
+// One worker at a time, so that `MAX_WORKER_BYTES` bounds PDF extraction as a whole. Other PDFs
+// wait their turn, which does not count against their deadline.
+static WORKER_SLOTS: Semaphore = Semaphore::const_new(1);
 
 /// Call before initializing the desktop app. Returns an exit status in the private worker
 /// subprocess. A normal invocation records its executable as the PDF worker for this process.
@@ -126,7 +128,7 @@ fn extract(bytes: &[u8]) -> Reply {
     // allocates between two reads and while being killed: about 100 MiB in measurements, more if
     // the parent is not scheduled. Resident memory also leaves out pages the system has
     // compressed or swapped, so on a machine already short of memory the worker can hold more
-    // than the limit; the deadline still applies. Each of the two slots has its own limit.
+    // than the limit; the deadline still applies.
     let mut sections = Vec::new();
     let mut text_bytes = 0;
     for page in document.get_pages().into_keys() {
