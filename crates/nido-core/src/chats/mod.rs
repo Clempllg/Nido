@@ -17,6 +17,8 @@ use tokio::sync::{watch, Mutex as AsyncMutex};
 pub use documents::{read_document, ChatDocument, DocumentSection};
 pub use folder::FolderSummary;
 pub use pdf::initialize_pdf_worker;
+#[doc(hidden)]
+pub use pdf::read_pdf_with_worker;
 
 pub use types::{
     Chat, ChatSearchHit, ChatSummary, ChatWithMessages, GenerationEvent, Message, MessageRole,
