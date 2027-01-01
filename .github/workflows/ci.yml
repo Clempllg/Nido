@@ -45,7 +45,7 @@ jobs:
       # on standard runners. Release builds (.dmg) stay on macOS in release.yml.
       # The packages are cached between runs instead of being downloaded every time.
       - name: Install Tauri system dependencies
-        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
+        uses: awalsh128/cache-apt-pkgs-action@e2386ded6683564b40299d8b8e2ecd74275cd899 # v2.1.0
         with:
           packages: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
           version: 1
@@ -58,7 +58,7 @@ jobs:
           # Only main writes the cache; pull requests restore it. This keeps one warm cache
           # instead of per-branch copies evicting each other from the 10 GB quota.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: cargo-nextest
       # `--locked` fails when Cargo.lock is out of date instead of silently resolving anew.
