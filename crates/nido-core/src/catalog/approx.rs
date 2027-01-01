@@ -67,7 +67,7 @@ pub fn bits_per_weight(quant: &Quant) -> Option<f64> {
 pub fn params_from_variants(variants: &[QuantVariant]) -> Option<f64> {
     variants.iter().find_map(|v| {
         let bpw = bits_per_weight(&v.quant)?;
-        (v.total_size > 0).then(|| v.total_size as f64 * 8.0 / bpw / 1e9)
+        (v.total_size > 0).then_some(v.total_size as f64 * 8.0 / bpw / 1e9)
     })
 }
 
